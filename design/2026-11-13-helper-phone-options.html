@@ -477,7 +477,7 @@ body.solo .solo-frame .screen{border-radius:0}
   <div class="intro">
     <h1>Computer helper on the phone: three options</h1>
     <p>When the phone and a paired computer are on the same Wi-Fi, Lectrice on the computer makes the speech and the phone only plays it. The three options below show the same screens (H1–H9) with the same words. They differ in <strong>where the helper lives in Settings</strong>, <strong>how pairing is laid out</strong> and <strong>where the player sheet shows the status</strong>.</p>
-    <p>Quiet v2 look, 412 × 915 frames. Use the Theme buttons for light, dark and black. Example names: computer “Kia's laptop”, phone “Galaxy S10+”, book “The Long Book” (invented text). Frames marked 200 % show the largest font size. Spec: <code>docs/android-logic/24-desktop-helper.md</code>.</p>
+    <p>Quiet v2 look, 412 × 915 frames. Use the Theme buttons for light, dark and black. Example names: computer “Sam's laptop”, phone “Galaxy S10+”, book “The Long Book” (invented text). Frames marked 200 % show the largest font size. Spec: <code>docs/android-logic/24-desktop-helper.md</code>.</p>
   </div>
 
 <section class="opt" id="A">
@@ -577,7 +577,7 @@ const ib = (icon, label, cls = '') => `<button class="ib ${cls}" aria-label="${e
 const btn = (label, cls = '', attrs = '') => `<button class="btn ${cls}" ${attrs}>${label}</button>`;
 
 /* ===== copy (the same in every option) ===== */
-const PC = "Kia's laptop";
+const PC = "Sam's laptop";
 const COPY = {
   settings: 'Settings', helper: 'Computer helper', computers: 'Computers',
   sw: 'Let a computer make the audio', pairFirst: 'Pair a computer first',
@@ -805,7 +805,7 @@ const attnFrames = (opt, build) => [['b', 'desktop', 'computer needs an update']
 const FRAMES = {
   A1: [
     f('A-T1a', 'Settings · nothing paired', 'New section “Computer helper” under “Voice model”, one row, meta “Off”.', () => settings('A', 'none')),
-    f('A-T1b', 'Settings · connected', 'Meta “Kia\'s laptop · connected” (or “· not reachable”).', () => settings('A', 'on')),
+    f('A-T1b', 'Settings · connected', 'Meta “Sam\'s laptop · connected” (or “· not reachable”).', () => settings('A', 'on')),
     f('A-H1a', 'Computer helper · nothing paired', 'Switch disabled with “Pair a computer first”.', () => helperPage('none')),
     f('A-H1b', 'Computer helper · connected', 'Switch on, one row per computer with ⋯.', () => helperPage('on')),
     f('A-H1c', 'Computer helper · not reachable', '“Last seen 2 h ago”.', () => helperPage('lost')),
@@ -820,9 +820,9 @@ const FRAMES = {
     f('A-H7e-x2', 'Player sheet · needs attention · 200 %', 'The long text wraps; “Fix” stays on the right.', () => player('A', 'attn'), { ...SC, ...X2 }),
   ],
   A4: [
-    f('A-H8a', 'Prepare · row', 'While connected the Prepare row becomes “Prepare on Kia\'s laptop” with the bolt icon.', () => player('A', 'conn', { prep: 'off' }), SC),
+    f('A-H8a', 'Prepare · row', 'While connected the Prepare row becomes “Prepare on Sam\'s laptop” with the bolt icon.', () => player('A', 'conn', { prep: 'off' }), SC),
     f('A-H8b', 'Prepare · chips', 'This chapter · Next 3 chapters · As much as fits.', () => player('A', 'conn', { prep: 'pick' }), SC),
-    f('A-H8c', 'Prepare · running', '“Preparing on Kia\'s laptop · 40 %”.', () => player('A', 'conn', { prep: 'run' }), SC),
+    f('A-H8c', 'Prepare · running', '“Preparing on Sam\'s laptop · 40 %”.', () => player('A', 'conn', { prep: 'run' }), SC),
     f('A-H8d', 'Prepare · done', '“Ready up to Ch. 9”.', () => player('A', 'conn', { prep: 'done' }), SC),
   ],
   B1: [

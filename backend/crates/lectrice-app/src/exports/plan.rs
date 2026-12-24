@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use lectrice_domain::{AppError, AppResult, Block, BlockKind, Document, ErrorName, ExportRange, Sentence, SentenceId};
+use lectrice_domain::{AppError, AppResult, Block, BlockKind, Document, ErrorName, ExportRange, ReadAloud, Sentence, SentenceId};
 
 use crate::speech::{CHARS_PER_SECOND, playable_in_order};
 use crate::units::SECONDS_PER_MINUTE;
@@ -17,7 +17,7 @@ const TITLE_SEPARATOR: &str = " ";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlanOptions {
     /// Read code, tables and captions instead of their cues.
-    pub read_skipped: bool,
+    pub read_aloud: ReadAloud,
     /// Keeps only the first sentences (a short export for testing).
     pub max_sentences: Option<u32>,
     pub part_minutes: u32,
@@ -50,7 +50,7 @@ pub struct PartPlan {
     pub spoken_chars: u64,
 }
 
-/// The playback order (with `read_skipped` and cues exactly as the player reads them) inside the range, with a chapter
+/// The playback order (with `read_aloud` and cues exactly as the player reads them) inside the range, with a chapter
 /// mark before the first sentence of each chapter. The first sentence also gets the mark of the chapter it is in, so
 /// a range that starts mid-chapter opens with that chapter's title. When several chapters start at the same sentence
 /// (a part and its first chapter), the deepest one is kept. A new part starts once the current one holds
@@ -61,7 +61,7 @@ pub fn export_plan(document: &Document, options: PlanOptions) -> ExportPlan<'_> 
     let mut next_point = 0;
     let mut plan = ExportPlan { steps: Vec::new(), sentences: 0, spoken_chars: 0, parts: Vec::new() };
     let in_range = |sentence: &&Sentence| options.range.is_none_or(|range| range.contains(sentence.id));
-    let sentences = playable_in_order(document, options.read_skipped).into_iter().map(|(_, sentence)| sentence).filter(in_range).take(limit);
+    let sentences = playable_in_order(document, options.read_aloud).into_iter().map(|(_, sentence)| sentence).filter(in_range).take(limit);
     for sentence in sentences {
         let mut title = None;
         // A mark waits for a sentence with something to say, so a silent section (a reference list) is no chapter.
@@ -152,7 +152,7 @@ mod tests {
     }
 
     fn block(kind: BlockKind, level: Option<u8>, sentences: Vec<Sentence>, cue: Option<Sentence>) -> Block {
-        Block { id: 0, kind, level, page_index: 1, spoken: kind.is_spoken_by_default(), text: None, sentences, cue }
+        Block { id: 0, kind, level, page_index: 1, spoken: kind.is_spoken_by_default(), text: None, sentences, cue, image: None }
     }
 
     /// Chapter 1 (level 1), a paragraph, a section (level 3, no mark), code with its cue, Chapter 2 (level 2), a paragraph.
@@ -192,12 +192,12 @@ mod tests {
 
     const WHOLE_BOOK_PART_MINUTES: u32 = 10;
 
-    fn options(read_skipped: bool, max_sentences: Option<u32>, part_minutes: u32) -> PlanOptions {
-        PlanOptions { read_skipped, max_sentences, part_minutes, range: None }
+    fn options(read_aloud: ReadAloud, max_sentences: Option<u32>, part_minutes: u32) -> PlanOptions {
+        PlanOptions { read_aloud, max_sentences, part_minutes, range: None }
     }
 
     fn whole_book() -> PlanOptions {
-        options(false, None, WHOLE_BOOK_PART_MINUTES)
+        options(ReadAloud::default(), None, WHOLE_BOOK_PART_MINUTES)
     }
 
     fn range(from: u32, to: u32) -> ExportRange {
@@ -244,7 +244,7 @@ mod tests {
     #[test]
     fn read_skipped_reads_the_code_instead_of_its_cue() {
         let document = book();
-        let plan = export_plan(&document, options(true, None, WHOLE_BOOK_PART_MINUTES));
+        let plan = export_plan(&document, options(ReadAloud { skipped_blocks: true, footnotes: false }, None, WHOLE_BOOK_PART_MINUTES));
 
         assert_eq!(describe(&plan)[5..7], ["4".to_string(), "5".to_string()]);
     }
@@ -252,7 +252,7 @@ mod tests {
     #[test]
     fn max_sentences_keeps_only_the_start() {
         let document = book();
-        let plan = export_plan(&document, options(false, Some(3), WHOLE_BOOK_PART_MINUTES));
+        let plan = export_plan(&document, options(ReadAloud::default(), Some(3), WHOLE_BOOK_PART_MINUTES));
 
         assert_eq!(describe(&plan), ["# Chapter 1. Start", "0", "1", "2"]);
         assert_eq!(plan.sentences, 3);
@@ -288,7 +288,7 @@ mod tests {
         let mut document = book();
         document.blocks = vec![paragraph(0), paragraph(1), paragraph(2), block(BlockKind::Heading, Some(1), vec![sentence(3, "Two")], None), paragraph(4)];
 
-        let plan = export_plan(&document, options(false, None, 3));
+        let plan = export_plan(&document, options(ReadAloud::default(), None, 3));
 
         let ranges: Vec<Range<usize>> = plan.parts.iter().map(|part| part.steps.clone()).collect();
         assert_eq!(describe(&plan), ["0", "1", "2", "# Two", "3", "4"]);
@@ -299,7 +299,7 @@ mod tests {
     #[test]
     fn zero_part_minutes_gives_every_sentence_its_own_part() {
         let document = book();
-        let plan = export_plan(&document, options(false, None, 0));
+        let plan = export_plan(&document, options(ReadAloud::default(), None, 0));
 
         let first_steps: Vec<String> = plan.parts.iter().map(|part| describe(&plan)[part.steps.start].clone()).collect();
         assert_eq!(first_steps, ["# Chapter 1. Start", "1", "2", "3", "4", "6", "# Chapter 2", "8"]);

@@ -1,7 +1,7 @@
 # Core v1.1.0: changes for the Android split (spec §3.5)
 
 Branch `feature/core-v1.1` (local, from `main`). Nothing committed, pushed or tagged. The uncommitted
-`CLAUDE.md` and `docs/HANDOFF.md` edits from `main` came along untouched.
+The project notes changed on `main` came along untouched.
 
 Spec: `docs/2026-10-23-android-spec.md` §3.5 (C1–C9), with §5.2, §8.3 and §15.2 for details.
 
@@ -133,7 +133,7 @@ One clippy failure on the way (`cloned_ref_to_slice_refs` in a new test) and one
 
 **Smoke test.** Port 7878 was already taken by a `lectrice-api` the user started at 20:49 (pid 1557199, running
 the old binary). I left it running and used port 7879 with a temporary data dir in my scratchpad:
-- `/api/health` → `{"status":"ok","speechEngine":"ready"}`; uploaded the smallest book from `~/Desktop`
+- `/api/health` → `{"status":"ok","speechEngine":"ready"}`; uploaded the smallest test book
   (431 pages, 8031 sentences); `GET /api/documents/{id}` → 3453 blocks, 390 toc entries, cleaner 3; sentence audio
   → 200 `audio/wav`.
 - **Resume check:** started an M4B export with `LECTRICE_EXPORT_MAX_SENTENCES=40`, sent SIGTERM while it ran →

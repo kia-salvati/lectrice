@@ -8,12 +8,21 @@ use super::lines::{Line, Piece};
 use super::page::Page;
 
 /// Sizes and pitches are bucketed to this precision before counting.
+/// Text outside tables decides the body when it holds at least this share of the characters, in lines of running text (at
+/// least this long on average; headings are shorter).
+const MIN_TEXT_SHARE: f32 = 0.2;
+const MIN_PROSE_LINE_CHARS: usize = 40;
 const BUCKET: f32 = 10.0;
 const SAME_SIZE_TOLERANCE_RATIO: f32 = 0.02;
 const MIN_PITCH_RATIO: f32 = 0.9;
 const MAX_PITCH_RATIO: f32 = 2.5;
 const DEFAULT_PITCH_RATIO: f32 = 1.2;
 const DEFAULT_BODY_SIZE: f32 = 10.0;
+/// A page with fewer lines isn't full.
+const MIN_LINES_OF_FULL_PAGE: usize = 10;
+/// When a code font is the most common one, prose in another font with at least this share of the text is the body. In an
+/// all-Courier book the few lines in another font are not.
+const MIN_PROSE_SHARE: f32 = 0.3;
 /// A monospace style is inline code when more than this share of its chars sits on lines that also hold prose.
 const MIN_INLINE_CODE_SHARE: f32 = 0.5;
 
@@ -24,19 +33,30 @@ pub struct Profile {
     pub body_style: FontStyle,
     /// Body baseline-to-baseline distance divided by the body size.
     pub pitch_ratio: f32,
-    /// Monospace styles (family, bucketed size) used mostly inside prose lines (K8s `kubectl` at 0.9× body).
+    /// The baseline of the last line on most pages that are full of text. No page is full without one: infinitely low.
+    pub page_end: f32,
+    /// Monospace styles (family, bucketed size) used mostly inside prose lines (book E `kubectl` at 0.9× body).
     pub inline_code_styles: HashSet<(String, i32)>,
 }
 
 impl Profile {
     /// Measured on the content lines of the kept pages (a dense table of contents would skew it).
     pub fn from_pages(pages: &[&Page]) -> Self {
-        let lines = || pages.iter().flat_map(|page| page.content_lines());
-        let (body_size, body_font) = most_common_size_and_font(lines()).unwrap_or_else(|| (DEFAULT_BODY_SIZE, String::new()));
+        // Rows of dots to write on can hold more signs than the questions over them.
+        let lines = || pages.iter().flat_map(|page| page.content_lines()).filter(|line| line.text.contains(char::is_alphanumeric));
+        // A long table can hold more words than the text around it; its rows say nothing about the body. Where little else is
+        // there (an answer key: headings and tables), the rows are all there is to go by.
+        let text = || lines().filter(|line| !line.is_grid_row);
+        let chars = |lines: &mut dyn Iterator<Item = &Line>| lines.map(Line::char_count).sum::<usize>();
+        let text_chars = chars(&mut text());
+        let is_prose = text_chars >= text().count() * MIN_PROSE_LINE_CHARS;
+        let has_text = is_prose && text_chars as f32 >= chars(&mut lines()) as f32 * MIN_TEXT_SHARE;
+        let found = if has_text { body_size_and_font(text) } else { body_size_and_font(lines) };
+        let (body_size, body_font) = found.unwrap_or_else(|| (DEFAULT_BODY_SIZE, String::new()));
         let pitch_ratio = most_common_pitch(pages, body_size).map_or(DEFAULT_PITCH_RATIO, |pitch| pitch / body_size);
         let body_style = FontStyle::parse(&body_font);
         let inline_code_styles = inline_code_styles(lines(), &body_style);
-        Self { body_style, body_font, body_size, pitch_ratio, inline_code_styles }
+        Self { body_style, body_font, body_size, pitch_ratio, page_end: page_end(pages), inline_code_styles }
     }
 
     /// Whether the line's own font and size are the document's inline-code style, not a code-block style.
@@ -68,6 +88,14 @@ pub fn is_prose_piece(piece: &Piece) -> bool {
     !piece.superscript && !FontStyle::parse(&piece.font).monospace && !piece.text.trim().is_empty()
 }
 
+/// A page that ends early (the last one of a chapter, a title page) says nothing, but most pages don't.
+fn page_end(pages: &[&Page]) -> f32 {
+    let last_lines = pages.iter().filter(|page| page.content_lines().count() >= MIN_LINES_OF_FULL_PAGE);
+    let mut ends: Vec<f32> = last_lines.map(|page| page.content_lines().map(|line| line.baseline).fold(f32::INFINITY, f32::min)).collect();
+    ends.sort_by(f32::total_cmp);
+    ends.get(ends.len() / 2).copied().unwrap_or(f32::NEG_INFINITY)
+}
+
 fn inline_code_styles<'a>(lines: impl Iterator<Item = &'a Line>, body_style: &FontStyle) -> HashSet<(String, i32)> {
     let mut chars: HashMap<(String, i32), (usize, usize)> = HashMap::new();
     for line in lines {
@@ -92,6 +120,21 @@ fn bucket(value: f32) -> i32 {
     (value * BUCKET).round() as i32
 }
 
+/// The most common size and font, unless that is a code font in a document with a fair share of prose (a tutorial with long
+/// listings): then the most common prose font.
+fn body_size_and_font<'a, I: Iterator<Item = &'a Line>>(lines: impl Fn() -> I) -> Option<(f32, String)> {
+    let most_common = most_common_size_and_font(lines())?;
+    if !FontStyle::parse(&most_common.1).monospace {
+        return Some(most_common);
+    }
+    let chars = |prose: bool| lines().filter(|line| line.style.monospace != prose).map(Line::char_count).sum::<usize>();
+    let (prose, all) = (chars(true), chars(true) + chars(false));
+    if (prose as f32) < all as f32 * MIN_PROSE_SHARE {
+        return Some(most_common);
+    }
+    most_common_size_and_font(lines().filter(|line| !line.style.monospace))
+}
+
 fn most_common_size_and_font<'a>(lines: impl Iterator<Item = &'a Line>) -> Option<(f32, String)> {
     let mut weights: HashMap<(i32, &str), usize> = HashMap::new();
     for line in lines {
@@ -114,5 +157,72 @@ fn most_common_pitch(pages: &[&Page], body_size: f32) -> Option<f32> {
             }
         }
     }
-    counts.into_iter().max_by_key(|(pitch, count)| (*count, *pitch)).map(|(pitch, _)| pitch as f32 / BUCKET)
+    // One pitch can fall into two neighbouring buckets (14.85 pt), so each is counted with the next one.
+    let with_next = |pitch: i32| counts[&pitch] + counts.get(&(pitch + 1)).unwrap_or(&0);
+    counts.keys().max_by_key(|pitch| (with_next(**pitch), **pitch)).map(|pitch| *pitch as f32 / BUCKET)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cleaning::lines::tests::{lines_of, run};
+    use crate::cleaning::page::PageRole;
+    use crate::pdf::TextRun;
+
+    fn profile_of(runs: &[TextRun]) -> Profile {
+        let page = Page {
+            index: 0,
+            width: 612.0,
+            height: 792.0,
+            quarter_turns: 0,
+            embedded_label: None,
+            lines: lines_of(runs),
+            areas: Vec::new(),
+            slanted: Vec::new(),
+            role: PageRole::Body,
+        };
+        Profile::from_pages(&[&page])
+    }
+
+    #[test]
+    fn rows_of_dots_to_write_on_are_no_text() {
+        let question = |row: usize| run("What does the keeper do when the fog comes in?", 54.0, 700.0 - row as f32 * 60.0, 11.0, "Body");
+        let dots = |row: usize| [1.0, 2.0].map(|line| run(&".".repeat(120), 54.0, 700.0 - row as f32 * 60.0 - line * 18.0, 9.0, "Body"));
+        let runs: Vec<TextRun> = (0..5).flat_map(|row| [vec![question(row)], dots(row).to_vec()].concat()).collect();
+        assert!((profile_of(&runs).body_size - 11.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn long_listings_do_not_make_the_code_font_the_body() {
+        let code = (0..12).map(|row| run("    step = measure(rope, tide)", 70.0, 600.0 - row as f32 * 11.0, 9.5, "LiberationMono"));
+        let prose = (0..4).map(|row| run("The keeper carries the lamp to the river and back again.", 63.0, 700.0 - row as f32 * 15.0, 11.0, "LiberationSerif"));
+        let tutorial: Vec<TextRun> = code.chain(prose).collect();
+        assert_eq!(profile_of(&tutorial).body_size, 11.0);
+        let all_courier: Vec<TextRun> = (0..12).map(|row| run("The keeper carries the lamp.", 70.0, 600.0 - row as f32 * 11.0, 9.5, "CourierNew")).collect();
+        assert!(profile_of(&all_courier).monospace_body());
+    }
+
+    #[test]
+    fn the_rows_of_a_long_table_do_not_set_the_body_unless_little_else_is_there() {
+        let profile = |prose_lines: usize| {
+            let rows = (0..40).map(|row| run("Gate 12 opens at dawn", 54.0, 700.0 - row as f32 * 10.0, 9.0, "LiberationSans"));
+            let prose =
+                (0..prose_lines).map(|row| run("The keeper carries the lamp to the river and back.", 54.0, 280.0 - row as f32 * 14.0, 11.0, "LiberationSerif"));
+            let mut page = Page {
+                index: 1,
+                width: 612.0,
+                height: 792.0,
+                quarter_turns: 0,
+                embedded_label: None,
+                lines: lines_of(&rows.chain(prose).collect::<Vec<_>>()),
+                areas: Vec::new(),
+                slanted: Vec::new(),
+                role: PageRole::Body,
+            };
+            page.lines.iter_mut().filter(|line| line.size < 10.0).for_each(|line| line.is_grid_row = true);
+            Profile::from_pages(&[&page]).body_size
+        };
+        assert_eq!(profile(12), 11.0, "the text around the table");
+        assert_eq!(profile(1), 9.0, "an answer key: the table is the text");
+    }
 }

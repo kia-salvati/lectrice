@@ -1,14 +1,19 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckIcon, WaitIcon } from '../../../components/icons/icons';
 import controls from '../../../styles/controls.module.css';
 import type { ModelBundle, ModelBundleId, ModelImportKind, ModelStatus, ModelTransfer, TransferErrorName } from '../../commands/types';
 import { VARIANT_NOTE } from '../../config';
 import desktop from '../../styles/controls.module.css';
+import { engineFailedText, switchFailedText } from '../../utils/engineText';
 import { formatApproxTimeLeft, formatMb, formatProgressMb, formatRetryIn, percentOf } from '../../utils/format';
-import { importFileLabel, importText } from '../../utils/importText';
+import { brokenCopyText, importFileLabel, importText } from '../../utils/importText';
+import { modelBuildLine } from '../../utils/modelName';
 import { installNeedsBytes, isTransferBusy, sharedVoiceCount } from '../../utils/modelSetup';
+import { IMPORT_NOT_INSTALLED, downloadFailedText, waitingText } from '../../utils/transferText';
 import { ImportMenu } from '../ImportMenu/ImportMenu';
-import { ConfirmDialog, ModalDialog } from '../ModalDialog/ModalDialog';
+import { ModalDialog } from '../../../components/ModalDialog/ModalDialog';
+import { ConfirmDialog } from '../ConfirmDialog/ConfirmDialog';
+import { importBusyTitle } from '../ModelSetup/labels';
 import { ProgressBar } from '../ProgressBar/ProgressBar';
 import styles from './SettingsDialog.module.css';
 
@@ -36,8 +41,12 @@ type RunningTransfer = Exclude<ModelTransfer, { kind: 'none' }>;
 type ProgressingTransfer = Extract<ModelTransfer, { doneBytes: number }>;
 
 const BAR_LABEL = 'Voice download';
+/** Marks where an import's failure shows: the card of the model it is a broken copy of, or (empty) the import button. */
+const IMPORT_PLACE = 'data-import-place';
 
 const CancelButton = ({ onCancel }: Pick<VoiceModelTabProps, 'onCancel'>) => <button type="button" className={desktop.textButton} onClick={onCancel}>Cancel</button>;
+/** Clears a failed import or the "already installed" note, so the card shows its model again. */
+const DismissButton = ({ onCancel }: Pick<VoiceModelTabProps, 'onCancel'>) => <button type="button" className={desktop.textButton} onClick={onCancel}>Dismiss</button>;
 
 /** One status line with the small bar under it, and the buttons that fit the moment. */
 type ImportProps = Pick<VoiceModelTabProps, 'onImport' | 'importKind'>;
@@ -51,7 +60,7 @@ const TransferState = ({ transfer, bundle, status, onDownload, onPause, onCancel
   const progress = (line: string, progressing: ProgressingTransfer | null) => <div className={styles.progress}><span>{line}</span>{bar(progressing)}</div>;
   const pauseCancel = <div className={desktop.actions}><button type="button" className={controls.button} onClick={onPause}>Pause</button><CancelButton onCancel={onCancel} /></div>;
   const tryAgain = <div className={desktop.actions}><button type="button" className={controls.button} onClick={() => onDownload(bundle.id)}>Try again</button><CancelButton onCancel={onCancel} /></div>;
-  const pickAnother = <div className={desktop.actions}><button type="button" className={controls.button} onClick={() => onImport(importKind)}>{copy.pickAnother}</button></div>;
+  const pickAnother = <div className={desktop.actions}><button type="button" className={controls.button} onClick={() => onImport(importKind)}>{copy.pickAnother}</button><DismissButton onCancel={onCancel} /></div>;
 
   switch (transfer.kind) {
     case 'starting':
@@ -65,18 +74,23 @@ const TransferState = ({ transfer, bundle, status, onDownload, onPause, onCancel
     case 'paused':
       return <>{progress(`Paused · ${formatProgressMb(transfer.doneBytes, transfer.totalBytes)}`, transfer)}<div className={desktop.actions}><button type="button" className={controls.button} onClick={() => onDownload(bundle.id)}>Resume</button><CancelButton onCancel={onCancel} /></div></>;
     case 'waitingForNetwork':
-      return <>{progress(`No internet connection. Trying again in ${formatRetryIn(transfer.retryInSeconds)}`, transfer)}<div className={desktop.actions}><button type="button" className={controls.button} onClick={() => onDownload(bundle.id)}>Try now</button><CancelButton onCancel={onCancel} /></div></>;
+      return <>{progress(`${waitingText(transfer)} Trying again in ${formatRetryIn(transfer.retryInSeconds)}`, transfer)}<div className={desktop.actions}><button type="button" className={controls.button} onClick={() => onDownload(bundle.id)}>Try now</button><CancelButton onCancel={onCancel} /></div></>;
     case 'verifying':
-      return progress(transfer.source === 'import' ? copy[transfer.stage] : transfer.stage === 'unpacking' ? 'Unpacking…' : 'Checking the download…', null);
+      if (transfer.source === 'import') return <>{progress(copy[transfer.stage], null)}<div className={desktop.actions}><CancelButton onCancel={onCancel} /></div></>;
+      return progress(transfer.stage === 'unpacking' ? 'Unpacking…' : 'Checking the download…', null);
+    case 'alreadyInstalled':
+      return <><span>The {bundle.displayName} voice is already installed. Nothing was changed.</span><div className={desktop.actions}><DismissButton onCancel={onCancel} /></div></>;
     case 'failed': {
       const noSpace = `Not enough space. ${bundle.displayName} needs ${formatMb(installNeedsBytes(bundle))} free on this drive; there's ${formatMb(status.freeBytes ?? 0)} free now.`;
-      const LINE: Record<TransferErrorName, string> = {
-        ModelChecksumMismatch: transfer.source === 'import' ? copy.notAModel : 'The download was damaged twice, so Lectrice stopped.',
-        ModelDownloadFailed: 'The download failed. Try again in a moment.',
+      const IMPORT_LINE: Record<TransferErrorName, string> = {
+        ModelChecksumMismatch: brokenCopyText(bundle),
+        ModelDownloadFailed: copy.unreadable,
         FileUnreadable: copy.unreadable,
+        StorageFailed: IMPORT_NOT_INSTALLED,
         StorageFull: noSpace,
       };
-      return <><span className={desktop.errorText}>{LINE[transfer.error]}</span>{transfer.source === 'import' && transfer.error !== 'StorageFull' ? pickAnother : tryAgain}</>;
+      const line = transfer.source === 'import' || transfer.error === 'StorageFull' ? IMPORT_LINE[transfer.error] : downloadFailedText(transfer);
+      return <><span className={desktop.errorText}>{line}</span>{transfer.source === 'import' && transfer.error !== 'StorageFull' ? pickAnother : tryAgain}</>;
     }
   }
 };
@@ -87,13 +101,15 @@ const ModelCard = (props: { bundle: ModelBundle; onUse: () => void; onAskDelete:
   let state: React.ReactNode;
   if (transfer) state = <TransferState transfer={transfer} bundle={bundle} status={status} onDownload={props.onDownload} onPause={props.onPause} onCancel={props.onCancel} onImport={props.onImport} importKind={props.importKind} />;
   else if (bundle.active && status.engine === 'loading') state = <span className={desktop.actions}><span className={`${desktop.ok} ${desktop.spin}`}><WaitIcon /></span><span>Switching… The voice restarts in a few seconds.</span></span>;
+  else if (bundle.active && status.engine === 'failed') state = <><span className={desktop.errorText}>{engineFailedText(status.engineMemory)}</span><div className={desktop.actions}><button type="button" className={controls.button} onClick={props.onUse}>Try again</button></div></>;
   else if (bundle.active) state = <span className={desktop.ok}><CheckIcon /><span>In use · {formatMb(bundle.installedBytes)} on disk</span></span>;
   else if (bundle.installed) {
+    const failedSwitch = status.failedSwitch?.bundleId === bundle.id ? status.failedSwitch : null;
     state = (
       <>
-        <span>Installed · {formatMb(bundle.installedBytes)} on disk</span>
+        {failedSwitch ? <span className={desktop.errorText} role="alert">{switchFailedText(failedSwitch)}</span> : <span>Installed · {formatMb(bundle.installedBytes)} on disk</span>}
         <div className={desktop.actions}>
-          <button type="button" className={controls.button} onClick={props.onUse}>Use this</button>
+          <button type="button" className={controls.button} onClick={props.onUse}>{failedSwitch ? 'Try again' : 'Use this'}</button>
           <button type="button" className={`${desktop.textButton} ${desktop.danger}`} onClick={props.onAskDelete}>Delete…</button>
         </div>
       </>
@@ -107,9 +123,10 @@ const ModelCard = (props: { bundle: ModelBundle; onUse: () => void; onAskDelete:
     );
   }
   return (
-    <div className={styles.card}>
+    <div className={styles.card} {...{ [IMPORT_PLACE]: bundle.id }}>
       <div className={styles.cardHead}>
         <span className={styles.name}>{bundle.displayName}</span>
+        <span className={styles.sizes}>{modelBuildLine(bundle)}</span>
         <span className={styles.sizes}>{formatMb(bundle.downloadBytes)} download · {formatMb(bundle.installedBytes)} on disk</span>
       </div>
       <p className={desktop.muted}>{VARIANT_NOTE[bundle.variant]}</p>
@@ -119,13 +136,13 @@ const ModelCard = (props: { bundle: ModelBundle; onUse: () => void; onAskDelete:
 };
 
 /** An import that hasn't matched a bundle yet has no card to live in; it shows under them. */
-const UnmatchedImport = ({ status, importKind }: { status: ModelStatus } & Pick<VoiceModelTabProps, 'importKind'>) => {
+const UnmatchedImport = ({ status, importKind, onCancel }: { status: ModelStatus } & Pick<VoiceModelTabProps, 'importKind' | 'onCancel'>) => {
   const { transfer } = status;
   if ((transfer.kind !== 'verifying' && transfer.kind !== 'failed') || transfer.bundleId !== null || transfer.source !== 'import') return null;
   const copy = importText(importKind, status.bundles);
-  if (transfer.kind === 'verifying') return <div className={styles.progress}><span>{copy[transfer.stage]}</span><span className={styles.bar}><ProgressBar percent={null} label="Voice import" size="small" /></span></div>;
-  if (transfer.kind === 'failed') return <span className={desktop.errorText}>{transfer.error === 'ModelChecksumMismatch' ? copy.notAModel : copy.unreadable}</span>;
-  return null;
+  if (transfer.kind === 'verifying') return <div className={styles.state}><div className={styles.progress}><span>{copy[transfer.stage]}</span><span className={styles.bar}><ProgressBar percent={null} label="Voice import" size="small" /></span></div><CancelButton onCancel={onCancel} /></div>;
+  const line = transfer.error === 'ModelChecksumMismatch' ? copy.notAModel : transfer.error === 'StorageFailed' ? IMPORT_NOT_INSTALLED : copy.unreadable;
+  return <div className={styles.state}><span className={desktop.errorText}>{line}</span><DismissButton onCancel={onCancel} /></div>;
 };
 
 /** The Voice model tab: every listed bundle as a card, import, and the switch / delete questions. */
@@ -136,9 +153,17 @@ export const VoiceModelTab = (props: VoiceModelTabProps) => {
   const refused = status.bundles.find((bundle) => bundle.id === props.refusedDelete) ?? null;
   const busy = isTransferBusy(status);
   const voiceCount = sharedVoiceCount(status.bundles);
+  const listRef = useRef<HTMLDivElement>(null);
+  const { transfer } = status;
+  const importFailure = transfer.kind === 'failed' && transfer.source === 'import' ? transfer : null;
+
+  // The tab scrolls without a scrollbar, so a failure above or below what is in view would go unseen.
+  useEffect(() => {
+    if (importFailure !== null) listRef.current?.querySelector(`[${IMPORT_PLACE}="${importFailure.bundleId ?? ''}"]`)?.scrollIntoView({ block: 'nearest' });
+  }, [importFailure]);
 
   const use = (bundle: ModelBundle) => {
-    if (props.exportingBookTitle !== null && active !== null) setConfirm({ kind: 'switch', to: bundle, from: active });
+    if (props.exportingBookTitle !== null && active !== null && active.id !== bundle.id) setConfirm({ kind: 'switch', to: bundle, from: active });
     else props.onActivate(bundle.id);
   };
   const confirmed = () => {
@@ -148,13 +173,15 @@ export const VoiceModelTab = (props: VoiceModelTabProps) => {
   };
 
   return (
-    <div className={styles.stack}>
+    <div className={styles.stack} ref={listRef}>
       {status.bundles.map((bundle) => (
         <ModelCard key={bundle.id} bundle={bundle} status={status} onUse={() => use(bundle)} onAskDelete={() => setConfirm({ kind: 'delete', bundle })} onDownload={props.onDownload} onPause={props.onPause} onCancel={props.onCancel} onImport={props.onImport} importKind={props.importKind} />
       ))}
-      <UnmatchedImport status={status} importKind={props.importKind} />
-      <div className={desktop.actions}>
-        <ImportMenu label="Import a model…" disabled={busy} fileLabel={importFileLabel(status.bundles)} onImport={props.onImport} />
+      <div className={styles.stack} {...{ [IMPORT_PLACE]: '' }}>
+        <UnmatchedImport status={status} importKind={props.importKind} onCancel={props.onCancel} />
+        <div className={desktop.actions}>
+          <ImportMenu label="Import a model…" disabled={busy} busyTitle={importBusyTitle(status)} fileLabel={importFileLabel(status.bundles)} onImport={props.onImport} />
+        </div>
       </div>
       {voiceCount !== null && <p className={desktop.muted}>All models have the same {voiceCount} English voices.</p>}
 

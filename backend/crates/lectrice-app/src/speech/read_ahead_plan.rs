@@ -1,6 +1,6 @@
 //! The read-ahead planner (spec §4): which sentences to make next, in playback order. Pure, no I/O.
 
-use lectrice_domain::{Block, Document, Sentence, SentenceId};
+use lectrice_domain::{Block, Document, ReadAloud, Sentence, SentenceId};
 
 use crate::units::{MILLIS_PER_SECOND, SECONDS_PER_MINUTE};
 
@@ -19,7 +19,7 @@ pub struct ReadAheadInput<'a> {
     pub from: SentenceId,
     /// The listener's speed: `minutes` of listening needs `minutes × rate` of 1x audio.
     pub rate: f32,
-    pub read_skipped: bool,
+    pub read_aloud: ReadAloud,
     pub minutes: u32,
 }
 
@@ -39,10 +39,10 @@ impl ReadAheadPlan<'_> {
 }
 
 /// The sentences after `from` that cover `minutes × rate` minutes of 1x audio (the last one may overshoot).
-/// A `from` that isn't playable in this order (e.g. code text with `read_skipped` off) starts at the first
+/// A `from` that isn't playable in this order (e.g. code text with `read_aloud` off) starts at the first
 /// playable sentence of its block or a later one, which is what the player plays next. An unknown id plans nothing.
 pub fn plan_read_ahead(input: ReadAheadInput<'_>) -> ReadAheadPlan<'_> {
-    let order = playable_in_order(input.document, input.read_skipped);
+    let order = playable_in_order(input.document, input.read_aloud);
     let budget_seconds = f64::from(input.minutes) * SECONDS_PER_MINUTE * f64::from(input.rate);
     let mut plan = ReadAheadPlan { sentences: Vec::new(), estimated_seconds: 0.0 };
     let Some(start) = start_position(input.document, &order, input.from) else {
@@ -64,8 +64,8 @@ pub fn plan_read_ahead(input: ReadAheadInput<'_>) -> ReadAheadPlan<'_> {
 
 /// Estimated 1x audio of the sentences right after `from` in playback order that are ready, up to the first one that
 /// isn't (sentences with nothing to say are always ready).
-pub(crate) fn ready_ahead_seconds(document: &Document, from: SentenceId, read_skipped: bool, mut is_cached: impl FnMut(SentenceId) -> bool) -> f64 {
-    let order = playable_in_order(document, read_skipped);
+pub(crate) fn ready_ahead_seconds(document: &Document, from: SentenceId, read_aloud: ReadAloud, mut is_cached: impl FnMut(SentenceId) -> bool) -> f64 {
+    let order = playable_in_order(document, read_aloud);
     let Some(start) = start_position(document, &order, from) else {
         return 0.0;
     };
@@ -88,19 +88,19 @@ fn estimated_seconds(text: &str) -> f64 {
 }
 
 /// The ids of what playback reads, in order: the one source for a player's playlist, the read-ahead and exports.
-pub fn playback_order(document: &Document, read_skipped: bool) -> Vec<SentenceId> {
-    playable_in_order(document, read_skipped).into_iter().map(|(_, sentence)| sentence.id).collect()
+pub fn playback_order(document: &Document, read_aloud: ReadAloud) -> Vec<SentenceId> {
+    playable_in_order(document, read_aloud).into_iter().map(|(_, sentence)| sentence.id).collect()
 }
 
 /// What playback reads, in order, with each sentence's block index. Mirrors the frontend's
 /// `buildPlaybackOrder` (`frontend/src/utils/playbackOrder.ts`): a skipped block (code, table, caption)
-/// plays its cue when `read_skipped` is off (captions have none) and its own sentences when it's on.
-pub(crate) fn playable_in_order(document: &Document, read_skipped: bool) -> Vec<(usize, &Sentence)> {
-    document.blocks.iter().enumerate().flat_map(|(index, block)| playable_sentences(block, read_skipped).map(move |sentence| (index, sentence))).collect()
+/// plays its cue unless `read_aloud` includes it (captions and footnotes have none), and then its own sentences.
+pub(crate) fn playable_in_order(document: &Document, read_aloud: ReadAloud) -> Vec<(usize, &Sentence)> {
+    document.blocks.iter().enumerate().flat_map(|(index, block)| playable_sentences(block, read_aloud).map(move |sentence| (index, sentence))).collect()
 }
 
-fn playable_sentences(block: &Block, read_skipped: bool) -> Box<dyn Iterator<Item = &Sentence> + '_> {
-    if block.spoken || read_skipped {
+fn playable_sentences(block: &Block, read_aloud: ReadAloud) -> Box<dyn Iterator<Item = &Sentence> + '_> {
+    if read_aloud.includes(block) {
         return Box::new(block.sentences.iter());
     }
     Box::new(block.cue.iter())
@@ -119,6 +119,10 @@ mod tests {
     use super::*;
     use lectrice_domain::{BlockKind, DocumentId};
 
+    const TEXT_ONLY: ReadAloud = ReadAloud { skipped_blocks: false, footnotes: false };
+    const WITH_CODE: ReadAloud = ReadAloud { skipped_blocks: true, footnotes: false };
+    const WITH_NOTES: ReadAloud = ReadAloud { skipped_blocks: false, footnotes: true };
+
     fn sentence(id: u32, text: &str) -> Sentence {
         Sentence { id: SentenceId(id), text: text.to_string(), page_index: 1, speech_text: None }
     }
@@ -126,7 +130,7 @@ mod tests {
     fn block(index: u32, kind: BlockKind, sentences: Vec<Sentence>, cue: Option<Sentence>) -> Block {
         let spoken = kind.is_spoken_by_default();
         let text = (!spoken).then(|| "shown".to_string());
-        Block { id: index, kind, level: None, page_index: 1, spoken, text, sentences, cue }
+        Block { id: index, kind, level: None, page_index: 1, spoken, text, sentences, cue, image: None }
     }
 
     fn document(blocks: Vec<Block>) -> Document {
@@ -154,12 +158,12 @@ mod tests {
         ])
     }
 
-    fn order_ids(document: &Document, read_skipped: bool) -> Vec<u32> {
-        playback_order(document, read_skipped).iter().map(|id| id.0).collect()
+    fn order_ids(document: &Document, read_aloud: ReadAloud) -> Vec<u32> {
+        playback_order(document, read_aloud).iter().map(|id| id.0).collect()
     }
 
-    fn plan_ids(document: &Document, from: u32, read_skipped: bool) -> Vec<u32> {
-        let input = ReadAheadInput { document, from: SentenceId(from), rate: 1.0, read_skipped, minutes: 10 };
+    fn plan_ids(document: &Document, from: u32, read_aloud: ReadAloud) -> Vec<u32> {
+        let input = ReadAheadInput { document, from: SentenceId(from), rate: 1.0, read_aloud, minutes: 10 };
         plan_read_ahead(input).ids().iter().map(|id| id.0).collect()
     }
 
@@ -171,35 +175,35 @@ mod tests {
 
     #[test]
     fn skipped_blocks_play_their_cue_when_read_skipped_is_off() {
-        assert_eq!(order_ids(&mixed_document(), false), [0, 1, 2, 5, 8, 9]);
+        assert_eq!(order_ids(&mixed_document(), TEXT_ONLY), [0, 1, 2, 5, 8, 9]);
     }
 
     #[test]
     fn skipped_blocks_play_their_own_sentences_and_never_the_cue_when_read_skipped_is_on() {
-        assert_eq!(order_ids(&mixed_document(), true), [0, 1, 2, 3, 4, 6, 7, 9]);
+        assert_eq!(order_ids(&mixed_document(), WITH_CODE), [0, 1, 2, 3, 4, 6, 7, 9]);
     }
 
     #[test]
     fn the_plan_starts_after_the_requested_sentence_in_playback_order() {
         let document = mixed_document();
-        assert_eq!(plan_ids(&document, 1, false), [2, 5, 8, 9]);
-        assert_eq!(plan_ids(&document, 2, true), [3, 4, 6, 7, 9]);
-        assert!(plan_ids(&document, 9, false).is_empty());
+        assert_eq!(plan_ids(&document, 1, TEXT_ONLY), [2, 5, 8, 9]);
+        assert_eq!(plan_ids(&document, 2, WITH_CODE), [3, 4, 6, 7, 9]);
+        assert!(plan_ids(&document, 9, TEXT_ONLY).is_empty());
     }
 
     #[test]
     fn a_sentence_that_is_not_playable_starts_at_the_next_playable_one_from_its_block() {
         let document = mixed_document();
-        assert_eq!(plan_ids(&document, 3, false), [5, 8, 9]);
-        assert_eq!(plan_ids(&document, 6, false), [8, 9]);
-        assert_eq!(plan_ids(&document, 5, true), [3, 4, 6, 7, 9]);
-        assert!(plan_ids(&document, 99, false).is_empty());
+        assert_eq!(plan_ids(&document, 3, TEXT_ONLY), [5, 8, 9]);
+        assert_eq!(plan_ids(&document, 6, TEXT_ONLY), [8, 9]);
+        assert_eq!(plan_ids(&document, 5, WITH_CODE), [3, 4, 6, 7, 9]);
+        assert!(plan_ids(&document, 99, TEXT_ONLY).is_empty());
     }
 
     #[test]
     fn at_1x_the_plan_covers_the_read_ahead_minutes() {
         let document = uniform_document(200, 10);
-        let input = ReadAheadInput { document: &document, from: SentenceId(0), rate: 1.0, read_skipped: false, minutes: 10 };
+        let input = ReadAheadInput { document: &document, from: SentenceId(0), rate: 1.0, read_aloud: ReadAloud::default(), minutes: 10 };
 
         let plan = plan_read_ahead(input);
 
@@ -211,7 +215,7 @@ mod tests {
     #[test]
     fn at_2x_the_plan_covers_twice_the_audio() {
         let document = uniform_document(200, 10);
-        let at = |rate| plan_read_ahead(ReadAheadInput { document: &document, from: SentenceId(0), rate, read_skipped: false, minutes: 10 });
+        let at = |rate| plan_read_ahead(ReadAheadInput { document: &document, from: SentenceId(0), rate, read_aloud: ReadAloud::default(), minutes: 10 });
 
         let (single, double) = (at(1.0), at(2.0));
 
@@ -223,10 +227,10 @@ mod tests {
     #[test]
     fn the_last_sentence_may_overshoot_and_the_plan_stops_at_the_end() {
         let document = uniform_document(5, 400);
-        let plan = plan_read_ahead(ReadAheadInput { document: &document, from: SentenceId(0), rate: 1.0, read_skipped: false, minutes: 10 });
+        let plan = plan_read_ahead(ReadAheadInput { document: &document, from: SentenceId(0), rate: 1.0, read_aloud: ReadAloud::default(), minutes: 10 });
         assert_eq!(plan.ids(), [SentenceId(1), SentenceId(2)]);
 
-        let plan = plan_read_ahead(ReadAheadInput { document: &document, from: SentenceId(3), rate: 2.0, read_skipped: false, minutes: 10 });
+        let plan = plan_read_ahead(ReadAheadInput { document: &document, from: SentenceId(3), rate: 2.0, read_aloud: ReadAloud::default(), minutes: 10 });
         assert_eq!(plan.ids(), [SentenceId(4)]);
     }
 
@@ -236,10 +240,10 @@ mod tests {
         let document = uniform_document(10, 2);
         let cached = [1, 2, 3, 5];
 
-        let seconds = ready_ahead_seconds(&document, SentenceId(0), false, |id| cached.contains(&id.0));
+        let seconds = ready_ahead_seconds(&document, SentenceId(0), TEXT_ONLY, |id| cached.contains(&id.0));
 
         assert!((seconds - 6.0).abs() < 1e-9);
-        assert!(ready_ahead_seconds(&document, SentenceId(3), false, |id| cached.contains(&id.0)).abs() < 1e-9);
+        assert!(ready_ahead_seconds(&document, SentenceId(3), TEXT_ONLY, |id| cached.contains(&id.0)).abs() < 1e-9);
     }
 
     #[test]
@@ -250,9 +254,24 @@ mod tests {
         url_only.speech_text = Some(String::new());
         let document = document(vec![block(0, BlockKind::Paragraph, vec![sentence(0, "Start."), cited, url_only, sentence(3, "End.")], None)]);
 
-        let plan = plan_read_ahead(ReadAheadInput { document: &document, from: SentenceId(0), rate: 1.0, read_skipped: false, minutes: 10 });
+        let plan = plan_read_ahead(ReadAheadInput { document: &document, from: SentenceId(0), rate: 1.0, read_aloud: ReadAloud::default(), minutes: 10 });
 
         assert_eq!(plan.ids(), [SentenceId(1), SentenceId(3)]);
         assert!((plan.estimated_seconds - ("Short.".len() + "End.".len()) as f64 / CHARS_PER_SECOND).abs() < 1e-9);
+    }
+
+    #[test]
+    fn footnotes_are_read_where_they_stand_only_on_request_and_apart_from_code() {
+        let document = document(vec![
+            block(0, BlockKind::Paragraph, vec![sentence(0, "One.")], None),
+            block(1, BlockKind::Footnote, vec![sentence(1, "A note."), sentence(2, "Its end.")], None),
+            block(2, BlockKind::Code, vec![sentence(3, "let x = 1;")], Some(sentence(4, "Code example."))),
+            block(3, BlockKind::Paragraph, vec![sentence(5, "Two.")], None),
+        ]);
+        assert_eq!(order_ids(&document, TEXT_ONLY), [0, 4, 5]);
+        assert_eq!(order_ids(&document, WITH_NOTES), [0, 1, 2, 4, 5]);
+        assert_eq!(order_ids(&document, WITH_CODE), [0, 3, 5]);
+        // Turned off in the middle of a note: playback goes on with what follows it.
+        assert_eq!(plan_ids(&document, 1, TEXT_ONLY), [4, 5]);
     }
 }

@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use lectrice_domain::{
-    AppError, AppResult, Audio, AudioDecoder, AudioExporter, ChapterMark, ErrorName, ExportId, ExportPart, ExportRecord, ExportRecordStore, ExportSpeed,
-    ExportTarget, ExportWriter, ExportedFile, LectriceMap, TimeStretch, TimeStretcher,
+    AppError, AppResult, Audio, AudioDecoder, AudioExporter, ChapterMark, DiskSpace, ErrorName, ExportId, ExportPart, ExportRecord, ExportRecordStore,
+    ExportSpeed, ExportTarget, ExportWriter, ExportedFile, LectriceMap, TimeStretch, TimeStretcher,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +28,8 @@ pub(crate) struct FakeExporter {
     /// Parts from this index on run out of space while appending.
     pub full_from_part: Mutex<Option<u32>>,
     pub full_when_assembling: AtomicBool,
+    /// What is free. An export needs one byte per millisecond here; `None` measures nothing.
+    pub free_bytes: Mutex<Option<u64>>,
     events: Arc<Mutex<Vec<Event>>>,
     targets: Mutex<Vec<ExportTarget>>,
     deleted: Mutex<Vec<PathBuf>>,
@@ -82,6 +84,10 @@ impl AudioExporter for FakeExporter {
             return Err(AppError::new(ErrorName::ExporterUnavailable));
         }
         Ok(())
+    }
+
+    fn space_for(&self, output_ms: u64, _sample_rate: u32) -> AppResult<Option<DiskSpace>> {
+        Ok(self.free_bytes.lock().unwrap().map(|free_bytes| DiskSpace { needed_bytes: output_ms, free_bytes }))
     }
 
     fn begin_part(&self, target: &ExportTarget, part_index: u32, sample_rate: u32) -> AppResult<Box<dyn ExportWriter>> {
@@ -179,11 +185,17 @@ impl Drop for FakeWriter {
 #[derive(Default)]
 pub(crate) struct MemoryRecordStore {
     records: Mutex<HashMap<ExportId, ExportRecord>>,
+    seconds_left: Mutex<Vec<u32>>,
 }
 
 impl MemoryRecordStore {
     pub fn get(&self, id: &ExportId) -> Option<ExportRecord> {
         self.records.lock().unwrap().get(id).cloned()
+    }
+
+    /// Every time left that was saved, in order.
+    pub fn seconds_left(&self) -> Vec<u32> {
+        self.seconds_left.lock().unwrap().clone()
     }
 }
 
@@ -193,6 +205,7 @@ impl ExportRecordStore for MemoryRecordStore {
     }
 
     fn save(&self, record: &ExportRecord) -> AppResult<()> {
+        self.seconds_left.lock().unwrap().extend(record.export.estimated_seconds_left);
         self.records.lock().unwrap().insert(record.export.id.clone(), record.clone());
         Ok(())
     }

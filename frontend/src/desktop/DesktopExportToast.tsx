@@ -2,19 +2,19 @@ import type { AudioExport } from '../types/api';
 import { ExportToast } from './components/ExportToast/ExportToast';
 import type { ExportSaves } from './hooks/useExportSaves';
 import { exportSeconds, formatDuration } from './utils/format';
+import type { ToastPlacement } from '../utils/toastPlacement';
 
 interface DesktopExportToastProps {
   job: AudioExport;
   saves: ExportSaves;
-  /** The reader's chapters rail is open (the toast moves above the pill). */
-  railOpen: boolean;
+  placement: ToastPlacement;
   onDismiss: () => void;
   onOpenBook: () => void;
 }
 
 /** The toast for one export that ended: ready (then moving, saved, a failed save or reveal), stopped, or its file gone. */
-export const DesktopExportToast = ({ job, saves, railOpen, onDismiss, onOpenBook }: DesktopExportToastProps) => {
-  const base = { bookTitle: job.title, railOpen, onDismiss };
+export const DesktopExportToast = ({ job, saves, placement, onDismiss, onOpenBook }: DesktopExportToastProps) => {
+  const base = { bookTitle: job.title, placement, onDismiss };
   if (job.status !== 'done') {
     const reasonText = job.pausedBy === 'storageFull' ? `${job.title}: the disk is full.` : `${job.title}: the export couldn't continue.`;
     return <ExportToast kind="stopped" reasonText={reasonText} onOpenBook={onOpenBook} {...base} />;

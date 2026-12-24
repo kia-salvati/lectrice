@@ -1,6 +1,8 @@
 //! Rule 9 (view part): code keeps its layout. PDFs drop leading spaces, so the indent and the
 //! gaps between words are rebuilt from x positions and the monospace char width.
 
+use std::collections::HashMap;
+
 use super::lines::Line;
 
 const MIN_CHARS_FOR_WIDTH: usize = 3;
@@ -17,28 +19,28 @@ const MAX_SPACES: usize = 80;
 /// Each code line's text with its rebuilt indent, in order.
 pub fn code_lines(lines: &[Line]) -> Vec<String> {
     let char_width = char_width(lines);
-    lines
-        .iter()
-        .map(|line| {
-            let base = lines.iter().filter(|other| other.page == line.page).map(|other| other.left).fold(f32::INFINITY, f32::min);
-            format!("{}{}", " ".repeat(space_count(line.left - base, char_width)), line_text(line, char_width))
-        })
-        .collect()
+    let mut left_edges: HashMap<u32, f32> = HashMap::new();
+    for line in lines {
+        let edge = left_edges.entry(line.page).or_insert(f32::INFINITY);
+        *edge = edge.min(line.left);
+    }
+    lines.iter().map(|line| format!("{}{}", " ".repeat(space_count(line.left - left_edges[&line.page], char_width)), line_text(line, char_width))).collect()
 }
 
+/// A gap is as wide as the page shows it, even when the PDF has only one space char there.
 fn line_text(line: &Line, char_width: f32) -> String {
     let mut text = String::new();
     for (index, piece) in line.pieces.iter().enumerate() {
         if let Some(previous) = index.checked_sub(1).map(|previous| &line.pieces[previous]) {
             let gap = piece.left - previous.right;
-            let has_space = text.ends_with(' ') || piece.text.starts_with(' ');
-            if !has_space && gap > char_width * MIN_SPACE_SHARE {
+            let has_space = previous.text.ends_with(' ') || piece.text.starts_with(' ');
+            if has_space || gap > char_width * MIN_SPACE_SHARE {
                 text.push_str(&" ".repeat(space_count(gap, char_width).max(1)));
             }
         }
-        text.push_str(&piece.text);
+        text.push_str(piece.text.trim_end());
     }
-    text.trim_end().to_string()
+    text
 }
 
 /// How many spaces fill `width` points, at most `MAX_SPACES` (a NaN width gives none).
@@ -77,6 +79,12 @@ mod tests {
         let lines =
             lines_of(&[run("metadata:", 54.0, 500.0, 7.0, "Mono"), run("name: demo", 61.0, 490.0, 7.0, "Mono"), run("spec:", 54.0, 480.0, 7.0, "Mono")]);
         assert_eq!(code_lines(&lines), ["metadata:", "  name: demo", "spec:"]);
+    }
+
+    #[test]
+    fn columns_in_a_listing_keep_their_distance() {
+        let lines = lines_of(&[run("NAME ", 50.0, 500.0, 10.0, "Mono"), run("READY", 120.0, 500.0, 10.0, "Mono"), run("demo", 50.0, 488.0, 10.0, "Mono")]);
+        assert_eq!(code_lines(&lines)[0], format!("NAME{}READY", " ".repeat(9)));
     }
 
     /// Review L1: a zero font size made the width 0, so a gap asked for `usize::MAX` spaces.

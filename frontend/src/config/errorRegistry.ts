@@ -11,8 +11,15 @@ export const ERROR_CODES = {
   RequestCancelled: 1008,
   RequestForbidden: 1009,
   PdfTooComplex: 1010,
+  PdfReadFailed: 1011,
+  PdfReaderMissing: 1012,
+  NotEnoughMemory: 1013,
   DocumentNotFound: 1101,
   SentenceNotFound: 1102,
+  ImageNotFound: 1103,
+  PageNotFound: 1104,
+  TooManyBookmarks: 1105,
+  DocumentDamaged: 1106,
   VoiceUnknown: 2001,
   SpeechEngineUnavailable: 2002,
   SpeechSynthesisFailed: 2003,
@@ -29,6 +36,8 @@ export const ERROR_CODES = {
   StorageFull: 4004,
   ExportPaused: 4005,
   FileUnreadable: 4006,
+  BackupInvalid: 4101,
+  BackupTooNew: 4102,
   HelperNotPaired: 5001,
   HelperPairingFailed: 5002,
   HelperUnreachable: 5003,
@@ -43,7 +52,7 @@ export type RegistryErrorName = keyof typeof ERROR_CODES;
 
 export const isRegistryErrorName = (value: string): value is RegistryErrorName => Object.hasOwn(ERROR_CODES, value);
 
-export const CLIENT_ERROR_NAMES = ['NetworkError', 'UnexpectedResponse', 'FileNotPdf', 'FileEmpty', 'FileTooLarge', 'AudioPlaybackFailed'] as const;
+export const CLIENT_ERROR_NAMES = ['NetworkError', 'UnexpectedResponse', 'FileNotPdf', 'FileEmpty', 'FileTooLarge', 'FileGone', 'AudioPlaybackFailed', 'SoundOutputFailed'] as const;
 
 /** The registry's fallback, used when an answer carries no readable error body. */
 export const INTERNAL_ERROR = { name: 'Internal', code: ERROR_CODES.Internal, message: 'Something went wrong.' } as const;

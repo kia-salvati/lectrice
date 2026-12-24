@@ -47,7 +47,7 @@ Checked and found correct (no change):
   `Adapters`/`assemble`. Constants are named.
 - Logging: only ids, counts, sizes, durations and paths. A smoke-test log had no text, title or label fields (the
   `file_name` import log is from v1, unchanged).
-- Public-repo rule: no text from `~/Desktop/*.pdf` in the diff, the new files or the tests (test books use invented lines).
+- Public-repo rule: no text from real books in the diff, the new files or the tests (test books use invented lines).
 
 ## Verification (2026-10-24, in `backend/` unless noted)
 
@@ -63,11 +63,11 @@ Checked and found correct (no change):
 | `cargo test -p lectrice-infra --no-default-features --features pdfium,kokoro,time-stretch` | ok: 86 passed |
 | `frontend/`: `npx tsc -b`, `npm run lint` (oxlint), `npm test` | ok, ok, 21 passed (`package.json` has no `typecheck` script; `tsc -b` is what `build` runs) |
 
-Not run: the ignored book tests (`~/Desktop` PDFs) and the three real-Kokoro tests.
+Not run: the ignored book tests (local PDFs) and the three real-Kokoro tests.
 
 **Smoke test:** the release binary on **:7891** (not :7878), with a temporary config, a temporary `data_dir` and a
 separate `cache_dir` in the scratchpad, `max_sentences = 30`.
-- Health `ready`. Imported the smallest `~/Desktop` book: 201, 8,031 sentences, `cleanerVersion` 3.
+- Health `ready`. Imported the smallest test book: 201, 8,031 sentences, `cleanerVersion` 3.
 - Sentence audio 200 `audio/wav`. Clips went under `cache_dir/audio`.
 - `GET /api/voices/bf_emma/sample`: 200 in 1.0 s, then 200 in 0.9 ms (read from `cache_dir/samples`).
 - M4B export: 202 with every new field. `done` 30/30, `fileBytes` set, location `appStorage`, file

@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lectrice — Images in the reading view · options</title>
+<style>
+/* Tokens copied from frontend/src/styles/tokens.css; the phone frame follows design/2026-10-23-android-quiet-v2.html. */
+:root{
+  --bg:#ffffff; --bg2:#f3f3ef; --fg:#1c1f24; --fg2:#5b636d; --line:#d3d3cd; --control-line:#8a8a84;
+  --accent:#1d5fae; --on-accent:#ffffff; --hl:#ffe58f; --hl-fg:#1c1f24; --ok-bg:#e5f0dc; --ok-fg:#22461a;
+  --serif:Charter, "Iowan Old Style", Georgia, "Times New Roman", serif;
+  --sans:system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, Cantarell, sans-serif;
+  --figure-paper:#ffffff; --viewer-backdrop:rgba(0,0,0,.88); --viewer-fg:#e8e6e1;
+  color-scheme:light;
+}
+:root[data-theme="dark"], .force-dark{
+  --bg:#121417; --bg2:#1c1f24; --fg:#e8e6e1; --fg2:#a8adb5; --line:#363a41; --control-line:#6e737c;
+  --accent:#8ab8ff; --on-accent:#0b1a33; --hl:#4d4214; --hl-fg:#fff6d8; --ok-bg:#25361e; --ok-fg:#cde8bf;
+  color-scheme:dark;
+}
+*{box-sizing:border-box; scrollbar-width:none}
+*::-webkit-scrollbar{display:none}
+[hidden]{display:none !important}
+body{margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 var(--sans)}
+button{font:inherit; color:inherit}
+:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+
+/* ===== page chrome ===== */
+.toolbar{position:sticky; top:0; z-index:5; height:56px; display:flex; align-items:center; gap:24px; padding:0 24px; background:var(--bg2); border-bottom:1px solid var(--line)}
+.toolbar strong{font-weight:600}
+.seg{display:inline-flex; gap:4px; align-items:center; margin-left:auto}
+.seg span{color:var(--fg2); font-size:14px; margin-right:4px}
+.seg button{border:1px solid var(--line); border-radius:999px; padding:4px 12px; font-size:14px; background:var(--bg); cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--accent); color:var(--on-accent); border-color:transparent}
+main{max-width:1440px; margin:0 auto; padding:24px}
+h1{font-size:28px; margin:0 0 8px}
+.lead{max-width:62rem; margin:0 0 8px}
+section{margin-top:40px; padding-top:20px; border-top:1px solid var(--line)}
+section > h2{font-size:22px; margin:0 0 8px; display:flex; align-items:center; gap:12px; flex-wrap:wrap}
+.badge{font-size:13px; font-weight:600; padding:2px 10px; border-radius:999px; background:var(--ok-bg); color:var(--ok-fg)}
+.facts{max-width:62rem; margin:0 0 16px; padding:0; list-style:none}
+.facts li{margin:0 0 4px}
+.facts b{font-weight:600}
+.frames{display:flex; flex-wrap:wrap; gap:32px; align-items:flex-start}
+.frame-label{font-size:14px; color:var(--fg2); margin:0 0 8px}
+.detail{display:grid; grid-template-columns:minmax(14rem, 20rem) 1fr; gap:24px 32px; align-items:start; margin-top:28px}
+@media (max-width:900px){ .detail{grid-template-columns:1fr} }
+.detail h3{font-size:18px; margin:0 0 6px}
+.detail p{margin:0 0 8px}
+.pair{display:flex; flex-wrap:wrap; gap:24px; align-items:flex-start}
+.pair > div{flex:1 1 300px; max-width:460px}
+.replay{border:1px solid var(--line); border-radius:6px; padding:.4rem .75rem; font-size:.875rem; background:var(--bg); cursor:pointer}
+
+/* ===== desktop frame ===== */
+.desk{width:940px; max-width:100%; border:1px solid var(--line); border-radius:10px; overflow:hidden; background:var(--bg); color:var(--fg)}
+.desk .bar{height:30px; background:var(--bg2); border-bottom:1px solid var(--line); display:flex; align-items:center; gap:6px; padding:0 12px; font-size:12px; color:var(--fg2)}
+.desk .bar i{width:10px; height:10px; border-radius:50%; background:var(--line)}
+.desk .bar span{margin-left:8px}
+.desk .view{position:relative; height:600px; overflow-y:auto; overflow-x:hidden; --gutter:4.5rem; --pad:1rem}
+.desk.short .view{height:auto; --gutter:1.5rem}
+.desk.short .article{padding-block:1.25rem .25rem}
+
+/* ===== phone frame ===== */
+.phone{display:inline-block; border:10px solid #0b0b0c; border-radius:44px; background:#0b0b0c; vertical-align:top}
+.phone .screen{position:relative; width:360px; height:700px; overflow:hidden; border-radius:34px; background:var(--bg); color:var(--fg)}
+.phone .status{height:36px; display:flex; align-items:center; justify-content:space-between; padding:0 24px; font:500 13px var(--sans)}
+.phone .view{position:relative; height:calc(100% - 36px); overflow-y:auto; overflow-x:hidden; --gutter:0rem; --pad:20px}
+.phone .gesture{position:absolute; left:50%; bottom:8px; width:108px; height:4px; margin-left:-54px; border-radius:2px; background:var(--fg2); z-index:4; pointer-events:none}
+
+/* ===== the reading view (frontend/src/components/ReadingView) ===== */
+.article{position:relative; max-width:calc(40rem + 2 * var(--gutter) + 2 * var(--pad)); margin:0 auto; padding:2rem var(--pad) 7rem; font-family:var(--serif); font-size:1.1875rem; line-height:1.7; overflow-wrap:anywhere}
+.phone .article{font-size:1.0625rem; padding-top:1rem}
+.block{position:relative; padding-inline:var(--gutter)}
+.article h1{font-size:1.65rem; line-height:1.25; margin:0 0 1rem}
+.article p{margin:0 0 1em}
+.article p.caption{font:.875rem/1.5 var(--sans); color:var(--fg2); margin:-.5em 0 1.25em}
+.marker{font:.75rem/1.2 var(--sans); color:var(--fg2); user-select:none; white-space:nowrap; position:absolute; left:0; width:calc(var(--gutter) - .75rem); text-align:right; padding-top:.45em}
+.phone .marker{position:static; display:inline-block; width:auto; margin-right:.35em; border:1px solid var(--line); border-radius:4px; padding:0 .3em}
+.phone .block > .marker:first-child{display:block; width:max-content; margin:0 0 .4em}
+.hl{background:var(--hl); color:var(--hl-fg); border-radius:3px; box-shadow:0 0 0 2px var(--hl)}
+.read{color:var(--fg2)}
+
+/* ===== figures ===== */
+.fig{margin:0 auto 1em; width:calc(var(--share) * 100%)}
+.fig-btn{display:block; width:100%; aspect-ratio:var(--w) / var(--h); padding:0; border:0; border-radius:6px; overflow:hidden; background:var(--figure-paper); cursor:zoom-in}
+.fig-btn svg{display:block; width:100%; height:100%}
+:root[data-theme="dark"] .fig-btn svg, .force-dark .fig-btn svg{filter:brightness(.9)}
+
+/* B: a figure that filled the column breaks out; edge to edge on the phone */
+.desk .opt-b .fig[data-full]{width:140%; margin-inline:-20%}
+.phone .opt-b .fig[data-full]{width:calc(100% + 2 * var(--pad)); margin-inline:calc(-1 * var(--pad))}
+.phone .opt-b .fig[data-full] .fig-btn{border-radius:0}
+
+/* C: never taller than 220 px */
+.opt-c .fig{width:min(calc(var(--share) * 100%), calc(220px * var(--w) / var(--h)))}
+
+/* dark choice 2: drawings inverted, photos unchanged, no card */
+.dark2 .fig-btn{background:transparent}
+.dark2 .fig[data-kind="drawing"] .fig-btn svg{filter:invert(1) hue-rotate(180deg)}
+.dark2 .fig[data-kind="photo"] .fig-btn svg{filter:none}
+
+/* loading and failure */
+.fig-btn.loading{background:var(--bg2); cursor:default}
+.fig-btn.loading svg{opacity:0}
+.fig-btn.fading svg{opacity:1; transition:opacity 150ms linear}
+@media (prefers-reduced-motion:reduce){ .fig-btn.fading svg{transition:none} }
+.fig-missing{margin:0 0 1em; padding:.5rem .75rem; border:1px solid var(--line); border-radius:6px; background:var(--bg2); font:.875rem/1.5 var(--sans); color:var(--fg)}
+
+/* ===== the pill (shortened) ===== */
+.pill{position:sticky; bottom:16px; z-index:3; width:max-content; max-width:calc(100% - 24px); margin:-4.5rem auto 0; display:flex; align-items:center; gap:8px; padding:6px 14px 6px 6px; border:1px solid var(--line); border-radius:999px; background:var(--bg); box-shadow:0 4px 16px rgba(0,0,0,.14); font:.8125rem var(--sans); color:var(--fg2)}
+.phone .pill{bottom:24px}
+.pill b{width:34px; height:34px; border-radius:50%; display:grid; place-items:center; border:1px solid var(--line); color:var(--fg)}
+.pill b.play{background:var(--accent); color:var(--on-accent); border-color:transparent}
+.pill svg{width:16px; height:16px}
+
+/* ===== the viewer ===== */
+.viewer{position:absolute; inset:0; z-index:6; display:grid; grid-template-rows:1fr auto; gap:12px; justify-items:center; align-items:center; padding:56px 24px 24px; background:var(--viewer-backdrop); color:var(--viewer-fg); font-family:var(--sans)}
+.viewer .shot{min-height:0; height:100%; width:100%; display:grid; place-items:center; container-type:size}
+.viewer .shot svg{display:block; width:min(100cqw, 100cqh * var(--w) / var(--h)); aspect-ratio:var(--w) / var(--h); background:var(--figure-paper); border-radius:6px}
+.viewer .cap{margin:0; max-width:40rem; text-align:center; font-size:.875rem; line-height:1.5}
+.viewer .close{position:absolute; top:12px; right:12px; display:inline-flex; align-items:center; gap:6px; padding:.4rem .75rem; border:1px solid rgba(255,255,255,.4); border-radius:6px; background:rgba(0,0,0,.4); color:#fff; font-size:.875rem; cursor:pointer}
+.viewer .close svg{width:16px; height:16px}
+.viewer .hint{position:absolute; left:16px; top:21px; font-size:.75rem; color:#c9ccd1; pointer-events:none}
+.phone .viewer{padding:56px 12px 28px}
+.static-viewer{height:420px; position:relative}
+dialog.live-viewer{position:fixed; inset:0; width:100vw; height:100vh; max-width:none; max-height:none; margin:0; padding:0; border:0; background:transparent}
+dialog.live-viewer::backdrop{background:transparent}
+dialog.live-viewer .viewer{position:fixed}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="g-sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#27325c"/><stop offset=".55" stop-color="#b9647a"/><stop offset=".8" stop-color="#eda86a"/><stop offset="1" stop-color="#f7dba3"/>
+    </linearGradient>
+    <radialGradient id="g-glow" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#fff3c4" stop-opacity=".95"/><stop offset=".35" stop-color="#ffd778" stop-opacity=".55"/><stop offset="1" stop-color="#ffd778" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="g-sill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7a5236"/><stop offset="1" stop-color="#3d2718"/>
+    </linearGradient>
+    <linearGradient id="g-brass" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#6b4a14"/><stop offset=".5" stop-color="#e0b453"/><stop offset="1" stop-color="#6b4a14"/>
+    </linearGradient>
+  </defs>
+
+  <!-- wide diagram with labels -->
+  <symbol id="fig-diagram" viewBox="0 0 640 300">
+    <g fill="none" stroke="#1c1f24" stroke-width="2" stroke-linejoin="round">
+      <path d="M250 272h140v-8q0-6-10-8H260q-10 2-10 8z" fill="#d9d9d2"/>
+      <ellipse cx="320" cy="226" rx="62" ry="32" fill="#f6efd9"/>
+      <path d="M260 232a62 32 0 0 0 120 0q-60 10-120 0z" fill="#e3c878" stroke-width="1.5"/>
+      <rect x="300" y="180" width="40" height="16" rx="2" fill="#c9c9c2"/>
+      <path d="M340 188h22"/><circle cx="367" cy="188" r="5" fill="#c9c9c2"/>
+      <rect x="316" y="150" width="8" height="30" fill="#ffffff"/>
+      <path d="M320 150q-9-14 0-30q9 16 0 30z" fill="#f2a23a" stroke-width="1.5"/>
+      <path d="M302 180q-14-30 0-62q6-14 6-48h24q0 34 6 48q14 32 0 62"/>
+      <path d="M258 122l30-54h64l30 54z" fill="#dfe8f3" fill-opacity=".55"/>
+    </g>
+    <g stroke="#5b636d" stroke-width="1">
+      <path d="M178 92h94M178 160h138M178 222h80M178 266h72"/>
+      <path d="M462 60H332M462 136H326M462 188h-90M462 240H352"/>
+    </g>
+    <g font-family="system-ui, sans-serif" font-size="15" fill="#1c1f24">
+      <g text-anchor="end"><text x="170" y="97">Shade</text><text x="170" y="165">Wick</text><text x="170" y="227">Reservoir</text><text x="170" y="271">Base</text></g>
+      <text x="470" y="65">Chimney</text><text x="470" y="141">Flame</text><text x="470" y="193">Wick wheel</text><text x="470" y="245">Oil</text>
+    </g>
+  </symbol>
+
+  <!-- "photo": a scene made of gradients -->
+  <symbol id="fig-photo" viewBox="0 0 480 320">
+    <rect width="480" height="320" fill="url(#g-sky)"/>
+    <path d="M0 214q70-46 150-18t150-22t180 6v140H0z" fill="#2a2440"/>
+    <path d="M0 240q100-30 210-6t270-14v100H0z" fill="#1b1830"/>
+    <g fill="#2b1b12"><rect width="480" height="14"/><rect width="14" height="320"/><rect x="466" width="14" height="320"/><rect x="233" width="14" height="270"/><rect y="120" width="480" height="8"/></g>
+    <rect y="262" width="480" height="58" fill="url(#g-sill)"/>
+    <circle cx="340" cy="186" r="120" fill="url(#g-glow)"/>
+    <ellipse cx="340" cy="268" rx="110" ry="12" fill="#ffd778" fill-opacity=".28"/>
+    <path d="M312 262h56v-6q-4-8-14-10v-12h-28v12q-10 2-14 10z" fill="url(#g-brass)"/>
+    <rect x="329" y="218" width="22" height="16" fill="#3a2a10"/>
+    <path d="M327 218q-10-22 0-42q5-10 5-26h16q0 16 5 26q10 20 0 42z" fill="#fff6d2" fill-opacity=".5" stroke="#fff6d2" stroke-opacity=".7"/>
+    <path d="M340 214q-7-12 0-24q7 12 0 24z" fill="#fffbe6"/>
+    <path d="M70 262h70v-28q-35-16-70 0z" fill="#20160f"/><rect x="150" y="230" width="34" height="32" rx="3" fill="#20160f"/>
+  </symbol>
+
+  <!-- small drawing -->
+  <symbol id="fig-small" viewBox="0 0 160 140">
+    <g fill="#f6efd9" stroke="#1c1f24" stroke-width="2" stroke-linejoin="round">
+      <path d="M18 108V46h30v62z"/>
+      <path d="M65 108V54q15-18 30 0v54z"/>
+      <path d="M112 108V60l15-22l15 22v48z"/>
+    </g>
+    <path d="M10 108h140" stroke="#1c1f24" stroke-width="2"/>
+    <g font-family="system-ui, sans-serif" font-size="14" fill="#1c1f24" text-anchor="middle"><text x="33" y="128">a</text><text x="80" y="128">b</text><text x="127" y="128">c</text></g>
+  </symbol>
+
+  <!-- tall drawing -->
+  <symbol id="fig-tall" viewBox="0 0 180 420">
+    <g fill="none" stroke="#1c1f24" stroke-width="2" stroke-linejoin="round">
+      <path d="M52 30h56l26 84H26z" fill="#f6efd9"/>
+      <path d="M80 114v276" stroke-width="4"/>
+      <path d="M98 114v40"/><circle cx="98" cy="158" r="4" fill="#1c1f24"/>
+      <ellipse cx="80" cy="394" rx="48" ry="10" fill="#d9d9d2"/>
+      <path d="M68 250h24M68 258h24"/>
+    </g>
+    <g stroke="#5b636d" stroke-width="1" fill="none"><path d="M158 30v374M152 30h12M152 404h12"/></g>
+    <text x="150" y="222" transform="rotate(-90 150 222)" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" fill="#1c1f24">150 cm</text>
+  </symbol>
+
+  <symbol id="i-prev" viewBox="0 0 24 24"><path fill="currentColor" d="M6 5h2v14H6zM20 5v14L9 12z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M7 4v16l14-8z"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path fill="currentColor" d="M16 5h2v14h-2zM4 5v14l11-7z"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path stroke="currentColor" stroke-width="2" d="M6 6l12 12M18 6L6 18"/></symbol>
+</svg>
+
+<div class="toolbar">
+  <strong>Lectrice · images in the reading view</strong>
+  <div class="seg" role="group" aria-label="Theme"><span>Theme</span>
+    <button type="button" data-set-theme="light" aria-pressed="true">Light</button>
+    <button type="button" data-set-theme="dark" aria-pressed="false">Dark</button>
+  </div>
+</div>
+
+<main>
+  <h1>Images in the reading view</h1>
+  <p class="lead">Every figure, diagram and photo of the PDF is shown at its place in the text, next to its caption. Images are never spoken. Three ways to size them follow, each in a desktop window and on a phone. The frames scroll, and a click on any picture opens the viewer. The sample text and drawings are invented.</p>
+
+  <section id="option-a">
+    <h2>A · In the column <span class="badge">Recommended</span></h2>
+    <ul class="facts">
+      <li><b>What it is:</b> a figure keeps the share of the column it had in the PDF, is never wider than the column, and is centred. The caption sits under it.</li>
+      <li><b>Good for:</b> every kind of book. A small drawing stays small and a full-width diagram fills the column.</li>
+      <li><b>Cost:</b> a wide diagram with small labels can be hard to read on a phone until it is opened.</li>
+      <li><b>Why recommended:</b> it looks like the book, the text width stays calm, and detail is one tap away.</li>
+    </ul>
+    <div class="frames" data-frames="opt-a"></div>
+  </section>
+
+  <section id="option-b">
+    <h2>B · Wide</h2>
+    <ul class="facts">
+      <li><b>What it is:</b> like A, but a figure that filled the column in the PDF breaks out: up to 1.4× the column on the desktop, edge to edge on the phone.</li>
+      <li><b>Good for:</b> books whose large diagrams carry the content.</li>
+      <li><b>Cost:</b> the page width changes while reading, wide figures cover the page-number margin, and on a phone the gain is only the side padding.</li>
+    </ul>
+    <div class="frames" data-frames="opt-b"></div>
+  </section>
+
+  <section id="option-c">
+    <h2>C · Compact</h2>
+    <ul class="facts">
+      <li><b>What it is:</b> every figure is at most 220 px high, so the reading stays dense.</li>
+      <li><b>Good for:</b> listening mostly, with a glance at the page now and then.</li>
+      <li><b>Cost:</b> tall figures and labelled diagrams become too small to read. The viewer is needed for any detail.</li>
+    </ul>
+    <div class="frames" data-frames="opt-c"></div>
+  </section>
+
+  <section id="details">
+    <h2>Details · the same for all three options</h2>
+
+    <div class="detail">
+      <div>
+        <h3>Dark theme</h3>
+        <p><b>1 (recommended):</b> the picture keeps its colours on a light card with 6 px corners, dimmed to 90 % brightness.</p>
+        <p><b>2:</b> drawings are inverted, photos stay unchanged.</p>
+      </div>
+      <div class="pair">
+        <div><p class="frame-label">1 · light card, 90 % brightness</p><div class="desk short force-dark"><div class="view"><div class="article" data-dark-sample></div></div></div></div>
+        <div><p class="frame-label">2 · drawings inverted</p><div class="desk short force-dark dark2"><div class="view"><div class="article" data-dark-sample></div></div></div></div>
+      </div>
+    </div>
+
+    <div class="detail">
+      <div>
+        <h3>Loading</h3>
+        <p>The width and height are known, so the space is there before the file arrives: a flat area, no spinner, no jump. The picture fades in over 150 ms (no fade when the system asks for reduced motion).</p>
+        <button type="button" class="replay" id="replay">Show the loading again</button>
+      </div>
+      <div class="pair">
+        <div><p class="frame-label">Before the file arrives</p><div class="desk short"><div class="view"><div class="article" data-loading-sample="still"></div></div></div></div>
+        <div><p class="frame-label">Arrived</p><div class="desk short"><div class="view"><div class="article" data-loading-sample="live"></div></div></div></div>
+      </div>
+    </div>
+
+    <div class="detail">
+      <div>
+        <h3>Could not be shown</h3>
+        <p>One line in place of the picture, with where to find it in the PDF. The caption stays.</p>
+      </div>
+      <div class="pair">
+        <div><div class="desk short"><div class="view"><div class="article" data-missing-sample></div></div></div></div>
+      </div>
+    </div>
+
+    <div class="detail">
+      <div>
+        <h3>Viewer</h3>
+        <p>A dark backdrop, the picture fitted to the window, its caption under it and a Close button at the top right.</p>
+        <p>Esc, a click on the backdrop and Back close it. On the phone, pinch and double-tap zoom. Focus returns to the figure.</p>
+      </div>
+      <div class="frames">
+        <div><p class="frame-label">Desktop</p><div class="desk"><div class="bar"><i></i><i></i><i></i><span>Lectrice</span></div><div class="view static-viewer" data-viewer-sample="diagram"></div></div></div>
+        <div><p class="frame-label">Phone</p><div class="phone"><div class="screen"><div class="view" style="height:100%" data-viewer-sample="tall" data-hint="Pinch or double-tap to zoom"></div><span class="gesture"></span></div></div></div>
+      </div>
+    </div>
+
+    <div class="detail">
+      <div>
+        <h3>While listening</h3>
+        <p>A figure is never highlighted and nothing is spoken for it. The voice goes from the sentence before it to the sentence after it.</p>
+      </div>
+      <div class="pair">
+        <div><div class="desk short"><div class="view"><div class="article" data-listening-sample></div></div></div></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog class="live-viewer" id="live-viewer" aria-label="Image"></dialog>
+
+<script>
+const FIGURES = {
+  diagram: { w: 640, h: 300, share: 1, kind: 'drawing', page: 36, caption: 'Figure 3.1. The parts of a table lamp, from the base to the chimney.' },
+  small: { w: 160, h: 140, share: 0.3, kind: 'drawing', page: 37, caption: 'Figure 3.2. Three ways to trim a wick: flat (a), rounded (b) and pointed (c).' },
+  photo: { w: 480, h: 320, share: 0.8, kind: 'photo', page: 37, caption: 'Figure 3.3. A lit lamp on the workshop sill at dusk.' },
+  tall: { w: 180, h: 420, share: 0.35, kind: 'drawing', page: 38, caption: 'Figure 3.4. A standing lamp for the reading corner.' },
+};
+
+const picture = (key) => `<svg viewBox="0 0 ${FIGURES[key].w} ${FIGURES[key].h}" role="img" aria-label="${FIGURES[key].caption}"><use href="#fig-${key}"/></svg>`;
+
+const figure = (key, buttonClass = '') => {
+  const f = FIGURES[key];
+  return `<div class="block"><figure class="fig" data-kind="${f.kind}"${f.share >= 1 ? ' data-full' : ''} style="--share:${f.share}; --w:${f.w}; --h:${f.h}">
+    <button type="button" class="fig-btn ${buttonClass}" data-open="${key}" aria-label="Enlarge image, page ${f.page}">${picture(key)}</button>
+  </figure></div>`;
+};
+const caption = (key) => `<div class="block"><p class="caption">${FIGURES[key].caption}</p></div>`;
+const marker = (page) => `<span class="marker" title="PDF page ${page + 14}">p. ${page}</span>`;
+const paragraph = (html) => `<div class="block"><p>${html}</p></div>`;
+
+const PILL = `<div class="pill" aria-hidden="true"><b><svg><use href="#i-prev"/></svg></b><b class="play"><svg><use href="#i-play"/></svg></b><b><svg><use href="#i-next"/></svg></b><span>p. 37 · 3. The Oil Lamp</span></div>`;
+
+const article = (option) => `<div class="article ${option}">
+  <div class="block">${marker(36)}<h1>3. The Oil Lamp</h1></div>
+  ${paragraph('An oil lamp is a small machine with one job: to lift fuel to a flame at the pace the flame burns it. Everything on the lamp serves that. The reservoir holds the oil, the wick carries it up, and the chimney pulls air past the flame so that it burns clean.')}
+  ${paragraph('It helps to know the names of the parts before taking a lamp apart. The drawing below shows a common table lamp cut down the middle.')}
+  ${figure('diagram')}${caption('diagram')}
+  ${paragraph(`A new wick is cut square, but it seldom burns well that way. ${marker(37)}The corners draw more oil than the middle, so the flame grows two horns and smokes the glass. Trimming the top to a gentle curve gives a round, steady flame.`)}
+  ${figure('small')}${caption('small')}
+  ${paragraph('Light the lamp with the wick low, set the chimney in place, and wait a minute before turning the wheel up. Cold glass cracks when the flame is raised too soon.')}
+  ${figure('photo')}${caption('photo')}
+  ${paragraph(`A lamp by the window was once a sign that someone was home. ${marker(38)}For reading, though, the light should come from above and behind the shoulder, which is why the standing lamp took over the reading corner.`)}
+  ${figure('tall')}${caption('tall')}
+  ${paragraph('The same rules hold for a standing lamp as for a table lamp: a trimmed wick, a clean chimney and a patient hand on the wheel.')}
+</div>${PILL}`;
+
+const desktopFrame = (option) => `<div><p class="frame-label">Desktop</p><div class="desk"><div class="bar"><i></i><i></i><i></i><span>Lectrice</span></div><div class="view">${article(option)}</div></div></div>`;
+const phoneFrame = (option) => `<div><p class="frame-label">Phone</p><div class="phone"><div class="screen"><div class="status"><span>9:41</span><span>82 %</span></div><div class="view">${article(option)}</div><span class="gesture"></span></div></div></div>`;
+
+for (const holder of document.querySelectorAll('[data-frames]')) holder.innerHTML = desktopFrame(holder.dataset.frames) + phoneFrame(holder.dataset.frames);
+
+for (const holder of document.querySelectorAll('[data-dark-sample]')) {
+  holder.innerHTML = `${figure('small')}${caption('small')}${figure('photo')}${caption('photo')}`;
+}
+document.querySelector('[data-loading-sample="still"]').innerHTML = `${paragraph('It helps to know the names of the parts before taking a lamp apart.')}${figure('diagram', 'loading')}${caption('diagram')}`;
+document.querySelector('[data-loading-sample="live"]').innerHTML = `${paragraph('It helps to know the names of the parts before taking a lamp apart.')}${figure('diagram')}${caption('diagram')}`;
+document.querySelector('[data-missing-sample]').innerHTML = `${paragraph('Light the lamp with the wick low, set the chimney in place, and wait a minute before turning the wheel up.')}<div class="block"><p class="fig-missing">This image couldn’t be shown. It’s on page 37 of the PDF.</p></div>${caption('photo')}${paragraph('A lamp by the window was once a sign that someone was home.')}`;
+document.querySelector('[data-listening-sample]').innerHTML = `${paragraph('<span class="read">It helps to know the names of the parts before taking a lamp apart.</span> <span class="hl">The drawing below shows a common table lamp cut down the middle.</span>')}${figure('small')}${caption('small')}${paragraph('A new wick is cut square, but it seldom burns well that way.')}`;
+
+const viewer = (key, hint) => `<div class="viewer" data-backdrop>
+  ${hint ? `<span class="hint">${hint}</span>` : ''}
+  <button type="button" class="close" data-close><svg><use href="#i-close"/></svg>Close</button>
+  <div class="shot" data-backdrop style="--w:${FIGURES[key].w}; --h:${FIGURES[key].h}">${picture(key)}</div>
+  <p class="cap">${FIGURES[key].caption}</p>
+</div>`;
+for (const holder of document.querySelectorAll('[data-viewer-sample]')) holder.innerHTML = viewer(holder.dataset.viewerSample, holder.dataset.hint);
+
+/* The live viewer: a native modal dialog, so Esc closes it and focus returns to the figure. */
+const live = document.getElementById('live-viewer');
+document.addEventListener('click', (event) => {
+  const opener = event.target.closest('[data-open]');
+  if (opener && !opener.classList.contains('loading')) {
+    live.innerHTML = viewer(opener.dataset.open);
+    live.showModal();
+    return;
+  }
+  if (live.open && (event.target.closest('[data-close]') || event.target.matches('[data-backdrop]'))) live.close();
+});
+
+/* Loading demo: the space is held, then the picture fades in. */
+const replayLoading = () => {
+  const button = document.querySelector('[data-loading-sample="live"] .fig-btn');
+  button.classList.remove('fading');
+  button.classList.add('loading');
+  setTimeout(() => button.classList.replace('loading', 'fading'), 900);
+};
+document.getElementById('replay').addEventListener('click', replayLoading);
+
+const setTheme = (theme) => {
+  document.documentElement.dataset.theme = theme;
+  for (const button of document.querySelectorAll('[data-set-theme]')) button.setAttribute('aria-pressed', String(button.dataset.setTheme === theme));
+};
+for (const button of document.querySelectorAll('[data-set-theme]')) button.addEventListener('click', () => setTheme(button.dataset.setTheme));
+/* "#dark" in the address opens the page in the dark theme. */
+setTheme(location.hash === '#dark' || (location.hash !== '#light' && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light');
+</script>
+</body>
+</html>

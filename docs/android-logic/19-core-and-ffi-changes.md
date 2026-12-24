@@ -157,7 +157,8 @@ The desktop web API may gain `speed` on `POST /api/documents/{id}/exports` later
 - Voices are checked against the loaded engine (both bundles expose the same 28 English voice ids; UNVERIFIED for the int8
   bundle's `voices.bin`: the spike checks it; if they differ, `StartAudioExport` refuses an unknown voice with `VoiceUnknown`).
 - `ExportJobs` runs the **oldest queued job whose `engine_id` equals the loaded engine's id**. Other queued jobs wait.
-  `AudioExport.waiting_for_engine: bool` (computed when the export is read, not stored) tells the UI.
+  `AudioExport.waiting_for_engine: bool` (computed when the export is read, not stored) tells the UI. A running export
+  that stands behind other speech has `waiting_for_other_speech` in the same way.
 - The core still holds **one engine**. Swapping bundles = the ffi rebuilding the speech + export services with the new
   engine (spec §5.2 `reload_engine`). A running job is paused by that (reason `EngineSwitch`, C24) and comes back with
   `resume_all`.
@@ -444,7 +445,7 @@ required now.
 | `SpeakArgs` | + `plan_ahead: bool` (default true) (C13) |
 | `ExportFormat` | `{ M4b }` only (the core keeps `Mp3` for the desktop) |
 | `start_export` | `(document_id, voice_id, variant, speed_percent: u16, read_skipped, range: ExportRangeRecord?, range_label: String?)` (format dropped) (C10, C12, C30) |
-| `AudioExportRecord` | + `speed_percent`, `engine_id`, `range`, `paused_by`, `stage`, `waiting_for_engine`, `file_bytes`, `location`, `error`, `title` (C10, C12, C19, C24, C30) |
+| `AudioExportRecord` | + `speed_percent`, `engine_id`, `range`, `paused_by`, `stage`, `waiting_for_engine`, `waiting_for_other_speech`, `file_bytes`, `location`, `error`, `title` (C10, C12, C19, C24, C30) |
 | `pause_export(id)` | reason `User`; new `pause_exports_for_system()` (the worker's `onStopped`) |
 | `resume_exports()` | resumes `System` and `EngineSwitch` only (C24); new `resume_export(id)` |
 | new | `delete_export(id)`, `list_all_exports()`, `mark_export_saved(id, uri)` (C19) |

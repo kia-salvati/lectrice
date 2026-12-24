@@ -1,23 +1,48 @@
+import { parseReadAloud, TEXT_ONLY } from '../src/utils/readAloud.ts';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { formatTimeLeft, formatRelativeTime } from '../src/utils/time.ts';
 import { buildPlaybackOrder, firstPlayableFromBlock, prefetchWindow, resolvePlayable, secondsBetween, startingSentenceId, stepFrom } from '../src/utils/playbackOrder.ts';
 import { planPageMarkers } from '../src/utils/pages.ts';
-import { checkPdfFile } from '../src/utils/pdfFile.ts';
+import { isSkippedBlock } from '../src/utils/blocks.ts';
+import { captionAfter, enlargeLabel, figureAltText, figureBox, missingImageNote } from '../src/utils/figures.ts';
+import { sentenceIdEnd } from '../src/utils/sentences.ts';
+import { checkPdfFile, hasPdfHeader } from '../src/utils/pdfFile.ts';
 import { createDialogSettleGate, waitForFileDialogToClose } from '../src/utils/fileDialogSettle.ts';
 import type { DialogSettleEnv } from '../src/utils/fileDialogSettle.ts';
 import { playerState, playerStatusParts } from '../src/utils/playerStatus.ts';
 import type { PlayerState, StatusLocation, StatusPart } from '../src/utils/playerStatus.ts';
+import { exportTimeLeftText } from '../src/utils/exportStatus.ts';
 import { exportPhase } from '../src/utils/exportPhase.ts';
+import { focusMovedByKeyboard } from '../src/utils/events.ts';
+import { hasOwnMarker } from '../src/utils/listItems.ts';
+import { formatPages } from '../src/utils/numbers.ts';
+import { addedText, addingText, failedText, leftOutText, progressText, tooManyText } from '../src/utils/importQueueText.ts';
 import { safeFileName } from '../src/utils/fileName.ts';
 import { serializeFormData } from '../src/utils/multipart.ts';
 import { percentRead } from '../src/utils/progress.ts';
-import { formatVoiceOption, groupVoices } from '../src/utils/voices.ts';
-import { buildTocTree, chapterLabel, formatChapterPercent, childrenText, currentEntryIndex, entryEndSentenceId, entryLength, entryProgress, filterTocTree, flattenTocTree, isChapterNode, isPartNode, nodeView, percentThrough, tocLocation, tocPath } from '../src/utils/toc.ts';
+import { formatVoiceOption, groupVoices, voiceToUse } from '../src/utils/voices.ts';
+import { buildTocTree, chapterLabel, formatChapterPercent, childrenText, currentEntryIndex, entryEndSentenceId, entryLength, entryProgress, flattenTocTree, isChapterNode, isPartNode, nodeView, percentThrough, tocLocation, tocPath } from '../src/utils/toc.ts';
 import type { CleanDocument, TocEntry, TocLevel } from '../src/types/document.ts';
 import type { AudioExport, ExportStatus } from '../src/types/api.ts';
 import type { Voice } from '../src/types/voice.ts';
+
+test('one page is not "1 pages"', () => {
+  assert.equal(formatPages(1), '1 page');
+  assert.equal(formatPages(1284), '1,284 pages');
+});
+
+test('Space belongs to a button only after Tab moved the focus, and a click takes it back', () => {
+  const after = (...events: { type: string; key?: string }[]) => events.reduce(focusMovedByKeyboard, false);
+  const click = { type: 'pointerdown' };
+  const tab = { type: 'keydown', key: 'Tab' };
+  const escape = { type: 'keydown', key: 'Escape' };
+  assert.equal(after(click), false);
+  assert.equal(after(click, escape), false, 'closing the panel opened with the mouse');
+  assert.equal(after(tab, { type: 'keydown', key: 'Enter' }), true);
+  assert.equal(after(tab, click), false);
+});
 
 // Ids: heading 0; code cue 1 + code lines 2, 3; paragraph 4, 5; caption 6 (no cue); paragraph 7.
 const doc: CleanDocument = { id: 'd', title: 't', sourceFileName: 'f.pdf', pageCount: 3, cleanerVersion: 1, pages: [], toc: [], blocks: [
@@ -37,8 +62,8 @@ test('time left', () => {
   assert.equal(formatRelativeTime('2026-10-20T10:00:00Z', new Date('2026-10-21T11:00:00Z')), 'yesterday');
 });
 
-test('readSkipped off: cue instead of code, caption skipped silently', () => {
-  const order = buildPlaybackOrder(doc, false);
+test('skipped blocks off: cue instead of code, caption skipped silently', () => {
+  const order = buildPlaybackOrder(doc, TEXT_ONLY);
   assert.deepEqual(order.sentenceIds, [0, 1, 4, 5, 7]);
   assert.deepEqual(order.blockIndexAt, [0, 1, 2, 2, 4]);
   assert.deepEqual(order.charsFrom, [2 + 13 + 3 + 2 + 4, 13 + 3 + 2 + 4, 3 + 2 + 4, 2 + 4, 4, 0]);
@@ -47,14 +72,31 @@ test('readSkipped off: cue instead of code, caption skipped silently', () => {
   assert.deepEqual(prefetchWindow(order, 1, 2), [1, 4, 5]);
 });
 
-test('readSkipped on: own sentences, never the cue', () => {
-  const order = buildPlaybackOrder(doc, true);
+test('skipped blocks on: own sentences, never the cue', () => {
+  const order = buildPlaybackOrder(doc, { ...TEXT_ONLY, skippedBlocks: true });
   assert.deepEqual(order.sentenceIds, [0, 2, 3, 4, 5, 6, 7]);
 });
 
+test('footnotes are read where they stand, and only on request', () => {
+  const note = { id: 9, kind: 'footnote', spoken: false, pageIndex: 1, sentences: [{ id: 90, text: '¹ A note.', pageIndex: 1, speechText: 'A note.' }] } as const;
+  const noted = { ...doc, blocks: doc.blocks.flatMap((block, index) => (index === 0 ? [block, { ...note, sentences: [...note.sentences] }] : [block])) };
+  const on = buildPlaybackOrder(noted, { ...TEXT_ONLY, footnotes: true });
+  const off = buildPlaybackOrder(noted, TEXT_ONLY);
+  assert.deepEqual(on.sentenceIds.slice(0, 3), [0, 90, 1]);
+  assert.deepEqual(off.sentenceIds, buildPlaybackOrder(doc, TEXT_ONLY).sentenceIds);
+  assert.equal(on.charsFrom[0] - off.charsFrom[0], 'A note.'.length);
+  assert.equal(resolvePlayable(off, 90), 1);   // turned off while a note is read: the text goes on
+});
+
+test('the stored switches', () => {
+  assert.deepEqual(parseReadAloud(null), TEXT_ONLY);
+  assert.deepEqual(parseReadAloud('not json'), TEXT_ONLY);
+  assert.deepEqual(parseReadAloud('{"footnotes":true,"skippedBlocks":"yes"}'), { skippedBlocks: false, footnotes: true });
+});
+
 test('any id resolves onto the current order', () => {
-  const off = buildPlaybackOrder(doc, false);
-  const on = buildPlaybackOrder(doc, true);
+  const off = buildPlaybackOrder(doc, TEXT_ONLY);
+  const on = buildPlaybackOrder(doc, { ...TEXT_ONLY, skippedBlocks: true });
   assert.equal(resolvePlayable(off, 3), 1);   // a code line → the code block's cue
   assert.equal(resolvePlayable(on, 1), 2);    // the cue → the code's first line
   assert.equal(resolvePlayable(off, 6), 7);   // a caption → the next playable block
@@ -74,6 +116,8 @@ test('pdf checks', () => {
   assert.equal(checkPdfFile({ name: 'a.pdf', type: '', size: 10 }, 100), null);
   assert.equal(checkPdfFile({ name: 'a.txt', type: 'text/plain', size: 10 }, 100), 'FileNotPdf');
   assert.equal(checkPdfFile({ name: 'a.pdf', type: 'application/pdf', size: 101 }, 100), 'FileTooLarge');
+  assert.ok(hasPdfHeader('\n\n<!-- stray -->\n%PDF-1.7'));
+  assert.ok(!hasPdfHeader('Dear keeper,'));
 });
 
 // Ids: note 0; table cue 1 + cells 2, 3.
@@ -83,8 +127,8 @@ const tableDoc: CleanDocument = { id: 'd2', title: 't', sourceFileName: 'f.pdf',
 ] };
 
 test('a note always plays; a table plays its cue when off and its sentences when on', () => {
-  assert.deepEqual(buildPlaybackOrder(tableDoc, false).sentenceIds, [0, 1]);
-  assert.deepEqual(buildPlaybackOrder(tableDoc, true).sentenceIds, [0, 2, 3]);
+  assert.deepEqual(buildPlaybackOrder(tableDoc, TEXT_ONLY).sentenceIds, [0, 1]);
+  assert.deepEqual(buildPlaybackOrder(tableDoc, { ...TEXT_ONLY, skippedBlocks: true }).sentenceIds, [0, 2, 3]);
   assert.deepEqual([...planPageMarkers(tableDoc).beforeSentence], [0]);
   assert.deepEqual([...planPageMarkers(tableDoc).beforeBlock], []);
 });
@@ -97,8 +141,8 @@ const silentDoc: CleanDocument = { id: 'd3', title: 't', sourceFileName: 'f.pdf'
 ] };
 
 test('silent sentences are skipped by playback but still resolve to the next playable one', () => {
-  const off = buildPlaybackOrder(silentDoc, false);
-  const on = buildPlaybackOrder(silentDoc, true);
+  const off = buildPlaybackOrder(silentDoc, TEXT_ONLY);
+  const on = buildPlaybackOrder(silentDoc, { ...TEXT_ONLY, skippedBlocks: true });
   assert.deepEqual(off.sentenceIds, [0, 2, 3]);
   assert.deepEqual(on.sentenceIds, [0, 2, 5]);
   assert.deepEqual(off.charsFrom, [4 + 3 + 13, 3 + 13, 13, 0]);   // speechText sizes the time left
@@ -123,23 +167,23 @@ test('player state and status parts', () => {
     paused: 'Paused · p. 37 of 412',
     ended: 'Finished',
   };
-  for (const [state, line] of Object.entries(expected)) assert.equal(text(playerStatusParts(state as PlayerState, noChapter, 1)), line);
-  assert.equal(text(playerStatusParts('playing', noChapter, 1.25)), 'p. 37 of 412 · 1.25×');
+  for (const [state, line] of Object.entries(expected)) assert.equal(text(playerStatusParts(state as PlayerState, noChapter, 100)), line);
+  assert.equal(text(playerStatusParts('playing', noChapter, 125)), 'p. 37 of 412 · 1.25×');
   // With a chapter the "of 412" goes and only the name may shrink.
   const inChapter: StatusLocation = { pageText: 'p. 213', lastPageText: '412', chapter: { number: '7', name: 'Long Documents' } };
-  assert.deepEqual(playerStatusParts('playing', inChapter, 1.5), [
+  assert.deepEqual(playerStatusParts('playing', inChapter, 150), [
     { text: 'Ch. 7', shrinks: false }, { text: 'Long Documents', shrinks: true }, { text: 'p. 213', shrinks: false }, { text: '1.5×', shrinks: false },
   ]);
-  assert.equal(text(playerStatusParts('paused', inChapter, 1)), 'Paused · Ch. 7 · Long Documents · p. 213');
+  assert.equal(text(playerStatusParts('paused', inChapter, 100)), 'Paused · Ch. 7 · Long Documents · p. 213');
   const unnumbered: StatusLocation = { ...inChapter, chapter: { number: null, name: 'Preface' } };
-  assert.deepEqual(playerStatusParts('playing', unnumbered, 1), [{ text: 'Preface', shrinks: true }, { text: 'p. 213', shrinks: false }]);
+  assert.deepEqual(playerStatusParts('playing', unnumbered, 100), [{ text: 'Preface', shrinks: true }, { text: 'p. 213', shrinks: false }]);
 });
 
 test('export phase', () => {
   const job = (status: ExportStatus): AudioExport => ({
     id: 'e', documentId: 'd', voiceId: 'af_heart', format: 'mp3', speedPercent: 100, engineId: 'x', range: null, rangeLabel: null, title: 't', status,
     pausedBy: null, stage: 'parts', error: null, sentencesDone: 0, sentencesTotal: 10, partsDone: 0, partsTotal: 1, estimatedSecondsLeft: null,
-    fileBytes: null, location: null, waitingForEngine: false,
+    fileBytes: null, location: null, waitingForEngine: false, waitingForOtherSpeech: false,
   });
   assert.equal(exportPhase(null, false), 'idle');
   assert.equal(exportPhase(null, true), 'starting');
@@ -147,6 +191,20 @@ test('export phase', () => {
   const statuses: ExportStatus[] = ['queued', 'running', 'done', 'failed', 'cancelled'];
   for (const status of statuses) assert.equal(exportPhase(job(status), false), status);
   assert.equal(exportPhase(job('paused'), false), 'failed', 'a paused export shows as stopped, and Try again continues it');
+  const behind = { ...job('running'), waitingForOtherSpeech: true };
+  assert.equal(exportPhase(behind, false), 'queued', 'other speech goes first, nothing of it is made yet');
+  assert.equal(exportPhase({ ...behind, sentencesDone: 4 }, false), 'running', 'its progress stays');
+  const timeLeft = (patch: Partial<AudioExport>) => exportTimeLeftText({ ...job('running'), sentencesDone: 4, ...patch }, (seconds) => `${seconds} s`);
+  assert.deepEqual([timeLeft({}), timeLeft({ estimatedSecondsLeft: 60 }), timeLeft({ estimatedSecondsLeft: 60, waitingForOtherSpeech: true })], [null, '60 s', 'Waiting…']);
+});
+
+test('the import queue in words', () => {
+  assert.equal(progressText(2, 5), '2 of 5 PDFs');
+  assert.deepEqual([addingText(1), addingText(5)], ['Adding 1 PDF', 'Adding 5 PDFs']);
+  assert.deepEqual([addedText(1), addedText(4)], ['1 PDF added', '4 PDFs added']);
+  assert.equal(failedText(1, 5), '1 of 5 PDFs could not be opened');
+  assert.equal(tooManyText(50), 'Lectrice takes 50 files at a time. The first 50 are being added.');
+  assert.deepEqual([leftOutText(1, 50), leftOutText(10, 50)], ['1 file was left out. Lectrice takes 50 files at a time.', '10 files were left out. Lectrice takes 50 files at a time.']);
 });
 
 test('safe file name', () => {
@@ -162,6 +220,14 @@ test('percent read', () => {
   assert.equal(percentRead(23, 70), 34);
 });
 
+test('the voice picked last is used, and the default while the model does not have it', () => {
+  const voice = (id: string) => ({ id, name: id, language: 'en-US', gender: 'female' }) as const;
+  const list = { defaultVoiceId: 'af_heart', voices: [voice('af_heart'), voice('af_bella')] };
+  assert.equal(voiceToUse(list, null), 'af_heart');
+  assert.equal(voiceToUse(list, 'af_bella'), 'af_bella');
+  assert.equal(voiceToUse(list, 'af_gone'), 'af_heart');
+});
+
 test('voices: option text and grouping by first appearance', () => {
   const heart: Voice = { id: 'af_heart', name: 'Heart', language: 'en-US', gender: 'female' };
   const adam: Voice = { id: 'am_adam', name: 'Adam', language: 'en-US', gender: 'male' };
@@ -175,24 +241,24 @@ test('voices: option text and grouping by first appearance', () => {
 });
 
 test('seconds between two sentences, resolving silent and skipped ids', () => {
-  const order = buildPlaybackOrder(doc, false); // ids 0,1,4,5,7 with 2,13,3,2,4 characters
+  const order = buildPlaybackOrder(doc, TEXT_ONLY); // ids 0,1,4,5,7 with 2,13,3,2,4 characters
   assert.equal(secondsBetween(order, 0, 4, 1, 1), 15);
   assert.equal(secondsBetween(order, 4, null, 2, 1), 4.5);
   assert.equal(secondsBetween(order, 2, 6, 1, 1), 18); // code line 2 → its block's cue (1); caption 6 → the next playable, 7
   assert.equal(secondsBetween(order, 7, 0, 1, 1), 0);
 });
 
-// A parts › chapters › sections book (Clean Architecture's shape) over sentences 0–99.
+// A parts › chapters › sections book (book A's shape) over sentences 0–99.
 const entry = (id: number, title: string, level: TocLevel, sentenceId: number): TocEntry => ({ id, title, level, sentenceId, pageIndex: sentenceId + 1 });
 const partsToc: TocEntry[] = [
   entry(0, 'Preface', 1, 2),
   entry(1, 'PART I Introduction', 1, 10),
-  entry(2, 'Chapter 1 What Is Design and Architecture?', 2, 12),
-  entry(3, 'The Goal?', 3, 15),
+  entry(2, 'Chapter 1 What Is Light and Shadow?', 2, 12),
+  entry(3, 'The Aim?', 3, 15),
   entry(4, 'Conclusion', 3, 20),
-  entry(5, 'Chapter 2 A Tale of Two Values', 2, 30),
-  entry(6, 'PART II Starting with the Bricks', 1, 50),
-  entry(7, 'Chapter 4 Structured Programming', 2, 52),
+  entry(5, 'Chapter 2 A Story of Two Lamps', 2, 30),
+  entry(6, 'PART II Starting with the Stones', 1, 50),
+  entry(7, 'Chapter 4 Steady Harbours', 2, 52),
   entry(8, 'Proof', 3, 60),
 ];
 const SENTENCES = 100;
@@ -212,7 +278,7 @@ test('toc tree: three levels and a flat list', () => {
   assert.equal(childrenText(roots[1]), '2 chapters');
   assert.equal(childrenText(roots[1].children[0]), '2 sections');
   assert.equal(childrenText(roots[2]), '1 chapter');
-  const flatToc = [entry(0, 'Big Endian vs Little Endian', 1, 0), entry(1, 'How can Cache Systems go wrong', 1, 40)];
+  const flatToc = [entry(0, 'Big Lamps vs Little Lamps', 1, 0), entry(1, 'How can Lamp Systems go wrong', 1, 40)];
   const flat = buildTocTree(flatToc);
   assert.equal(flat.length, 2);
   assert.ok(flat.every((node) => node.children.length === 0 && node.parentIndex === null && isChapterNode(node)));
@@ -242,29 +308,29 @@ test('current chapter: the nearest chapter-like title, else the top of the path'
   };
   assert.equal(titles(partsToc, 0), null);
   assert.deepEqual(tocLocation(partsToc, 65), { path: [6, 7, 8], chapterIndex: 7, sectionIndex: 8 });
-  assert.deepEqual(titles(partsToc, 65), ['Chapter 4 Structured Programming', 'Proof']);
+  assert.deepEqual(titles(partsToc, 65), ['Chapter 4 Steady Harbours', 'Proof']);
   assert.deepEqual(titles(partsToc, 11), ['PART I Introduction', null]);
   assert.deepEqual(titles(partsToc, 5), ['Preface', null]);
-  const k8s = [entry(0, '2: Kubernetes principles of operation', 1, 0), entry(1, 'Pods', 2, 8), entry(2, '3: Getting Kubernetes', 1, 20)];
-  assert.deepEqual(titles(k8s, 9), ['2: Kubernetes principles of operation', 'Pods']);
-  const dds = [entry(0, 'Chapter 1. Introduction', 1, 0), entry(1, 'Part I. Single-Node Patterns', 1, 20), entry(2, 'Motivations', 2, 22), entry(3, 'Chapter 2. The Sidecar Pattern', 2, 30)];
-  assert.deepEqual(titles(dds, 25), ['Part I. Single-Node Patterns', 'Motivations']);
-  assert.deepEqual(titles(dds, 31), ['Chapter 2. The Sidecar Pattern', null]);
-  const posts = [entry(0, 'Big Endian vs Little Endian', 1, 0), entry(1, 'How can Cache Systems go wrong', 1, 40)];
-  assert.deepEqual(titles(posts, 45), ['How can Cache Systems go wrong', null]);
+  const bookE = [entry(0, '2: Lighthouse principles of operation', 1, 0), entry(1, 'Lamps', 2, 8), entry(2, '3: Getting lighthouses', 1, 20)];
+  assert.deepEqual(titles(bookE, 9), ['2: Lighthouse principles of operation', 'Lamps']);
+  const bookB = [entry(0, 'Chapter 1. Introduction', 1, 0), entry(1, 'Part I. Single-Lamp Patterns', 1, 20), entry(2, 'Motivations', 2, 22), entry(3, 'Chapter 2. The Lantern Pattern', 2, 30)];
+  assert.deepEqual(titles(bookB, 25), ['Part I. Single-Lamp Patterns', 'Motivations']);
+  assert.deepEqual(titles(bookB, 31), ['Chapter 2. The Lantern Pattern', null]);
+  const posts = [entry(0, 'Big Lamps vs Little Lamps', 1, 0), entry(1, 'How can Lamp Systems go wrong', 1, 40)];
+  assert.deepEqual(titles(posts, 45), ['How can Lamp Systems go wrong', null]);
   const longBook = [entry(0, '7. Long Documents', 1, 0), entry(1, '7.3 Tables of contents that tell the truth', 2, 10), entry(2, 'Why it matters', 3, 12)];
   assert.deepEqual(titles(longBook, 13), ['7. Long Documents', '7.3 Tables of contents that tell the truth']);
 });
 
 test('chapter label: every title style, and two that only start with a number', () => {
-  assert.deepEqual(chapterLabel('Chapter 4 Structured Programming'), { number: '4', name: 'Structured Programming' });
-  assert.deepEqual(chapterLabel('Chapter 2. The Sidecar Pattern'), { number: '2', name: 'The Sidecar Pattern' });
+  assert.deepEqual(chapterLabel('Chapter 4 Steady Harbours'), { number: '4', name: 'Steady Harbours' });
+  assert.deepEqual(chapterLabel('Chapter 2. The Lantern Pattern'), { number: '2', name: 'The Lantern Pattern' });
   assert.deepEqual(chapterLabel('CHAPTER 12: Deployments'), { number: '12', name: 'Deployments' });
   assert.deepEqual(chapterLabel('Ch. IV Proof'), { number: 'IV', name: 'Proof' });
-  assert.deepEqual(chapterLabel('4: Working with Pods'), { number: '4', name: 'Working with Pods' });
+  assert.deepEqual(chapterLabel('4: Working with Lamps'), { number: '4', name: 'Working with Lamps' });
   assert.deepEqual(chapterLabel('1. Introduction'), { number: '1', name: 'Introduction' });
   assert.deepEqual(chapterLabel('7. Long Documents'), { number: '7', name: 'Long Documents' });
-  for (const title of ['Preface', 'PART II Starting with the Bricks', 'Appendix A Architecture Archaeology', '7.3 Tables of contents', '20 Popular Open Source Projects', '10 years ago, Amazon moved']) {
+  for (const title of ['Preface', 'PART II Starting with the Stones', 'Appendix A Harbour Archaeology', '7.3 Tables of contents', '20 Popular Garden Paths', '10 years ago, everyone moved']) {
     assert.deepEqual(chapterLabel(title), { number: null, name: title }, title);
   }
 });
@@ -292,17 +358,6 @@ test('node view: what a row shows', () => {
   assert.deepEqual(view(6), { progress: 'current', isHere: false, isPart: true, percent: null, fillPercent: null });
   assert.deepEqual(view(2), { progress: 'read', isHere: false, isPart: false, percent: null, fillPercent: 100 });
   assert.deepEqual(nodeView(partsToc, nodes[7], null, null, SENTENCES), { progress: 'unread', isHere: false, isPart: false, percent: null, fillPercent: 0 });
-});
-
-test('filter keeps matches at any level with their ancestors', () => {
-  const roots = buildTocTree(partsToc);
-  assert.equal(filterTocTree(roots, '  ').length, 3);
-  const proof = filterTocTree(roots, 'PROOF');
-  assert.deepEqual(flattenTocTree(proof).map((node) => node.entry.id), [6, 7, 8]);
-  const chapters = filterTocTree(roots, 'chapter');
-  assert.deepEqual(flattenTocTree(chapters).map((node) => node.entry.id), [1, 2, 3, 4, 5, 6, 7, 8]); // a match keeps all its children
-  assert.deepEqual(filterTocTree(roots, 'nothing like this'), []);
-  assert.equal(roots[1].children.length, 2, 'the original tree is untouched');
 });
 
 test('form data becomes plain bytes with its multipart boundary', async () => {
@@ -459,4 +514,56 @@ test('dialog settle gate: end to end through the real wait', async (t) => {
   assert.equal(delivered, 0);
   await tick(t, 1);
   assert.equal(delivered, 1);
+});
+
+// Ids: paragraph 0 (page 1); figure with a caption 1 (page 2); paragraph 2 (page 2); figure with no picture, then a paragraph 3 (page 3).
+const figureDoc: CleanDocument = { id: 'd', title: 't', sourceFileName: 'f.pdf', pageCount: 3, cleanerVersion: 1, pages: [], toc: [], blocks: [
+  { id: 0, kind: 'paragraph', pageIndex: 1, sentences: [{ id: 0, text: 'One.', pageIndex: 1 }] },
+  { id: 1, kind: 'figure', spoken: false, pageIndex: 2, sentences: [], image: { id: 'a.png', width: 600, height: 300, columnShare: 0.5 } },
+  { id: 2, kind: 'caption', spoken: false, pageIndex: 2, text: 'Figure 1. A plan. ', sentences: [{ id: 1, text: 'Figure 1. A plan.', pageIndex: 2 }] },
+  { id: 3, kind: 'paragraph', pageIndex: 2, sentences: [{ id: 2, text: 'Two.', pageIndex: 2 }] },
+  { id: 4, kind: 'figure', spoken: false, pageIndex: 3, sentences: [] },
+  { id: 5, kind: 'paragraph', pageIndex: 3, sentences: [{ id: 3, text: 'Three.', pageIndex: 3 }] },
+] };
+
+test('a figure is not a skipped block and is never played, with the switch off or on', () => {
+  assert.deepEqual(figureDoc.blocks.map(isSkippedBlock), [false, false, true, false, false, false]);
+  const off = buildPlaybackOrder(figureDoc, TEXT_ONLY);
+  assert.deepEqual(off.sentenceIds, [0, 2, 3]);
+  assert.deepEqual(off.blockIndexAt, [0, 3, 5]);
+  const on = buildPlaybackOrder(figureDoc, { ...TEXT_ONLY, skippedBlocks: true });
+  assert.deepEqual(on.sentenceIds, [0, 1, 2, 3]);
+  assert.deepEqual(on.blockIndexAt, [0, 2, 3, 5]);
+  assert.equal(firstPlayableFromBlock(off, 1), 2);   // from a figure → the next playable block
+  assert.equal(firstPlayableFromBlock(off, 4), 3);
+  assert.equal(sentenceIdEnd(figureDoc), 4);
+});
+
+test('a page that starts with a figure gets its marker before the figure, once', () => {
+  const plan = planPageMarkers(figureDoc);
+  assert.deepEqual([...plan.beforeBlock], [1, 4]);
+  assert.deepEqual([...plan.beforeSentence], [0]);
+});
+
+test('figure box: the share of the column and the shape, with a safe fallback', () => {
+  assert.deepEqual(figureBox({ id: 'a.png', width: 600, height: 300, columnShare: 0.5 }), { widthPercent: 50, aspectRatio: '600 / 300' });
+  assert.deepEqual(figureBox({ id: 'a.png', width: 600, height: 300, columnShare: 1 }), { widthPercent: 100, aspectRatio: '600 / 300' });
+  for (const columnShare of [0, -0.2, 1.4, Number.NaN]) assert.equal(figureBox({ id: 'a.png', width: 600, height: 300, columnShare }).widthPercent, 100);
+  for (const height of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) assert.equal(figureBox({ id: 'a.png', width: 600, height, columnShare: 0.5 }).aspectRatio, 'auto');
+});
+
+test('figure texts: the caption right after it, else the page', () => {
+  assert.equal(captionAfter(figureDoc.blocks, 1), 'Figure 1. A plan.');
+  assert.equal(captionAfter(figureDoc.blocks, 4), null);   // a paragraph follows
+  assert.equal(captionAfter(figureDoc.blocks, 5), null);   // the last block
+  assert.equal(captionAfter([figureDoc.blocks[4], { id: 9, kind: 'caption', spoken: false, pageIndex: 3, text: '  ', sentences: [] }], 0), null);
+  assert.equal(figureAltText('Figure 1. A plan.', '37'), 'Figure 1. A plan.');
+  assert.equal(figureAltText(null, '37'), 'Figure on page 37');
+  assert.equal(enlargeLabel('xii'), 'Enlarge image, page xii');
+  assert.equal(missingImageNote('37'), 'This image couldn’t be shown. It’s on page 37 of the PDF.');
+});
+
+test('a list item with a printed number or letter gets no bullet', () => {
+  for (const text of ['1. Light the lamp', '12) Close the gate', '2 - Caching', '(a) Copper', 'c. Copper lamps']) assert.ok(hasOwnMarker(text), text);
+  for (const text of ['Light the lamp', '1.5 litres of oil', '2026. A good year', 'A. Keeper wrote it', 'e.g. a lamp', '']) assert.ok(!hasOwnMarker(text), text);
 });

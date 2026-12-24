@@ -1,13 +1,16 @@
 import { Fragment, useEffect, useRef } from 'react';
 import controls from '../../styles/controls.module.css';
 import type { PlayerState, StatusPart } from '../../utils/playerStatus';
-import { ListIcon, LocateIcon, MoreIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon, WaitIcon } from '../icons/icons';
+import type { SleepPart } from '../../utils/sleepText';
+import { ListIcon, LocateIcon, MoonIcon, MoreIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon, WaitIcon } from '../icons/icons';
 import styles from './MiniPlayer.module.css';
 
 interface MiniPlayerProps {
   playerState: PlayerState;
   /** Joined with " · "; only a part that shrinks gets the ellipsis. */
   statusParts: readonly StatusPart[];
+  /** The running sleep timer. Beside the status, not in it: a screen reader would say the whole status every minute. */
+  sleep: SleepPart | null;
   canGoBack: boolean;
   canGoForward: boolean;
   /** Auto-scroll was interrupted by the reader; offer a way back. */
@@ -16,6 +19,8 @@ interface MiniPlayerProps {
   onPrevious: () => void;
   onNext: () => void;
   onBackToCurrent: () => void;
+  /** The <PillOffers/>, above the pill while the panel is closed. */
+  offers: React.ReactNode;
   /** The <PlayerPopover/>. The page owns whether it is open, since opening the chapters closes it. */
   popover: React.ReactNode;
   popoverId: string;
@@ -48,7 +53,7 @@ const STATUS_CLASS: Record<PlayerState, string> = {
 
 const pillButton = `${controls.iconButton} ${styles.pillButton}`;
 
-export const MiniPlayer = ({ playerState, statusParts, canGoBack, canGoForward, showBackToCurrent, onTogglePlay, onPrevious, onNext, onBackToCurrent, popover, popoverId, isPopoverOpen, onPopoverOpenChange, showChaptersButton, isChaptersOpen, chaptersPanelId, onToggleChapters }: MiniPlayerProps) => {
+export const MiniPlayer = ({ playerState, statusParts, sleep, canGoBack, canGoForward, showBackToCurrent, onTogglePlay, onPrevious, onNext, onBackToCurrent, offers, popover, popoverId, isPopoverOpen, onPopoverOpenChange, showChaptersButton, isChaptersOpen, chaptersPanelId, onToggleChapters }: MiniPlayerProps) => {
   const pillRef = useRef<HTMLDivElement>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const play = PLAY_BUTTON[playerState];
@@ -86,10 +91,11 @@ export const MiniPlayer = ({ playerState, statusParts, canGoBack, canGoForward, 
           </Fragment>
         ))}
       </span>
+      {sleep && <span className={styles.sleep} role="img" aria-label={sleep.spoken}><MoonIcon />{sleep.text}</span>}
       {showBackToCurrent && <button type="button" className={pillButton} aria-label="Scroll to the current sentence" onClick={onBackToCurrent}><LocateIcon /></button>}
       {showChaptersButton && <button type="button" className={pillButton} aria-label="Chapters" aria-expanded={isChaptersOpen} aria-controls={chaptersPanelId} data-chapters-trigger onClick={onToggleChapters}><ListIcon /></button>}
       <button type="button" ref={moreButtonRef} className={pillButton} aria-label="More controls" aria-expanded={isPopoverOpen} aria-controls={popoverId} onClick={() => onPopoverOpenChange(!isPopoverOpen)}><MoreIcon /></button>
-      {isPopoverOpen && popover}
+      {isPopoverOpen ? popover : offers}
     </div>
   );
 };

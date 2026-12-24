@@ -1,0 +1,7 @@
+.settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; }
+/* The control goes under its name when the letters are too large for both. */
+.settings > label, .line { display: flex; flex-wrap: wrap; align-items: center; row-gap: .25rem; }
+.settings > label > :first-child, .line > :first-child { flex: 0 0 4rem; }
+.settings > label > :last-child, .line > :last-child { flex: 1 1 11rem; min-width: 0; }
+.failed { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.error { color: var(--err-fg); }

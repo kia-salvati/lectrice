@@ -87,13 +87,13 @@ and 375 × 740, light and dark — every item below passed:
 
 Real backend (release build, scratch data dir, port 7879, the two PDFs imported through the UI; nothing stored in the
 user's library; servers stopped afterwards):
-- Designing Distributed Systems: 83 entries; `Preface` and `Chapter 1. Introduction` as chapter rows, `Part I–III` as
-  group headings with chapters 2–… under them; a click on `Chapter 3. Ambassadors` → `Paused · Ch. 3 · Ambassadors ·
-  p. 21`, heading centred, following; in `Who Should Read This Book` → `Paused · Preface · p. vii`, popover `Preface ›
-  Who Should Read This Book`.
-- Clean Architecture: 222 entries, `PART I–VI` as group headings, front matter (Dedication … About the Author) as
-  chapter rows; `Acknowledgments` → `Paused · Acknowledgments · p. 22`; in `The Goal?` → `Paused · Ch. 1 · What Is
-  Design and Architecture? · p. 28`, popover `Chapter 1 What Is Design and Architecture? › The Goal?` and `20% of this
+- book B: 83 entries; `Preface` and `Chapter 1. Introduction` as chapter rows, `Part I–III` as
+  group headings with chapters 2–… under them; a click on `Chapter 3. Harbours` → `Paused · Ch. 3 · Harbours ·
+  p. 21`, heading centred, following; in `Who This Is For` → `Paused · Preface · p. vii`, popover `Preface ›
+  Who This Is For`.
+- book A: 222 entries, `PART I–VI` as group headings, front matter (Dedication … About the Author) as
+  chapter rows; `Acknowledgments` → `Paused · Acknowledgments · p. 22`; in `The Aim?` → `Paused · Ch. 1 · What Is
+  Light and Shadow? · p. 28`, popover `Chapter 1 What Is Light and Shadow? › The Aim?` and `20% of this
   chapter · 8 min left in it`.
 
 Screenshots (mock content only) in `design/screens/`: new `reader-rail-light.png`, `reader-rail-dark.png`,

@@ -5,7 +5,7 @@ import { percentOf } from './format.ts';
 export const hasNoVoice = (status: ModelStatus): boolean => !status.bundles.some((bundle) => bundle.installed);
 
 /**
- * The reader pill's status while there is no voice: "Getting the voice · 41 %" while it downloads, "Getting the
+ * The reader pill's status while there is no voice: "Getting the voice · 40 %" while it downloads, "Getting the
  * voice" before a number is known, otherwise "No voice installed". Null once a voice is installed (the engine's own
  * state applies then).
  */

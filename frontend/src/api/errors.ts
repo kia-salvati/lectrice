@@ -1,4 +1,4 @@
-import type { ApiErrorName, AppErrorName, ClientErrorName } from '../types/errors';
+import type { ApiErrorName, AppErrorName, ClientErrorName, DiskSpace } from '../types/errors';
 
 const CLIENT_ERROR_MESSAGES: Record<ClientErrorName, string> = {
   NetworkError: "Can't reach the Lectrice server. Is it running?",
@@ -6,7 +6,9 @@ const CLIENT_ERROR_MESSAGES: Record<ClientErrorName, string> = {
   FileNotPdf: 'This file is not a PDF.',
   FileEmpty: 'This file is empty.',
   FileTooLarge: 'This file is too large.',
+  FileGone: 'This file is not there any more.',
   AudioPlaybackFailed: "This sentence's audio could not be played.",
+  SoundOutputFailed: "The sound output doesn't work.",
 };
 
 /** A non-2xx answer from the backend, carrying the registry name, code and user-facing message. */
@@ -14,12 +16,15 @@ export class ApiError extends Error {
   override readonly name: ApiErrorName;
   readonly code: number;
   readonly status: number;
+  /** Set when the work was refused for lack of room. */
+  readonly diskSpace: DiskSpace | null;
 
-  constructor(name: ApiErrorName, code: number, message: string, status: number) {
+  constructor(name: ApiErrorName, code: number, message: string, status: number, diskSpace: DiskSpace | null = null) {
     super(message);
     this.name = name;
     this.code = code;
     this.status = status;
+    this.diskSpace = diskSpace;
   }
 }
 

@@ -1,6 +1,6 @@
 //! The table of contents of each of the user's five books, end to end (PDFium → cleaner → sentences → toc):
 //! `cargo test --release -p lectrice-api --test toc_books -- --ignored --nocapture` prints the first entries.
-//! Reads the PDFs from `~/Desktop` in place and skips a book that isn't there; their file names and expected titles come from
+//! Reads the PDFs from the home folder's `Desktop` in place and skips a book that isn't there; their file names and expected titles come from
 //! the gitignored `backend/test-data/books/expected.json` (or `LECTRICE_TEST_DATA`).
 
 use std::collections::HashMap;
@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use lectrice_app::documents::DocumentPipeline;
 use lectrice_domain::cleaning::{RuleBasedCleaner, build_toc};
-use lectrice_domain::{ContentHasher, Document, TocEntry};
+use lectrice_domain::{Cancellation, ContentHasher, Deadline, Document, TocEntry, WorkLimits};
 use lectrice_infra::{PdfiumTextSource, SentencexSplitter, Sha256ContentHasher};
 use serde::Deserialize;
 
@@ -36,7 +36,7 @@ struct Expected {
 }
 
 #[test]
-#[ignore = "reads the user's books from ~/Desktop"]
+#[ignore = "reads local books"]
 fn every_book_has_a_table_of_contents_that_starts_at_its_first_chapter() {
     let Some(expected) = expected_data() else { return };
     let mut keys: Vec<&String> = expected.toc.keys().collect();
@@ -66,7 +66,8 @@ fn every_book_has_a_table_of_contents_that_starts_at_its_first_chapter() {
         assert!(document.toc.iter().any(|entry| (entry.title.as_str(), entry.level) == (book.also.0.as_str(), book.also.1)), "{file_name}: {:?}", book.also);
         assert_well_formed(document);
 
-        let from_headings = Document { toc: build_toc(&[], &document.blocks), ..document.clone() };
+        let limits = WorkLimits { deadline: &Deadline::never(), cancellation: &Cancellation::default() };
+        let from_headings = Document { toc: build_toc(&[], &[], &document.blocks, &limits).expect("nothing ends it"), ..document.clone() };
         println!("\n{} without its outline: {} entries from headings", document.title, from_headings.toc.len());
         from_headings.toc.iter().take(FALLBACK_PRINTED_ENTRIES).for_each(|entry| println!("{}", line(document, entry)));
         assert!(from_headings.toc.len() > book.entries / 2, "{file_name}");
@@ -97,8 +98,8 @@ fn line(document: &Document, entry: &TocEntry) -> String {
 
 fn pipeline() -> DocumentPipeline {
     let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/pdfium/lib/libpdfium.so");
-    let source = PdfiumTextSource::new(&library).expect("libpdfium loads");
-    DocumentPipeline::new(Arc::new(source), Arc::new(RuleBasedCleaner), Arc::new(SentencexSplitter))
+    let source = Arc::new(PdfiumTextSource::new(&library).expect("libpdfium loads"));
+    DocumentPipeline::new(source.clone(), source, Arc::new(RuleBasedCleaner), Arc::new(SentencexSplitter))
 }
 
 /// The expected tables of contents, or `None` (with a skip line) when the local book data is missing.
@@ -119,5 +120,5 @@ fn book_path(file_name: &str) -> PathBuf {
 
 fn document(pipeline: &DocumentPipeline, file_name: &str, bytes: &[u8]) -> Document {
     let id = Sha256ContentHasher.document_id(bytes).expect("hashable");
-    pipeline.process(&id, file_name, bytes).expect("the book cleans")
+    pipeline.process(&id, file_name, bytes, &Cancellation::default(), &mut |_| Ok(())).expect("the book cleans").document
 }

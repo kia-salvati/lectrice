@@ -1,0 +1,3 @@
+.line { display: flex; align-items: center; gap: .35rem .9rem; flex-wrap: wrap; }
+.line label { display: inline-flex; align-items: center; gap: .4rem; }
+.line input { margin: 0; }

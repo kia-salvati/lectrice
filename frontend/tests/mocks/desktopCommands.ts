@@ -10,9 +10,9 @@ const GB = 1_000 * MB;
 
 /** The offered bundles of the desktop manifest, sizes rounded to the manifest's. */
 const BUNDLES: readonly Omit<ModelBundle, 'installed' | 'active' | 'usedByExports'>[] = [
-  { id: 'kokoro-en-v1_0-fast', variant: 'fast', displayName: 'Fast', archiveName: 'kokoro-lectrice-q8-multi-lang-v1_0.tar.bz2', folderName: 'kokoro-lectrice-q8-multi-lang-v1_0', voiceCount: 28, downloadBytes: 140 * MB, installedBytes: 169 * MB },
-  { id: 'kokoro-en-v1_0-fp32', variant: 'fp32', displayName: 'Full quality', archiveName: 'kokoro-multi-lang-v1_0.tar.bz2', folderName: 'kokoro-multi-lang-v1_0', voiceCount: 28, downloadBytes: 350 * MB, installedBytes: 384 * MB },
-  { id: 'kokoro-en-v1_0-small', variant: 'small', displayName: 'Small', archiveName: 'kokoro-lectrice-w8-multi-lang-v1_0.tar.bz2', folderName: 'kokoro-lectrice-w8-multi-lang-v1_0', voiceCount: 28, downloadBytes: 140 * MB, installedBytes: 169 * MB },
+  { id: 'kokoro-en-v1_0-fast', variant: 'fast', displayName: 'Fast', modelName: 'Kokoro 82M v1.0', buildName: 'Lectrice build, runs partly in 8-bit', archiveName: 'kokoro-lectrice-q8-multi-lang-v1_0.tar.bz2', folderName: 'kokoro-lectrice-q8-multi-lang-v1_0', voiceCount: 28, downloadBytes: 140 * MB, installedBytes: 169 * MB },
+  { id: 'kokoro-en-v1_0-fp32', variant: 'fp32', displayName: 'Full quality', modelName: 'Kokoro 82M v1.0', buildName: 'original, 32-bit', archiveName: 'kokoro-multi-lang-v1_0.tar.bz2', folderName: 'kokoro-multi-lang-v1_0', voiceCount: 28, downloadBytes: 350 * MB, installedBytes: 384 * MB },
+  { id: 'kokoro-en-v1_0-small', variant: 'small', displayName: 'Small', modelName: 'Kokoro 82M v1.0', buildName: 'Lectrice build, stored in 8-bit and 16-bit', archiveName: 'kokoro-lectrice-w8-multi-lang-v1_0.tar.bz2', folderName: 'kokoro-lectrice-w8-multi-lang-v1_0', voiceCount: 28, downloadBytes: 140 * MB, installedBytes: 169 * MB },
 ];
 const IMPORTED_BUNDLE: ModelBundleId = 'kokoro-en-v1_0-fast';
 
@@ -79,6 +79,8 @@ export const createMockDesktopCommands = ({ os = 'linux', freeBytes = 23.4 * GB,
   let status: ModelStatus = {
     bundles: BUNDLES.map((bundle) => ({ ...bundle, installed: false, active: false, usedByExports: usedBy(bundle.id) })),
     engine: 'missing',
+    engineMemory: null,
+    failedSwitch: null,
     transfer: { kind: 'none' },
     freeBytes,
     setupDismissed: false,
@@ -132,7 +134,7 @@ export const createMockDesktopCommands = ({ os = 'linux', freeBytes = 23.4 * GB,
   const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms * timeScale));
 
   return {
-    appInfo: async (): Promise<AppInfo> => ({ appVersion: '0.1.0', coreVersion: '0.3.0', os, arch: 'x64' }),
+    appInfo: async (): Promise<AppInfo> => ({ appVersion: '0.3.0', coreVersion: '0.5.0', os, arch: 'x64' }),
 
     licenses: async () => mockLicenses(os),
 
@@ -150,7 +152,7 @@ export const createMockDesktopCommands = ({ os = 'linux', freeBytes = 23.4 * GB,
         return;
       }
       if (status.freeBytes !== null && status.freeBytes < installNeedsBytes(bundleOf(id))) {
-        setTransfer({ kind: 'failed', bundleId: id, source: 'download', error: 'StorageFull' });
+        setTransfer({ kind: 'failed', bundleId: id, source: 'download', step: 'download', error: 'StorageFull' });
         return;
       }
       setTransfer({ kind: 'starting', bundleId: id });
@@ -174,7 +176,7 @@ export const createMockDesktopCommands = ({ os = 'linux', freeBytes = 23.4 * GB,
       setTransfer({ kind: 'verifying', bundleId: null, source: 'import', stage: 'checking' });
       after(VERIFY_STAGE_MS, () => {
         if (importError !== null) {
-          setTransfer({ kind: 'failed', bundleId: null, source: 'import', error: importError });
+          setTransfer({ kind: 'failed', bundleId: null, source: 'import', step: 'check', error: importError });
           return;
         }
         setTransfer({ kind: 'verifying', bundleId: IMPORTED_BUNDLE, source: 'import', stage: 'unpacking' });
@@ -199,6 +201,12 @@ export const createMockDesktopCommands = ({ os = 'linux', freeBytes = 23.4 * GB,
       update({ setupDismissed: true });
     },
 
+    /** The mock library has no undo of its own; these answer like a book without exports. */
+    bookRemovalFacts: async () => ({ freedBytes: 16 * MB, hasUnfinishedExport: false, exportFiles: 0, exportBytes: 0 }),
+    bookRemove: async () => {},
+    bookRestore: async () => {},
+    bookPurge: async () => {},
+
     exportList: async () => [],
 
     async exportSaveAs(): Promise<SaveAsResult> {
@@ -213,6 +221,23 @@ export const createMockDesktopCommands = ({ os = 'linux', freeBytes = 23.4 * GB,
 
     exportAvailability: async () => exportAvailability,
 
+    takeOpenedFiles: async () => ({ files: [], leftOut: 0 }),
+    dropOpenedFiles: async () => {},
+    onOpenedFiles: () => () => {},
+    importOpenedFile: async () => { throw reject('Internal'); },
+    exportAwake: async () => 'notNeeded',
+    onExportAwake: () => () => {},
+    listeningState: async () => {},
+    backupSave: async () => null,
+    backupOpen: async () => null,
+    backupRestore: async () => { throw reject('Internal'); },
+    backupDiscard: async () => {},
+    backupWaiting: async () => 0,
+    backupForgetWaiting: async () => 0,
+    windowTheme: async () => {},
+    noteOpen: async () => {},
+    onWindowClosing: () => () => {},
+    windowCloseAnswer: async () => {},
     openLink: async () => {},
 
     ...createMockPhoneHelper({ os, pairedEarlier: phonesPairedEarlier, simulatePhone, timeScale }),

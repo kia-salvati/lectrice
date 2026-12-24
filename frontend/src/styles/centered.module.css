@@ -1,6 +1,6 @@
 /* A short message alone in the middle of the window: opening, not found, couldn't start. */
 .centered {
-  min-height: 100dvh;
+  min-height: calc(100dvh - var(--room-above, 0px));
   display: grid;
   place-content: center;
   gap: .75rem;

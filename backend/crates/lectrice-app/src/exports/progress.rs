@@ -1,6 +1,6 @@
 //! Export progress math: the time-left estimate and the 5 % checkpoints (logged and saved). Pure.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PERCENT: u64 = 100;
 /// Progress is logged and saved each time it passes another step of this size (spec §9).
@@ -8,8 +8,9 @@ const CHECKPOINT_PERCENT: u64 = 5;
 
 /// How fast this export turns text into audio, measured on synthesized sentences only. Cached and silent
 /// sentences finish at once, so counting them made the estimate far too low early on (W: "under a minute
-/// left" at 71/150, then 174 s in all). The rate is the total wall time spent on synthesized sentences over
-/// their characters, which smooths out single slow or fast sentences.
+/// left" at 71/150, then 174 s in all). Waiting for other speech is no work on this export either: counting it
+/// said 65 minutes where 2.5 were left. The rate is the time spent on synthesized sentences over their characters,
+/// which smooths out single slow or fast sentences.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SynthesisRate {
     chars: u64,
@@ -17,10 +18,10 @@ pub struct SynthesisRate {
 }
 
 impl SynthesisRate {
-    /// One synthesized sentence: its spoken characters and the wall time it took to come out of the pipeline.
-    pub fn record(&mut self, chars: u64, wall: Duration) {
+    /// One synthesized sentence: its spoken characters and the time that was spent on it.
+    pub fn record(&mut self, chars: u64, work: Duration) {
         self.chars += chars;
-        self.seconds += wall.as_secs_f64();
+        self.seconds += work.as_secs_f64();
     }
 
     /// `remaining_chars` at the measured rate, rounded up. `None` until a sentence was synthesized; `0` when
@@ -35,6 +36,12 @@ impl SynthesisRate {
         let seconds = remaining_chars as f64 * self.seconds / self.chars as f64;
         Some(seconds.ceil().min(f64::from(u32::MAX)) as u32)
     }
+}
+
+/// The time spent on one synthesized sentence that is in the file at `finished`. The pipeline is full, so it is what
+/// passed since the sentence before it (`previous`), without the time the engine had not begun with it yet.
+pub fn time_spent(previous: Instant, began: Instant, finished: Instant) -> Duration {
+    finished.saturating_duration_since(began.max(previous))
 }
 
 /// How many whole checkpoints `done` of `total` has passed (0 to 20). An empty export is complete.
@@ -78,6 +85,17 @@ mod tests {
         // 100 chars took 2 s, so 8000 remaining chars need 160 s.
         rate.record(100, Duration::from_secs(2));
         assert_eq!(rate.seconds_left(8000), Some(160));
+    }
+
+    /// Windows test: the first sentence stood 156 s behind speech for other books, and 8 sentences of 200 made 3,909 s.
+    #[test]
+    fn waiting_for_other_speech_is_no_time_spent() {
+        let start = Instant::now();
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+
+        assert_eq!(time_spent(at(0), at(156), at(157)), Duration::from_secs(1), "it waited, then took a second");
+        assert_eq!(time_spent(at(157), at(156), at(158)), Duration::from_secs(1), "it was made while the one before was written");
+        assert_eq!(time_spent(at(158), at(158), at(158)), Duration::ZERO);
     }
 
     #[test]

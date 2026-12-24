@@ -46,7 +46,7 @@ installed and built with no warnings.
 
 **No other dependencies.** No router, no state library, no UI kit, no test runner, no CSS tooling. The reasons are in §3.
 
-### Scaffold (run once, from `/home/kia/Desktop/learning/lectrice`)
+### Scaffold (run once, from the repository's root)
 
 ```bash
 npm create vite@9.3.1 frontend -- --template react-ts --no-interactive --no-immediate
@@ -114,7 +114,7 @@ something to fix.
 ## 2. Commands Fable must run before reporting
 
 ```bash
-cd /home/kia/Desktop/learning/lectrice/frontend
+cd frontend
 npm run build      # tsc -b && vite build; must pass with zero errors
 npm run lint       # oxlint; zero warnings, zero errors
 npm test           # node --test on tests/; all pass

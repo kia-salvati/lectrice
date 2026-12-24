@@ -8,5 +8,5 @@ export const toApiError = async (response: Response): Promise<ApiError> => {
   const body = readErrorBody(await response.json().catch(() => null));
   if (!body) return new ApiError(INTERNAL_ERROR.name, INTERNAL_ERROR.code, INTERNAL_ERROR.message, response.status);
   const name = isRegistryErrorName(body.name) ? body.name : INTERNAL_ERROR.name;
-  return new ApiError(name, body.code, body.message, response.status);
+  return new ApiError(name, body.code, body.message, response.status, body.diskSpace);
 };

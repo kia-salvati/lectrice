@@ -1,0 +1,48 @@
+/* Under its sentence, at the right edge of the text (`usePlacedCard` sets the height). Its own letters: it doesn't grow with the reading text. */
+.card {
+  --scroll-box-bg: var(--bg2);
+  position: absolute;
+  z-index: var(--z-card);
+  right: calc(1rem + var(--sign-room));
+  width: min(20.6rem, calc(100% - 2rem - var(--gutter) - var(--sign-room)));
+  display: grid;
+  gap: .55rem;
+  padding: .5rem .75rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg2);
+  color: var(--fg);
+  font: .875rem/1.5 var(--sans);
+}
+.head { display: flex; align-items: center; gap: .5rem; color: var(--fg2); font-size: .8125rem; }
+.head svg { flex: none; }
+.head > svg:first-child { color: var(--accent); }
+.close { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; margin: 0 -.3rem 0 auto; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+.close:hover { background: var(--bg); }
+.body { display: grid; gap: .35rem; }
+.field {
+  field-sizing: content;
+  width: 100%;
+  min-height: 4.75rem;
+  max-height: 14rem;
+  padding: .5rem .6rem;
+  border: 1px solid var(--control-line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: inherit;
+  font: .9375rem/1.5 var(--sans);
+  resize: none;
+}
+.field:focus-visible { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: 0; }
+.counter { color: var(--fg2); font-size: .8125rem; }
+.problem { margin: 0; color: var(--err-fg); }
+.note { max-height: 14rem; font-size: .9375rem; }
+.note p { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
+.foot > :last-child { margin-left: auto; }
+.wideFoot { flex: 1; }
+.remove { padding: .4rem 0; border: 0; background: none; color: var(--err-fg); font-size: .875rem; cursor: pointer; }
+.remove:hover { text-decoration: underline; }
+@media (max-width: 720px) {
+  .card { right: var(--sign-room); width: calc(100% - 1rem - var(--sign-room)); }
+}

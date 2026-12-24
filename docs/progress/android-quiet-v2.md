@@ -7,7 +7,7 @@ Built from `docs/2026-10-23-android-quiet-v2-brief.md` §3–§7 on top of optio
 ## Open it
 
 ```
-xdg-open /home/kia/Desktop/learning/lectrice/design/2026-10-23-android-quiet-v2.html
+xdg-open design/2026-10-23-android-quiet-v2.html
 ```
 
 - Toolbar: Theme (Light / Dark / Black), Width (412 / 360). State is kept in the URL hash.
@@ -196,5 +196,5 @@ How they were made (one frame; 412 → window 432×935, 360 → 380×820; no `--
 google-chrome --headless=new --disable-gpu --host-resolver-rules="MAP * ~NOTFOUND" \
   --force-device-scale-factor=2 --window-size=432,935 --virtual-time-budget=3000 \
   --screenshot=design/screens/android-q2-R13-light.png \
-  'file:///home/kia/Desktop/learning/lectrice/design/2026-10-23-android-quiet-v2.html?opt=3&theme=light&w=412&screen=R13'
+  "file://$PWD/design/2026-10-23-android-quiet-v2.html?opt=3&theme=light&w=412&screen=R13"
 ```

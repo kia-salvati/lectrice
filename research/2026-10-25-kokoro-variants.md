@@ -29,8 +29,7 @@
 - Tools: the ORT venv (`onnxruntime` 1.31, `onnx` 1.23). Nothing downloaded: fp16 used ORT's own
   `onnxruntime.transformers.float16`; `onnxconverter-common` and `sympy` aren't installed, and weren't needed.
 - **Speed and loading** were measured through **our core** (`lectrice-infra::KokoroSpeechEngine`, the real sherpa
-  1.13.8 static build), with a scratch binary outside the repo (the core's code was not changed). Laptop: Ryzen 9
-  6900HX, **4 threads**, voice `af_heart`, 10 invented sentences (51 s of speech), one warm-up first, 3 rounds
+  1.13.8 static build), with a scratch binary outside the repo (the core's code was not changed). Laptop: 8 cores, **4 threads**, voice `af_heart`, 10 invented sentences (51 s of speech), one warm-up first, 3 rounds
   interleaved across all files. Another job was running on the laptop (load average 4–5), the same for every file.
 - **Quality** compared with fp32 on the same 10 sentences:
   - **Duration**: the length of each clip against fp32 (limit ±3 %).
@@ -141,7 +140,7 @@ plugged in, screen on, the app in front. Book a slot with the other agent first.
 
 ```bash
 # 1. Pick the phone and the variant
-SER=R58M23PXZYM      # S10+; for the S26 Ultra use its serial from `adb devices`
+SER=<serial>         # from `adb devices`
 V=q8                 # q8 ("fast") or w8 ("small")
 THREADS=4            # S10+: 4 ; S26 Ultra: 4,6,8
 PKG=app.lectrice.spike.sherpa1

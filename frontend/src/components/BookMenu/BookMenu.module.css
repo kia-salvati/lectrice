@@ -1,0 +1,2 @@
+.button { border: 0; background: none; color: var(--fg2); }
+.button:hover, .button[aria-expanded="true"] { background: var(--bg2); }

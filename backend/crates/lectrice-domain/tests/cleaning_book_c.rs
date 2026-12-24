@@ -3,8 +3,8 @@
 
 mod cleaning_support;
 
-use cleaning_support::{Book, block, blocks_on, clean, has_text, is_silent, kinds_on, label, shown, spoken};
-use lectrice_domain::BlockKind;
+use cleaning_support::{Book, block, blocks_on, clean, has_text, kinds_on, label, shown, spoken};
+use lectrice_domain::{BlockKind, RemovalRule};
 
 fn book() -> Option<Book> {
     clean("book-c")
@@ -21,11 +21,10 @@ fn fixture_16_running_header_and_bold_page_number_dropped_label_inferred() {
 }
 
 #[test]
-fn fixture_17_citation_is_shown_but_not_spoken() {
+fn fixture_17_citation_is_taken_out() {
     let Some(document) = book() else { return };
-    let paragraph = block(&document, document.needle("cited_paragraph"));
-    assert!(spoken(paragraph).contains(document.needle("cited_spoken")));
-    assert!(!spoken(paragraph).contains(document.needle("citation")));
+    let paragraph = block(&document, document.needle("cited_spoken"));
+    assert!(!shown(paragraph).contains(document.needle("citation")));
     assert!(kinds_on(&document, 12, BlockKind::Heading).iter().any(|heading| heading == document.needle("section_heading")));
 }
 
@@ -58,11 +57,10 @@ fn fixture_20_symbol_bullet_item_spans_two_lines() {
 }
 
 #[test]
-fn fixture_21_toc_dropped_bibliography_silent_figure_gap_splits_paragraphs() {
+fn fixture_21_toc_and_bibliography_dropped_figure_gap_splits_paragraphs() {
     let Some(document) = book() else { return };
     assert!(blocks_on(&document, 2).is_empty());
-    let bibliography = blocks_on(&document, 416);
-    assert!(!bibliography.is_empty() && bibliography.iter().all(|block| is_silent(block)));
+    assert!(document.removed.iter().any(|line| line.page_index == 416 && line.rule == RemovalRule::ReferenceList));
     let before_figure = block(&document, document.needle("before_figure"));
     assert!(!shown(before_figure).contains(document.needle("after_figure")));
 }

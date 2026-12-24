@@ -1,0 +1,20 @@
+{
+  "about": "The short step back after a long pause. `before`: how long the sentences before the current one are, in characters, the nearest first (empty: the current one is the first of the book). `partStarts`: 0 when a chapter or section of the contents starts at the current sentence, 1 when it starts at the one before, and so on. `pausedMs` null: not known, or moved while paused.",
+  "pauseMs": 300000,
+  "shortSentence": 40,
+  "cases": [
+    { "name": "a second too short", "pausedMs": 299000, "before": [80, 80], "partStarts": [], "steps": 0 },
+    { "name": "five minutes", "pausedMs": 300000, "before": [80, 80], "partStarts": [], "steps": 1 },
+    { "name": "the next day", "pausedMs": 86400000, "before": [80, 80], "partStarts": [], "steps": 1 },
+    { "name": "a short sentence before", "pausedMs": 300000, "before": [39, 80], "partStarts": [], "steps": 2 },
+    { "name": "exactly long enough", "pausedMs": 300000, "before": [40, 80], "partStarts": [], "steps": 1 },
+    { "name": "never more than two", "pausedMs": 300000, "before": [6, 6, 6, 6], "partStarts": [], "steps": 2 },
+    { "name": "the current sentence starts a chapter", "pausedMs": 300000, "before": [80, 80], "partStarts": [0], "steps": 0 },
+    { "name": "the short one before is the heading", "pausedMs": 300000, "before": [12, 80], "partStarts": [1], "steps": 1 },
+    { "name": "a chapter further back is no matter", "pausedMs": 300000, "before": [12, 80], "partStarts": [2], "steps": 2 },
+    { "name": "the first sentence of the book", "pausedMs": 300000, "before": [], "partStarts": [], "steps": 0 },
+    { "name": "a short first sentence", "pausedMs": 300000, "before": [12], "partStarts": [], "steps": 1 },
+    { "name": "moved while paused", "pausedMs": null, "before": [80, 80], "partStarts": [], "steps": 0 },
+    { "name": "the clock was set back", "pausedMs": -5000, "before": [80, 80], "partStarts": [], "steps": 0 }
+  ]
+}

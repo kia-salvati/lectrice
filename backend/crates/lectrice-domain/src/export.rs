@@ -4,8 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::audiobook::SentenceMark;
 use crate::clock::Timestamp;
+use crate::document::ReadAloud;
 use crate::error::{AppError, ErrorName};
 use crate::ids::{DocumentId, ExportId, SentenceId, VoiceId};
+use crate::places::PlaceAnchor;
 
 const PERCENT: f32 = 100.0;
 
@@ -32,20 +34,34 @@ impl ExportFormat {
     }
 }
 
-/// The speed baked into an exported file, in percent. Only the player's steps are allowed.
+/// The speed baked into an exported file, in whole percent. Only the player's steps are allowed: every
+/// [`ExportSpeed::STEP_PERCENT`] from [`ExportSpeed::MIN_PERCENT`] to [`ExportSpeed::MAX_PERCENT`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "u16", into = "u16")]
 pub struct ExportSpeed(u16);
 
 impl ExportSpeed {
     pub const NORMAL: Self = Self(100);
-    pub const ALLOWED_PERCENTS: [u16; 6] = [75, 100, 125, 150, 175, 200];
+    pub const MIN_PERCENT: u16 = 75;
+    pub const MAX_PERCENT: u16 = 200;
+    pub const STEP_PERCENT: u16 = 5;
+
+    /// Every speed there is, slowest first.
+    pub fn all() -> impl Iterator<Item = Self> {
+        (Self::MIN_PERCENT..=Self::MAX_PERCENT).step_by(usize::from(Self::STEP_PERCENT)).map(Self)
+    }
 
     pub fn from_percent(percent: u16) -> Result<Self, AppError> {
-        if Self::ALLOWED_PERCENTS.contains(&percent) {
-            return Ok(Self(percent));
-        }
-        Err(AppError::new(ErrorName::RequestInvalid).with_detail(format!("export speed {percent} % is not one of {:?}", Self::ALLOWED_PERCENTS)))
+        Self::all().find(|speed| speed.0 == percent).ok_or_else(|| {
+            let detail = format!("export speed {percent} % is not a step of {} from {} to {}", Self::STEP_PERCENT, Self::MIN_PERCENT, Self::MAX_PERCENT);
+            AppError::new(ErrorName::RequestInvalid).with_detail(detail)
+        })
+    }
+
+    /// The step closest to a speed that is none, or was never checked.
+    pub fn nearest(percent: u32) -> Self {
+        let percent = percent.clamp(u32::from(Self::MIN_PERCENT), u32::from(Self::MAX_PERCENT));
+        Self::all().min_by_key(|speed| u32::from(speed.0).abs_diff(percent)).unwrap_or_default()
     }
 
     pub const fn percent(self) -> u16 {
@@ -175,7 +191,7 @@ pub struct AudioExport {
     /// The shell's name for the range (e.g. "Ch. 7–12"), added to the title tag.
     #[serde(default)]
     pub range_label: Option<String>,
-    /// The book's title when the export started, so it can be listed after the book is removed.
+    /// The book's name: the one it has while the export is unfinished, and then the one that is in the file.
     #[serde(default)]
     pub title: String,
     pub status: ExportStatus,
@@ -206,6 +222,20 @@ pub struct AudioExport {
     /// Queued for a speech engine other than the loaded one. Worked out when the export is read; never stored as true.
     #[serde(default)]
     pub waiting_for_engine: bool,
+    /// Running, but nothing of it is made at the moment, because other speech goes first: for the listener, or for a
+    /// phone that this computer helps. Only what is happening now, so it isn't read back from a saved record.
+    #[serde(default, skip_deserializing)]
+    pub waiting_for_other_speech: bool,
+}
+
+/// The text that an export's sentence numbers belong to. The book can be cleaned again before the export is finished.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportedText {
+    pub cleaner_version: u32,
+    /// Both ends of the range, for a part of the book.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<[PlaceAnchor; 2]>,
 }
 
 /// An export job as it is kept on disk, so finished exports are still listed after a restart.
@@ -213,7 +243,8 @@ pub struct AudioExport {
 #[serde(rename_all = "camelCase")]
 pub struct ExportRecord {
     pub export: AudioExport,
-    pub read_skipped: bool,
+    #[serde(flatten)]
+    pub read_aloud: ReadAloud,
     pub created_at: Timestamp,
     /// Set once the job is done, while the file is in app storage.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -235,12 +266,24 @@ pub struct ExportRecord {
     /// part gets no Lectrice map.
     #[serde(default)]
     pub marked_parts: u32,
+    /// Records saved before v0.5 don't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<ExportedText>,
 }
 
 impl ExportRecord {
     /// Every finished part recorded its sentences, so the file can carry a complete map.
     pub fn has_complete_map(&self) -> bool {
         usize::try_from(self.marked_parts).is_ok_and(|marked| marked == self.parts.len())
+    }
+
+    /// Forgets the finished parts and all that is known about them; their files are the exporter's.
+    pub fn discard_parts(&mut self) {
+        self.parts.clear();
+        self.chapters.clear();
+        self.sentences.clear();
+        self.marked_parts = 0;
+        self.source_samples = 0;
     }
 }
 
@@ -310,14 +353,32 @@ mod tests {
 
     #[test]
     fn only_the_player_speeds_are_export_speeds() {
-        for percent in ExportSpeed::ALLOWED_PERCENTS {
+        let speeds: Vec<u16> = ExportSpeed::all().map(ExportSpeed::percent).collect();
+        assert_eq!((speeds.len(), speeds[0], speeds[1], speeds[25]), (26, 75, 80, 200));
+        for percent in speeds {
             assert_eq!(ExportSpeed::from_percent(percent).unwrap().percent(), percent);
         }
-        for percent in [0, 76, 250] {
+        for percent in [0, 70, 74, 76, 201, 205, 250, u16::MAX] {
             assert_eq!(ExportSpeed::from_percent(percent).unwrap_err().primary(), ErrorName::RequestInvalid, "{percent}");
         }
         assert!((ExportSpeed::from_percent(150).unwrap().as_factor() - 1.5).abs() < f32::EPSILON);
         assert!(serde_json::from_value::<ExportSpeed>(json!(76)).is_err());
+    }
+
+    #[test]
+    fn a_speed_off_the_grid_goes_to_the_nearest_step() {
+        let nearest = [(0, 75), (74, 75), (75, 75), (112, 110), (113, 115), (125, 125), (201, 200), (u32::MAX, 200)];
+        for (percent, expected) in nearest {
+            assert_eq!(ExportSpeed::nearest(percent).percent(), expected, "{percent}");
+        }
+    }
+
+    #[test]
+    fn a_speed_saved_before_the_finer_steps_stays_as_it_is() {
+        for percent in [75, 100, 125, 150, 175, 200] {
+            let speed: ExportSpeed = serde_json::from_value(json!(percent)).unwrap();
+            assert_eq!(serde_json::to_value(speed).unwrap(), percent);
+        }
     }
 
     #[test]

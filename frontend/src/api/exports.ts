@@ -3,11 +3,11 @@ import type { AudioExport, AudioExportList, AudioExportResponse, StartExportRequ
 import type { DocumentId } from '../types/document';
 import { requestJson, requestVoid } from './client';
 
-export const startExport = async (documentId: DocumentId, request: StartExportRequest): Promise<AudioExport> => {
+export const startExport = async (documentId: DocumentId, { voiceId, format, readAloud }: StartExportRequest): Promise<AudioExport> => {
   const response = await requestJson<AudioExportResponse>(`/documents/${encodeURIComponent(documentId)}/exports`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
+    body: JSON.stringify({ voiceId, format, readSkipped: readAloud.skippedBlocks, readFootnotes: readAloud.footnotes }),
   });
   return response.export;
 };
@@ -16,6 +16,12 @@ export const listExports = async (documentId: DocumentId, signal?: AbortSignal):
 
 export const getExport = async (exportId: string, signal?: AbortSignal): Promise<AudioExport> => (await requestJson<AudioExportResponse>(`/exports/${encodeURIComponent(exportId)}`, { signal })).export;
 
-export const cancelExport = (exportId: string): Promise<void> => requestVoid(`/exports/${encodeURIComponent(exportId)}`, { method: 'DELETE' });
+const postExport = async (exportId: string, action: 'pause' | 'resume'): Promise<AudioExport> => (await requestJson<AudioExportResponse>(`/exports/${encodeURIComponent(exportId)}/${action}`, { method: 'POST' })).export;
+
+export const pauseExport = (exportId: string): Promise<AudioExport> => postExport(exportId, 'pause');
+
+export const resumeExport = (exportId: string): Promise<AudioExport> => postExport(exportId, 'resume');
+
+export const cancelExport =(exportId: string): Promise<void> => requestVoid(`/exports/${encodeURIComponent(exportId)}`, { method: 'DELETE' });
 
 export const exportFileUrl = (exportId: string): string => `${API_BASE_PATH}/exports/${encodeURIComponent(exportId)}/file`;

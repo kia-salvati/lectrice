@@ -6,12 +6,12 @@ export interface TocNode { entry: TocEntry; index: number; parentIndex: number |
 
 export type EntryProgress = 'read' | 'current' | 'unread';
 
-/** A title's own number and the rest: "Chapter 4 Structured Programming" → { number: "4", name: "Structured Programming" }. */
+/** A title's own number and the rest: "Chapter 4 Steady Harbours" → { number: "4", name: "Steady Harbours" }. */
 export interface ChapterLabel { number: string | null; name: string; }
 
 /** "Chapter 4 …", "Chapter 2. …", "Ch. IV …": the word, a number (digits or roman), optional "." or ":". */
 const CHAPTER_WORD_RE = /^(?:chapter|ch\.)\s+(\d+|[ivxlc]+)\b[.:]?\s*(.*)$/i;
-/** "4: Working with Pods", "1. Introduction". "20 Popular …" (no mark) is not a chapter. */
+/** "4: Working with Lamps", "1. Introduction". "20 Popular …" (no mark) is not a chapter. */
 const NUMBERED_TITLE_RE = /^(\d+)[.:]\s+(.*)$/;
 
 export const chapterLabel = (title: string): ChapterLabel => {
@@ -97,6 +97,25 @@ export const tocLocation = (toc: readonly TocEntry[], sentenceId: number | null)
   return { path, chapterIndex: path[at], sectionIndex: path[at + 1] ?? null };
 };
 
+/**
+ * Where the chapter keys lead. Back first goes to the start of the chapter one is in (`isAtStart`: already there). Null
+ * without a chapter that way.
+ */
+export const chapterStep = (toc: readonly TocEntry[], sentenceId: number, direction: 1 | -1, isAtStart: (sentenceId: number) => boolean): number | null => {
+  const chapterAt = (entry: TocEntry | undefined): number | null => (entry === undefined ? null : tocLocation(toc, entry.sentenceId)?.chapterIndex ?? null);
+  const here = tocLocation(toc, sentenceId);
+  if (direction === 1) {
+    if (here === null) return toc[0]?.sentenceId ?? null;
+    const after = here.path[here.path.length - 1] + 1;
+    return toc.slice(after).find((entry) => chapterAt(entry) !== here.chapterIndex)?.sentenceId ?? null;
+  }
+  if (here === null) return null;
+  const start = toc[here.chapterIndex].sentenceId;
+  if (!isAtStart(start)) return start;
+  const before = chapterAt(toc[here.chapterIndex - 1]);
+  return before === null ? null : toc[before].sentenceId;
+};
+
 export const entryProgress = (toc: readonly TocEntry[], index: number, sentenceId: number | null): EntryProgress => {
   if (sentenceId === null || sentenceId < toc[index].sentenceId) return 'unread';
   const end = entryEndSentenceId(toc, index);
@@ -146,19 +165,4 @@ export const nodeView = (toc: readonly TocEntry[], node: TocNode, location: TocL
 export const childrenText = (node: TocNode): string => {
   const kind = isChapterLike(node.children[0].entry.title) ? 'chapter' : 'section';
   return `${node.children.length} ${kind}${node.children.length === 1 ? '' : 's'}`;
-};
-
-/**
- * The forest narrowed to the titles containing `query` (case-insensitive) and their ancestors; a matching node keeps
- * all its children. An empty query returns the forest unchanged.
- */
-export const filterTocTree = (roots: readonly TocNode[], query: string): TocNode[] => {
-  const needle = query.trim().toLowerCase();
-  if (needle === '') return [...roots];
-  const keep = (node: TocNode): TocNode | null => {
-    if (node.entry.title.toLowerCase().includes(needle)) return node;
-    const children = node.children.map(keep).filter((child): child is TocNode => child !== null);
-    return children.length > 0 ? { ...node, children } : null;
-  };
-  return roots.map(keep).filter((node): node is TocNode => node !== null);
 };

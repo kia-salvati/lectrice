@@ -10,8 +10,8 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_core::Stream;
 use lectrice_app::UseCase;
-use lectrice_app::exports::{ExportDownload, StartAudioExportArgs};
-use lectrice_domain::{AppError, AudioExport, DocumentId, ErrorName, ExportFormat, ExportId, ExportSpeed, VoiceId};
+use lectrice_app::exports::{ExportDownload, PauseAudioExportArgs, StartAudioExportArgs};
+use lectrice_domain::{AppError, AudioExport, DocumentId, ErrorName, ExportFormat, ExportId, ExportSpeed, PauseReason, ReadAloud, VoiceId};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::io::{AsyncRead, ReadBuf};
@@ -34,6 +34,7 @@ pub struct StartExportBody {
     voice_id: String,
     format: String,
     read_skipped: Option<bool>,
+    read_footnotes: Option<bool>,
 }
 
 impl StartExportBody {
@@ -50,7 +51,7 @@ impl StartExportBody {
             document_id,
             voice_id: VoiceId::new(voice),
             format,
-            read_skipped: self.read_skipped.unwrap_or(false),
+            read_aloud: ReadAloud { skipped_blocks: self.read_skipped.unwrap_or(false), footnotes: self.read_footnotes.unwrap_or(false) },
             speed: ExportSpeed::NORMAL,
             engine_id: None,
             range: None,
@@ -67,7 +68,7 @@ fn present(export: AudioExport) -> Json<serde_json::Value> {
     Json(json!({ "export": export }))
 }
 
-/// `POST /api/documents/{id}/exports` with `{ voiceId, format: "mp3" | "m4b", readSkipped }` → 202.
+/// `POST /api/documents/{id}/exports` with `{ voiceId, format: "mp3" | "m4b", readSkipped, readFootnotes }` → 202.
 pub async fn start_export(
     State(state): State<AppState>,
     Ctx(ctx): Ctx,
@@ -100,6 +101,19 @@ pub async fn cancel_export(State(state): State<AppState>, Ctx(ctx): Ctx, Path(id
     let exports = state.services.exports()?;
     run_blocking(move || exports.cancel.run(&ctx, export_id(&id))).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /api/exports/{exportId}/pause`: the finished parts are kept, and only a resume continues it.
+pub async fn pause_export(State(state): State<AppState>, Ctx(ctx): Ctx, Path(id): Path<String>) -> Result<Json<serde_json::Value>, ApiError> {
+    let exports = state.services.exports()?;
+    let args = PauseAudioExportArgs { id: export_id(&id), reason: PauseReason::User };
+    Ok(present(run_blocking(move || exports.pause.run(&ctx, args)).await?))
+}
+
+/// `POST /api/exports/{exportId}/resume`: continues a paused export, whatever paused it.
+pub async fn resume_export(State(state): State<AppState>, Ctx(ctx): Ctx, Path(id): Path<String>) -> Result<Json<serde_json::Value>, ApiError> {
+    let exports = state.services.exports()?;
+    Ok(present(run_blocking(move || exports.resume_one.run(&ctx, export_id(&id))).await?))
 }
 
 /// `GET /api/exports/{exportId}/file`: the audio file, streamed, named `<Title> (<Voice>).<ext>`.
@@ -274,6 +288,27 @@ mod tests {
         assert_eq!(body["export"]["status"], "cancelled");
         let (status, body) = app.json(get(&format!("{m4b_path}/file"))).await;
         assert_eq!((status, error_name(&body)), (StatusCode::CONFLICT, "ExportNotReady"));
+    }
+
+    #[tokio::test]
+    async fn a_paused_export_waits_for_its_resume_and_then_finishes() {
+        let app = TestApp::with_blocked_exports();
+        let id = app.import_book().await;
+        let export = start(&app, &id, "m4b").await;
+        let path = format!("/api/exports/{}", export["id"].as_str().unwrap());
+
+        let (status, body) = app.json(post_json(&format!("{path}/pause"), "")).await;
+        assert_eq!((status, body["export"]["status"].as_str(), body["export"]["pausedBy"].as_str()), (StatusCode::OK, Some("paused"), Some("user")));
+        app.exporter.release();
+
+        let (status, body) = app.json(post_json(&format!("{path}/resume"), "")).await;
+        assert_eq!((status, body["export"]["pausedBy"].is_null()), (StatusCode::OK, true), "{body}");
+        assert_eq!(wait_until_finished(&app, export["id"].as_str().unwrap()).await["status"], "done");
+
+        for action in ["pause", "resume"] {
+            let (status, body) = app.json(post_json(&format!("/api/exports/nope/{action}"), "")).await;
+            assert_eq!((status, error_name(&body)), (StatusCode::NOT_FOUND, "ExportNotFound"), "{action}");
+        }
     }
 
     #[tokio::test]

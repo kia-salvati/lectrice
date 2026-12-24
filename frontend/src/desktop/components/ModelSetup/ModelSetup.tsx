@@ -1,17 +1,19 @@
 import { LibraryHeader } from '../../../components/LibraryHeader/LibraryHeader';
+import { NoticeBox } from '../../../components/NoticeBox/NoticeBox';
+import { useEscapeKey } from '../../../hooks/useEscapeKey';
 import controls from '../../../styles/controls.module.css';
 import type { LinkId, ModelBundle, ModelBundleId, ModelImportKind, ModelStatus } from '../../commands/types';
 import { RECOMMENDED_VARIANT, VARIANT_NOTE } from '../../config';
 import desktop from '../../styles/controls.module.css';
+import { ENGINE_FAILED_HEADING, engineFailedAdvice } from '../../utils/engineText';
 import { formatMb, formatSpace } from '../../utils/format';
-import { bundleById, installPhase, isTransferBusy, sharedVoiceCount } from '../../utils/modelSetup';
+import { modelBuildLine } from '../../utils/modelName';
+import { bundleById, installPhase, isTransferBusy, setupNeedsWayBack, sharedVoiceCount } from '../../utils/modelSetup';
 import type { InstallPhase } from '../../utils/modelSetup';
-import { NoticeBox } from '../NoticeBox/NoticeBox';
 import { SampleCard } from '../SampleCard/SampleCard';
 import type { SampleState } from '../SampleCard/SampleCard';
-import { DOWNLOADING_HEADING } from './labels';
 import styles from './ModelSetup.module.css';
-import { ImportControl } from './SetupPieces';
+import { ActiveModel, ImportControl } from './SetupPieces';
 import { primary, transferParts } from './transferParts';
 import type { SetupParts } from './transferParts';
 
@@ -49,7 +51,8 @@ const RadioCard = ({ bundle, checked, onSelect }: { bundle: ModelBundle; checked
   <label className={styles.card}>
     <input type="radio" name="model" value={bundle.id} checked={checked} onChange={onSelect} />
     <span className={styles.name}>{bundle.displayName}</span>
-    <span className={styles.sizes}>{formatMb(bundle.downloadBytes)} download · {formatMb(bundle.installedBytes)} on disk</span>
+    <span className={styles.build}>{modelBuildLine(bundle)}</span>
+    <span className={styles.sizes}>{formatMb(bundle.downloadBytes)} download</span>
     <span className={styles.note}>{VARIANT_NOTE[bundle.variant]}</span>
   </label>
 );
@@ -90,15 +93,15 @@ const choosingParts = (props: ModelSetupProps): SetupParts => {
 
 const PHASE_PARTS: Record<InstallPhase, (props: ModelSetupProps) => SetupParts> = {
   choosing: choosingParts,
-  engineLoading: (props) => ({ heading: 'Starting the voice…', main: <SampleCard voiceLabel={props.voiceLabel} state="engineLoading" failed={false} onToggle={props.onToggleSample} /> }),
+  engineLoading: (props) => ({ heading: 'Starting the voice…', main: <><ActiveModel status={props.status} /><SampleCard voiceLabel={props.voiceLabel} state="engineLoading" failed={false} onToggle={props.onToggleSample} /></> }),
   engineFailed: (props) => ({
-    heading: DOWNLOADING_HEADING,
-    main: <NoticeBox kind="error"><p>The voice couldn't start. Try again, or download it again.</p></NoticeBox>,
-    actions: <><button type="button" className={primary} onClick={props.onRetryEngine}>Try again</button><button type="button" className={desktop.textButton} onClick={props.onDownloadAgain}>Download again</button></>,
+    heading: ENGINE_FAILED_HEADING,
+    main: <><ActiveModel status={props.status} /><NoticeBox kind="error"><p>{engineFailedAdvice(props.status.engineMemory)}</p></NoticeBox></>,
+    actions: <><button type="button" className={primary} onClick={props.onRetryEngine}>Try again</button>{props.status.engineMemory === null && <button type="button" className={desktop.textButton} onClick={props.onDownloadAgain}>Download again</button>}</>,
   }),
   ready: (props) => ({
     heading: 'The voice is ready',
-    main: <SampleCard voiceLabel={props.voiceLabel} state={props.sample} failed={props.sampleFailed} onToggle={props.onToggleSample} />,
+    main: <><ActiveModel status={props.status} /><SampleCard voiceLabel={props.voiceLabel} state={props.sample} failed={props.sampleFailed} onToggle={props.onToggleSample} /></>,
     actions: <><button type="button" className={primary} onClick={props.onOpenPdf}>Open a PDF…</button><button type="button" className={controls.button} onClick={props.onGoToLibrary}>Go to library</button></>,
   }),
 };
@@ -117,9 +120,16 @@ export const ModelSetup = (props: ModelSetupProps) => {
 };
 
 /** The first-run screen: the library header over the setup column. */
-export const FirstRunPage = (props: ModelSetupProps) => (
-  <div className={styles.page}>
-    <LibraryHeader />
-    <ModelSetup {...props} />
-  </div>
-);
+export const FirstRunPage = (props: ModelSetupProps) => {
+  const { onGoToLibrary } = props;
+  const needsWayBack = setupNeedsWayBack(props.status);
+
+  useEscapeKey(onGoToLibrary, needsWayBack);
+
+  return (
+    <div className={styles.page}>
+      <LibraryHeader actions={needsWayBack ? <button type="button" className={controls.button} onClick={onGoToLibrary}>Back to library</button> : undefined} />
+      <ModelSetup {...props} />
+    </div>
+  );
+};

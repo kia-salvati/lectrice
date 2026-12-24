@@ -2,6 +2,7 @@
 //! the job registry (`ExportJobs`) and its runner, which writes each book as resumable parts.
 
 mod audio_export_queries;
+mod carry_over;
 mod estimate;
 #[cfg(test)]
 pub(crate) mod fakes;

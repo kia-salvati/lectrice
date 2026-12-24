@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lectrice_domain::{
-    AppError, AppResult, Audio, AudioCache, AudioEncoder, AudioKey, Document, DocumentId, DocumentReader, ErrorName, Sentence, SentenceId, SpeechEngine,
-    SpeechRequest, VoiceId,
+    AppError, AppResult, Audio, AudioCache, AudioEncoder, AudioKey, Document, DocumentId, DocumentReader, ErrorName, ReadAloud, Sentence, SentenceId,
+    SpeechEngine, SpeechRequest, VoiceId,
 };
 use tracing::{debug, info, warn};
 
@@ -25,7 +25,7 @@ pub struct SpeakSentenceArgs {
     /// The listener's speed, a positive number. Audio is always made at 1x; it sizes read-ahead and the cache window.
     pub rate: f32,
     /// Whether read-ahead includes code, table and caption sentences instead of their cues.
-    pub read_skipped: bool,
+    pub read_aloud: ReadAloud,
     /// `false` makes only this sentence: no read-ahead plan, no cancelled jobs, no cache trim. A player that keeps
     /// loading while paused uses it, so it can't restart a read-ahead the shell stopped.
     pub plan_ahead: bool,
@@ -216,8 +216,8 @@ impl UseCase for SpeakSentence {
     type Output = SpokenSentence;
 
     fn run(&self, ctx: &RequestContext, args: SpeakSentenceArgs) -> AppResult<SpokenSentence> {
-        let SpeakSentenceArgs { document_id, sentence_id, voice_id, rate, read_skipped, plan_ahead } = args;
-        info!(service = Self::NAME, request_id = %ctx.request_id, doc_id = %document_id, sentence_id = sentence_id.0, voice_id = %voice_id, rate, read_skipped, plan_ahead, "speaking sentence");
+        let SpeakSentenceArgs { document_id, sentence_id, voice_id, rate, read_aloud, plan_ahead } = args;
+        info!(service = Self::NAME, request_id = %ctx.request_id, doc_id = %document_id, sentence_id = sentence_id.0, voice_id = %voice_id, rate, ?read_aloud, plan_ahead, "speaking sentence");
 
         check_rate(rate)?;
         self.check_voice(&voice_id)?;
@@ -228,7 +228,7 @@ impl UseCase for SpeakSentence {
         let key = AudioKey { document_id, cleaner_version: document.cleaner_version, engine_id: self.engine.id().to_string(), voice_id, sentence_id };
         self.worker.note_listener();
 
-        let position = ListenerPosition { document: &document, key: &key, rate, read_skipped };
+        let position = ListenerPosition { document: &document, key: &key, rate, read_aloud };
 
         let text = sentence.spoken_text();
         if text.trim().is_empty() {
@@ -332,7 +332,14 @@ mod tests {
     }
 
     fn args(document_id: DocumentId, sentence: u32, voice: &str) -> SpeakSentenceArgs {
-        SpeakSentenceArgs { document_id, sentence_id: SentenceId(sentence), voice_id: VoiceId::new(voice), rate: 1.0, read_skipped: false, plan_ahead: true }
+        SpeakSentenceArgs {
+            document_id,
+            sentence_id: SentenceId(sentence),
+            voice_id: VoiceId::new(voice),
+            rate: 1.0,
+            read_aloud: ReadAloud::default(),
+            plan_ahead: true,
+        }
     }
 
     fn speak_with(setup: &Setup, ctx: &RequestContext, document_id: DocumentId, sentence: u32, voice: &str) -> AppResult<SpokenSentence> {
@@ -464,6 +471,7 @@ mod tests {
             text: None,
             sentences: vec![with_speech, only_url],
             cue: None,
+            image: None,
         };
         let document = Document {
             id: id.clone(),
@@ -476,7 +484,7 @@ mod tests {
             blocks: vec![block],
         };
         let now = setup.library.clock.now();
-        store.save(&document, b"%PDF-", &DocumentMeta { added_at: now, last_opened_at: now, last_sentence_id: None }).unwrap();
+        store.save(&document, b"%PDF-", &DocumentMeta::added(now)).unwrap();
 
         speak(&setup, id.clone(), 0, "af_heart").unwrap();
         let silence = speak(&setup, id, 1, "af_heart").unwrap();

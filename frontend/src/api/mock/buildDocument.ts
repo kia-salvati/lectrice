@@ -46,6 +46,11 @@ export const buildDocument = (meta: DocumentMeta, source: readonly SourceBlock[]
       const sentences = item.sentences.map((text) => sentence(text, item.page));
       return { id: blockId, kind: 'caption', spoken: false, pageIndex: item.page, text: item.sentences.join(' '), sentences };
     }
+    if (item.kind === 'figure') return { id: blockId, kind: 'figure', spoken: false, pageIndex: item.page, sentences: [], ...(item.image ? { image: item.image } : {}) };
+    if (item.kind === 'footnote') {
+      const sentences = item.sentences.map((text, i): Sentence => (i === 0 ? { ...sentence(`${item.mark} ${text}`, item.page), speechText: text } : sentence(text, item.page)));
+      return { id: blockId, kind: 'footnote', spoken: false, pageIndex: item.page, sentences };
+    }
     if (item.kind === 'heading') return { id: blockId, kind: 'heading', level: item.level, pageIndex: item.page, sentences: [sentence(item.text, item.page)] };
     const sentences = item.sentences.map((text, i) => sentence(text, item.nextPageFrom !== undefined && i >= item.nextPageFrom ? item.page + 1 : item.page));
     return { id: blockId, kind: item.kind, pageIndex: item.page, sentences };
@@ -55,6 +60,7 @@ export const buildDocument = (meta: DocumentMeta, source: readonly SourceBlock[]
     title: meta.title,
     sourceFileName: meta.sourceFileName,
     pageCount: meta.pageCount,
+    listenedAt: null,
     cleanerVersion: 1,
     pages: buildPageLabels(meta.pageCount, meta.firstArabicPage),
     toc: buildToc(blocks),

@@ -1,36 +1,71 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChapterLine } from '../../components/ChapterLine/ChapterLine';
-import { ChaptersRail, ChaptersRailHandle } from '../../components/ChaptersPanel/ChaptersRail';
-import { ChaptersSheet } from '../../components/ChaptersPanel/ChaptersSheet';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useAnnounce } from '../../components/Announcer/useAnnounce';
+import { BackButton } from '../../components/BackButton/BackButton';
+import { BookmarkMessage } from '../../components/BookmarkMessage/BookmarkMessage';
+import { KeysPanel } from '../../components/KeysPanel/KeysPanel';
 import { MiniPlayer } from '../../components/MiniPlayer/MiniPlayer';
-import { PlayerPopover } from '../../components/PlayerPopover/PlayerPopover';
+import { ModalDialog } from '../../components/ModalDialog/ModalDialog';
+import { PageViewer } from '../../components/PageViewer/PageViewer';
+import { PillOffers } from '../../components/PillOffers/PillOffers';
 import { ReadingView } from '../../components/ReadingView/ReadingView';
 import { StatusBanner } from '../../components/StatusBanner/StatusBanner';
-import { SECONDS_PER_CHAR } from '../../config/constants';
+import { TOUCH_ONLY_QUERY } from '../../config/constants';
+import { retryLeftNote, useLeftNotes } from '../../hooks/leftNotes';
 import { useAudioExport } from '../../hooks/useAudioExport';
+import { useBookmarks } from '../../hooks/useBookmarks';
+import { useBookSearch } from '../../hooks/useBookSearch';
 import { useChaptersPanel } from '../../hooks/useChaptersPanel';
+import { useEscapeKey } from '../../hooks/useEscapeKey';
 import { useFollowScroll } from '../../hooks/useFollowScroll';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
+import { useNoteCard } from '../../hooks/useNoteCard';
+import type { BookmarkMessage as Message } from '../../hooks/useNoteCard';
+import { useOffer } from '../../hooks/useOffer';
 import { usePlayback } from '../../hooks/usePlayback';
 import { useReaderShortcuts } from '../../hooks/useReaderShortcuts';
 import type { SpeechEngine } from '../../hooks/useSpeechEngine';
 import type { Voices } from '../../hooks/useVoices';
 import controls from '../../styles/controls.module.css';
 import type { OpenedDocument } from '../../types/document';
-import { buildPageLabelLookup, planPageMarkers, printedLabel } from '../../utils/pages';
+import { audioErrorText } from '../../utils/audioErrorText';
+import { bookmarkedTexts, marksByBlock } from '../../utils/bookmarkText';
+import type { Move } from '../../utils/moves';
+import { buildPageLabelLookup, formatPageMarker, planPageMarkers, printedLabel } from '../../utils/pages';
 import { playerState } from '../../utils/playerStatus';
 import { sentenceIdEnd } from '../../utils/sentences';
-import { formatTimeLeft } from '../../utils/time';
-import { buildTocTree, tocLocation } from '../../utils/toc';
-import { groupVoices } from '../../utils/voices';
-import { ReaderExport } from './ReaderExport';
+import { NO_OPEN_PANELS } from '../../utils/toastPlacement';
+import type { OpenPanels } from '../../utils/toastPlacement';
+import { sleepPart } from '../../utils/sleepText';
+import { resolvePlayable } from '../../utils/playbackOrder';
+import { fasterSpeed, slowerSpeed, speedAnnouncement, speedRate } from '../../utils/speed';
+import { buildTocTree, chapterStep, tocLocation } from '../../utils/toc';
+import { ReaderChapters } from './ReaderChapters';
+import { ReaderNoteCard } from './ReaderNoteCard';
 import styles from './ReaderPage.module.css';
 import type { ReaderShell } from './readerShell';
-import { chapterLine, locationText, positionText, statusParts } from './readerText';
+import { ReaderPanel } from './ReaderPanel';
+import { chapterLine, statusParts } from './readerText';
+import { useBackOffer } from './useBackOffer';
+import { useNotePause } from './useNotePause';
+import { usePlayerPanel } from './usePlayerPanel';
+import { usePressBeside } from './usePressBeside';
 
-interface ReaderScreenProps { document: OpenedDocument; voices: Voices; engine: SpeechEngine; onBack: () => void; shell?: ReaderShell; }
+interface ReaderScreenProps {
+  document: OpenedDocument;
+  voices: Voices;
+  engine: SpeechEngine;
+  /** The place for "Chapters" in the strip; null until it is on the page. */
+  stripSlot: HTMLElement | null;
+  /** What is open beside the text, for the app's toasts; nothing again when the reader closes. */
+  onOpenPanelsChange: (panels: OpenPanels) => void;
+  shell?: ReaderShell;
+}
 
 const POPOVER_ID = 'player-popover';
 const SHEET_ID = 'chapters-sheet';
+
+/** How long a message about a bookmark stays. */
+const MESSAGE_MS: Record<Message['kind'], number> = { bookmarked: 6000, noteSaved: 8000, deleted: 8000 };
 
 const ENGINE_BANNER: Record<SpeechEngine['state'], string | null> = {
   checking: null,
@@ -40,62 +75,117 @@ const ENGINE_BANNER: Record<SpeechEngine['state'], string | null> = {
 };
 
 /** A loaded document: wires playback, export and follow-scroll to the components. */
-export const ReaderScreen = ({ document, voices, engine, onBack, shell }: ReaderScreenProps) => {
+export const ReaderScreen = ({ document, voices, engine, stripSlot, onOpenPanelsChange, shell }: ReaderScreenProps) => {
   const voiceId = voices.selectedVoiceId;
-  const voiceNameOf = (id: string | null): string => (id === null ? '' : voices.voices.find((voice) => voice.id === id)?.name ?? id);
-  const canStartExport = engine.state === 'ready' && voiceId !== null;
-
   const playback = usePlayback({ document, voiceId, canPlay: engine.state === 'ready', onEngineUnavailable: engine.markUnavailable });
   const exportState = useAudioExport(document.id, engine.markUnavailable);
-  const follow = useFollowScroll(playback.currentSentenceId, playback.currentBlockIndex);
-  const chapters = useChaptersPanel(document.toc.length > 0);
-  const [isPopoverOpen, setIsPopoverOpen] = useState(false);
-  const shellExportRef = useRef<HTMLDivElement>(null);
+  const bookmarks = useBookmarks(document.id, shell?.booksVersion);
+  const notes = useNoteCard(document.id, bookmarks);
+  const { card } = notes;
+  const isCardInText = card?.place === 'text';
+  const follow = useFollowScroll(playback.currentSentenceId, playback.currentBlockIndex, isCardInText);
+  const search = useBookSearch(document.id, bookmarks.changes);
+  const { setQuery } = search;
+  const chapters = useChaptersPanel(document.toc.length > 0, () => setQuery(''));
+  const panel = usePlayerPanel(shell);
+  const leftNotes = useLeftNotes();
+  const leftNote = leftNotes.find((note) => note.documentId === document.id);
+  const leftElsewhere = leftNotes.find((note) => note.documentId !== document.id);
+  const bookmarkTexts = useMemo(() => bookmarkedTexts(document, new Set(bookmarks.items.map((bookmark) => bookmark.sentenceId))), [document, bookmarks.items]);
+  const marks = useMemo(() => marksByBlock(bookmarkTexts, new Set(bookmarks.items.filter((bookmark) => bookmark.note !== undefined).map((bookmark) => bookmark.sentenceId))), [bookmarkTexts, bookmarks.items]);
+  const isBookmarked = playback.currentSentenceId !== null && bookmarkTexts.has(playback.currentSentenceId);
+  const cardText = useMemo(() => (card === null ? undefined : bookmarkedTexts(document, new Set([card.sentenceId])).get(card.sentenceId)), [document, card]);
+  const announce = useAnnounce();
+  const hasNoKeys = useMediaQuery(TOUCH_ONLY_QUERY);
+  const [showsKeys, setShowsKeys] = useState(false);
+  /** The PDF page the viewer was opened with. */
+  const [seenPage, setSeenPage] = useState<number | null>(null);
+  const closeViewer = useCallback(() => setSeenPage(null), []);
 
-  const onRailShownChange = shell?.onRailShownChange;
+  const onListeningChange = shell?.onListeningChange;
+  const isListening = playback.status === 'playing' || playback.status === 'preparing';
+  useEffect(() => {
+    if (!onListeningChange) return;
+    onListeningChange(isListening);
+    return () => onListeningChange(false);
+  }, [isListening, onListeningChange]);
+
   const { railShown } = chapters;
+  const { isOpen: panelOpen } = panel;
   useEffect(() => {
-    if (!onRailShownChange) return;
-    onRailShownChange(railShown);
-    return () => onRailShownChange(false);
-  }, [railShown, onRailShownChange]);
-
-  // The popover opens in this render; its export section is scrolled into view once it is on screen.
-  const openAtExport = shell?.openAtExport ?? false;
-  const onOpenedAtExport = shell?.onOpenedAtExport;
-  if (openAtExport && !isPopoverOpen) setIsPopoverOpen(true);
-  useEffect(() => {
-    if (!openAtExport) return;
-    shellExportRef.current?.scrollIntoView({ block: 'nearest' });
-    onOpenedAtExport?.();
-  }, [openAtExport, onOpenedAtExport]);
+    onOpenPanelsChange({ panelOpen, railOpen: railShown });
+    return () => onOpenPanelsChange(NO_OPEN_PANELS);
+  }, [panelOpen, railShown, onOpenPanelsChange]);
 
   const pageLabels = useMemo(() => buildPageLabelLookup(document.pages), [document.pages]);
   const markers = useMemo(() => planPageMarkers(document), [document]);
-  const voiceGroups = useMemo(() => groupVoices(voices.voices), [voices.voices]);
   const tree = useMemo(() => buildTocTree(document.toc), [document.toc]);
+  const backPageText = playback.backPageIndex === null ? null : formatPageMarker(printedLabel(pageLabels, playback.backPageIndex));
+  const backOffer = useBackOffer(playback.jumps, backPageText);
   const sentenceCount = useMemo(() => sentenceIdEnd(document), [document]);
   const location = useMemo(() => tocLocation(document.toc, playback.currentSentenceId), [document.toc, playback.currentSentenceId]);
 
-  // Every jump the reader asks for brings the view back to the current sentence.
-  const andFollow = <Args extends unknown[]>(jump: (...args: Args) => void) => (...args: Args) => {
-    jump(...args);
+  useNotePause(playback, card?.isWriting ?? false);
+  useEscapeKey(notes.close, isCardInText);
+  const pressBeside = usePressBeside(isCardInText, notes.close);
+  const messageOffer = useOffer(notes.message !== null, notes.message?.id ?? 0, MESSAGE_MS[notes.message?.kind ?? 'bookmarked']);
+
+  // Every move the reader asks for brings the view back to the current sentence.
+  const move = (to: Move) => {
+    notes.leave();
+    playback.moveTo(to);
     follow.resumeFollowing();
   };
-  const next = andFollow(playback.next);
-  const previous = andFollow(playback.previous);
-  const seek = andFollow(playback.seekToPosition);
-  const selectSentence = andFollow(playback.jumpTo);
-  const selectBlock = andFollow(playback.jumpToBlock);
-  const selectFromSheet = (sentenceId: number) => {
+  const next = () => move({ kind: 'step', by: 1 });
+  const previous = () => move({ kind: 'step', by: -1 });
+  const selectSentence = (sentenceId: number) => move({ kind: 'jump', sentenceId });
+  const selectFound = (sentenceId: number) => {
     selectSentence(sentenceId);
-    chapters.closeSheet();
+    // Playback goes on with the next sentence it reads; what was looked for is what the reader wants to see.
+    if (!playback.order.positionOf.has(sentenceId)) follow.lookAt(sentenceId, playback.order.blockIndexOfAny.get(sentenceId) ?? null);
   };
-  const openChaptersFromPopover = () => {
-    setIsPopoverOpen(false);
-    chapters.openChapters();
+  const goBack = () => {
+    if (playback.jumps.backTo === null) return false;
+    move({ kind: 'back' });
+    return true;
   };
-  useReaderShortcuts({ onTogglePlay: playback.togglePlay, onNext: next, onPrevious: previous, onToggleChapters: chapters.toggleWithKey });
+  const openFromPanel = (open: () => void) => () => {
+    panel.setOpen(false);
+    open();
+  };
+  const pressBookmark = () => {
+    if (playback.currentSentenceId !== null) notes.press(playback.currentSentenceId);
+  };
+  const goToChapter = (direction: 1 | -1) => {
+    const { currentSentenceId, order } = playback;
+    if (currentSentenceId === null) return;
+    const target = chapterStep(document.toc, currentSentenceId, direction, (start) => resolvePlayable(order, start) === currentSentenceId);
+    if (target !== null) selectSentence(target);
+  };
+  const changeSpeed = (change: (percent: number) => number) => {
+    const percent = change(playback.speedPercent);
+    playback.setSpeedPercent(percent);
+    announce(speedAnnouncement(percent));
+  };
+  useReaderShortcuts({
+    togglePlay: playback.togglePlay,
+    nextSentence: next,
+    previousSentence: previous,
+    nextParagraph: () => move({ kind: 'step', by: 1, unit: 'paragraph' }),
+    previousParagraph: () => move({ kind: 'step', by: -1, unit: 'paragraph' }),
+    nextChapter: () => goToChapter(1),
+    previousChapter: () => goToChapter(-1),
+    goBack,
+    slower: () => changeSpeed(slowerSpeed),
+    faster: () => changeSpeed(fasterSpeed),
+    bookmark: pressBookmark,
+    toggleChapters: chapters.toggleWithKey,
+    find: chapters.openFind,
+    // The desktop app answers this key on every screen itself.
+    showKeys: () => {
+      if (!shell) setShowsKeys(true);
+    },
+  });
 
   const currentLabel = playback.currentPageIndex === null ? '' : printedLabel(pageLabels, playback.currentPageIndex);
   const lastLabel = printedLabel(pageLabels, document.pageCount);
@@ -103,74 +193,68 @@ export const ReaderScreen = ({ document, voices, engine, onBack, shell }: Reader
   const state = playerState(engine.state, playback.status);
   const voiceStatus = shell?.voiceStatus ?? null;
   const engineMessage = voiceStatus === null ? ENGINE_BANNER[engine.state] : null;
-  const pillStatus = statusParts({ state, voiceStatus, pageLabel: currentLabel, lastPageLabel: lastLabel, chapterTitle: location === null ? null : document.toc[location.chapterIndex].title, speed: playback.speed });
-
-  const exportPanel = (
-    <ReaderExport
-      documentTitle={document.title}
-      exportState={exportState}
-      voiceName={voiceNameOf(voiceId)}
-      fileVoiceName={voiceNameOf(exportState.job?.voiceId ?? voiceId)}
-      readSkipped={playback.readSkipped}
-      canStart={canStartExport}
-      onStart={() => {
-        if (voiceId !== null) exportState.start(voiceId, playback.readSkipped);
-      }}
-      bookSeconds={playback.order.charsFrom[0] * SECONDS_PER_CHAR}
-      shell={shell}
-      shellPanelRef={shellExportRef}
-    />
-  );
+  const pillStatus = statusParts({ state, voiceStatus, pageLabel: currentLabel, lastPageLabel: lastLabel, chapterTitle: location === null ? null : document.toc[location.chapterIndex].title, speedPercent: playback.speedPercent });
 
   // `location` is non-null only for a sentence inside the toc, so the sentence id is non-null with it.
-  const chapterSection = location === null || playback.currentSentenceId === null
+  const chapterText = location === null || playback.currentSentenceId === null
     ? null
-    : <ChapterLine {...chapterLine({ toc: document.toc, location, sentenceId: playback.currentSentenceId, sentenceCount, order: playback.order, speed: playback.speed })} onOpen={openChaptersFromPopover} />;
+    : chapterLine({ toc: document.toc, location, sentenceId: playback.currentSentenceId, sentenceCount, order: playback.order, rate: speedRate(playback.speedPercent) });
 
-  const popover = (
-    <PlayerPopover
-      id={POPOVER_ID}
-      position={playback.position}
-      playableCount={playback.playableCount}
-      positionText={positionText(playback.position, playback.playableCount, currentLabel)}
-      chapterSection={chapterSection}
-      locationText={locationText(currentLabel, playback.currentPageIndex, document.pageCount)}
-      onOpenChapters={openChaptersFromPopover}
-      timeLeftText={formatTimeLeft(playback.secondsLeft)}
-      onSeek={seek}
-      speed={playback.speed}
-      onSpeedChange={playback.setSpeed}
-      voiceGroups={voiceGroups}
-      voiceId={voiceId ?? ''}
-      voicesAvailable={voices.status === 'ready'}
-      voicesFailed={voices.status === 'failed'}
-      onRetryVoices={voices.retry}
-      onVoiceChange={voices.selectVoice}
-      readSkipped={playback.readSkipped}
-      onReadSkippedChange={playback.setReadSkipped}
-      exportPanel={exportPanel}
-      onOpenAnother={onBack}
-      noVoiceNotice={shell?.noVoiceNotice}
-      extraActions={shell?.extraActions}
+  // Under the open chapters sheet it would be hidden; the sheet has its own line for it.
+  const backButton = backPageText !== null && backOffer.isShown && <BackButton pageText={backPageText} onBack={goBack} onHeldChange={backOffer.setHeld} />;
+  const bookmarkMessage = notes.message !== null && messageOffer.isShown && <BookmarkMessage key={notes.message.id} kind={notes.message.kind} onAddNote={openFromPanel(notes.addNote)} onUndo={notes.undo} onHeldChange={messageOffer.setHeld} />;
+  const offers = (backButton || bookmarkMessage) && !chapters.isSheetOpen ? <PillOffers isFloating={!panel.isOpen}>{backButton}{bookmarkMessage}</PillOffers> : null;
+
+  const noteCard = card !== null && cardText && (
+    <ReaderNoteCard
+      card={card}
+      notes={notes}
+      note={bookmarks.items.find((bookmark) => bookmark.sentenceId === card.sentenceId)?.note ?? null}
+      text={cardText}
+      pageText={formatPageMarker(pageLabelOf(cardText.pageIndex))}
+      onFieldFocus={playback.waitForNote}
     />
   );
 
-  const tocProps = { toc: document.toc, tree, sentenceCount, currentSentenceId: playback.currentSentenceId, location, pageLabelOf, bookTitle: document.title };
+  const readerPanel = (
+    <ReaderPanel
+      id={POPOVER_ID}
+      document={document}
+      playback={playback}
+      voices={voices}
+      exportState={exportState}
+      engineReady={engine.state === 'ready'}
+      panel={panel}
+      offers={offers}
+      pageLabel={currentLabel}
+      chapterText={chapterText}
+      onMove={move}
+      onOpenChapters={openFromPanel(chapters.openChapters)}
+      onFind={openFromPanel(chapters.openFind)}
+      isBookmarked={isBookmarked}
+      onBookmark={isBookmarked ? openFromPanel(pressBookmark) : pressBookmark}
+      onSeePage={setSeenPage}
+      onShowKeys={shell || hasNoKeys ? undefined : () => setShowsKeys(true)}
+      shell={shell}
+    />
+  );
 
   return (
     <>
-      {chapters.railShown && <ChaptersRail {...tocProps} focusRequest={chapters.railFocusRequest} onSelect={selectSentence} onClose={chapters.closeRail} onLeave={chapters.returnFocus} />}
-      {chapters.railClosed && <ChaptersRailHandle onOpen={chapters.openRail} />}
-      <div className={chapters.railShown ? styles.besideRail : undefined}>
+      <div className={chapters.railShown ? styles.besideRail : undefined} {...pressBeside}>
         <div className={styles.banners}>
           {engineMessage && <StatusBanner message={engineMessage} actions={<button type="button" className={controls.button} onClick={engine.recheck}>Retry</button>} />}
+          {bookmarks.problem && <StatusBanner message={bookmarks.problem} actions={<button type="button" className={controls.button} onClick={bookmarks.dismissProblem}>OK</button>} />}
+          {leftNote && <StatusBanner message={leftNote.problem} actions={<button type="button" className={controls.button} onClick={() => notes.openLeftNote(leftNote)}>Open</button>} />}
+          {leftElsewhere && <StatusBanner message={`In another book: ${leftElsewhere.problem}`} actions={<button type="button" className={controls.button} onClick={() => retryLeftNote(leftElsewhere)}>Save the note</button>} />}
+          {playback.placeProblem && <StatusBanner message={playback.placeProblem} actions={<button type="button" className={controls.button} onClick={playback.dismissPlaceProblem}>OK</button>} />}
           {playback.audioError && (
             <StatusBanner
-              message={`Couldn't make audio for this sentence. ${playback.audioError.message}`}
+              message={audioErrorText(playback.audioError)}
               actions={(
                 <>
                   <button type="button" className={controls.button} onClick={playback.retryAudio}>Try again</button>
-                  <button type="button" className={controls.button} onClick={playback.skipFailedSentence}>Skip sentence</button>
+                  {playback.audioError.name !== 'SoundOutputFailed' && <button type="button" className={controls.button} onClick={playback.skipFailedSentence}>Skip sentence</button>}
                 </>
               )}
             />
@@ -181,16 +265,24 @@ export const ReaderScreen = ({ document, voices, engine, onBack, shell }: Reader
           activeSentenceId={playback.currentSentenceId}
           activeBlockIndex={playback.currentBlockIndex}
           isPreparing={playback.status === 'preparing'}
-          readSkipped={playback.readSkipped}
+          readAloud={playback.readAloud}
+          bookmarkMarks={marks}
+          foundQuery={chapters.railShown || chapters.isSheetOpen ? search.answeredQuery : ''}
           markers={markers}
           pageLabels={pageLabels}
           onSentenceSelect={selectSentence}
-          onBlockSelect={selectBlock}
-        />
+          onPageSelect={setSeenPage}
+          onSignPress={notes.press}
+          onBlockSelect={(blockIndex) => move({ kind: 'jump', blockIndex })}
+        >
+          {isCardInText && noteCard}
+        </ReadingView>
+        {!isCardInText && noteCard}
       </div>
       <MiniPlayer
         playerState={state}
         statusParts={pillStatus}
+        sleep={sleepPart(playback.sleep.choice, playback.sleep.minutesLeft)}
         canGoBack={playback.position > 0}
         canGoForward={playback.position < playback.playableCount - 1}
         showBackToCurrent={!follow.isFollowing}
@@ -198,16 +290,38 @@ export const ReaderScreen = ({ document, voices, engine, onBack, shell }: Reader
         onPrevious={previous}
         onNext={next}
         onBackToCurrent={follow.resumeFollowing}
-        popover={popover}
+        offers={offers}
+        popover={readerPanel}
         popoverId={POPOVER_ID}
-        isPopoverOpen={isPopoverOpen}
-        onPopoverOpenChange={setIsPopoverOpen}
+        isPopoverOpen={panel.isOpen}
+        onPopoverOpenChange={panel.setOpen}
         showChaptersButton={!chapters.railShown}
         isChaptersOpen={chapters.isSheetOpen}
         chaptersPanelId={SHEET_ID}
         onToggleChapters={chapters.toggleSheet}
       />
-      {chapters.isSheetOpen && <ChaptersSheet key={String(chapters.isSheetModal)} id={SHEET_ID} {...tocProps} isModal={chapters.isSheetModal} onSelect={selectFromSheet} onClose={chapters.closeSheet} />}
+      {showsKeys && <ModalDialog title="Keys" size="wide" onClose={() => setShowsKeys(false)}><KeysPanel isDesktop={false} /></ModalDialog>}
+      {seenPage !== null && <PageViewer documentId={document.id} firstPage={seenPage} pageCount={document.pageCount} pageLabelOf={pageLabelOf} onClose={closeViewer} />}
+      <ReaderChapters
+        sheetId={SHEET_ID}
+        stripSlot={stripSlot}
+        chapters={chapters}
+        bookTitle={document.title}
+        toc={document.toc}
+        tree={tree}
+        sentenceCount={sentenceCount}
+        currentSentenceId={playback.currentSentenceId}
+        location={location}
+        pageLabelOf={pageLabelOf}
+        search={search}
+        bookmarks={bookmarks}
+        bookmarkTexts={bookmarkTexts}
+        onOpenNote={notes.openInDialog}
+        backPageText={backPageText}
+        onBack={goBack}
+        onSelect={selectSentence}
+        onSelectFound={selectFound}
+      />
     </>
   );
 };

@@ -1,0 +1,2 @@
+.line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem; }
+.line p { flex: 1 1 14rem; }

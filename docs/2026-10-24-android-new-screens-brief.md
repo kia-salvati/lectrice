@@ -5,7 +5,7 @@ design decisions of its own.** Where this brief is silent, keep what `design/202
 mockup") already does and say so in the progress note.
 
 Inputs: the approved mockup and its brief `docs/2026-10-23-android-quiet-v2-brief.md` ("the v2 brief"), the logic spec
-`docs/android-logic/` (README §7; files 02, 10, 11, 12, 20, 21), the user's decisions of 2026-10-24 in `CLAUDE.md`.
+`docs/android-logic/` (README §7; files 02, 10, 11, 12, 20, 21), the user's decisions of 2026-10-24.
 
 Reading guide for the user: **§1 what's new and why, §2 where the design follows the spec against my instinct, §10
 questions.** §3 onwards is for Fable.

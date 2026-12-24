@@ -20,6 +20,7 @@ bytes, then open it. A file that was imported before opens at once at its saved 
 4. Success, **already in the library** → the reader opens at the saved place, with the L6 snackbar "Already in your
    library. Continuing where you left off."
 5. Failure → the L4 error sheet (title "Can't read this PDF", the per-error text, "OK"); the importing row disappears.
+   Files that wait in the queue together share the sheet: each failure keeps its line, also when a good one opens its book meanwhile.
 6. If the user opened another book or left the Library while the import ran, the reader does **not** jump open; instead a
    snackbar **new** "Ready: {title}" + "Open".
 
@@ -46,6 +47,10 @@ bytes, then open it. A file that was imported before opens at once at its saved 
 - An import may run while speech is being made (the speech worker is its own thread). They are not coordinated; playback
   may slow a little during a big import (accepted; the spike measures import time with nothing else running).
 
+- **Cancel (user 2026-12-22):** every import row, running or waiting, has a Cancel button. The row goes at once and nothing of the PDF
+  stays (temp file, library folder, worker process); the next import starts when the cancelled one has ended. System back on the Library
+  still leaves the app, and imports go on. Copies of a killed app's imports are deleted at the next start.
+
 ### 3.3 Progress
 
 - v1: **indeterminate** bar with "Reading… cleaning text".
@@ -57,7 +62,9 @@ bytes, then open it. A file that was imported before opens at once at its saved 
 1. `get_document(id)` off the main thread (it also touches `lastOpenedAt`).
 2. **Re-clean:** if the summary's `cleaner_version` (C27) is older than `current_cleaner_version()`, the core re-cleans
    from the saved PDF during this call. The reader then shows **new** "Updating this book's text…" (centred, indeterminate
-   bar) instead of the text until it returns.
+   bar, Cancel) instead of the text until it returns. Cancel and system back leave to the Library and end the update: the
+   book stays as it was, and its next opening updates it. When the update fails (too little memory, no PDF reader), the core
+   opens the book as it was saved and tries again the next time.
 3. Map the records to UI models **once per open**, off the main thread (spec §12), then show the reader at the saved
    sentence (file 13).
 4. Target: < 1 s for a 400-page book after its first import (spec §13; the spike measures `get_document`, and if it's >

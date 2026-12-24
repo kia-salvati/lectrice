@@ -1,5 +1,4 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use lectrice_domain::Cancellation;
 
 /// The request id of the calls a shell or the core makes on its own while starting.
 pub const STARTUP_REQUEST_ID: &str = "startup";
@@ -14,20 +13,11 @@ pub struct RequestContext {
 
 impl RequestContext {
     pub fn new(request_id: impl Into<String>) -> Self {
-        Self { request_id: request_id.into(), cancellation: Cancellation::default() }
-    }
-}
-
-/// A flag shared between the caller and the service working for it.
-#[derive(Debug, Clone, Default)]
-pub struct Cancellation(Arc<AtomicBool>);
-
-impl Cancellation {
-    pub fn cancel(&self) {
-        self.0.store(true, Ordering::SeqCst);
+        Self::cancellable(request_id, Cancellation::default())
     }
 
-    pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+    /// `cancellation` is the caller's own signal.
+    pub fn cancellable(request_id: impl Into<String>, cancellation: Cancellation) -> Self {
+        Self { request_id: request_id.into(), cancellation }
     }
 }

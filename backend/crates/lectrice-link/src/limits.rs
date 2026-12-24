@@ -2,9 +2,11 @@
 
 use std::time::Duration;
 
-/// A different major refuses the connection; minors only add optional fields.
+/// A different major refuses the connection; minors only add optional fields. From minor 1 a phone bounds a clip by the
+/// spoken length of its text ([`spoken_length`]); a phone of minor 0 bounds it by the text's characters.
 pub const PROTOCOL_MAJOR: u16 = 1;
-pub const PROTOCOL_MINOR: u16 = 0;
+pub const PROTOCOL_MINOR: u16 = 1;
+pub const SPOKEN_LENGTH_MINOR: u16 = 1;
 
 /// The only plaintext on the wire before the handshakes; both handshakes hash it, so it can't be downgraded.
 pub const PAIR_PROLOGUE: &[u8] = b"lectrice-link/1 pair\n";
@@ -31,10 +33,12 @@ pub const MAX_NAME_CHARS: usize = 40;
 pub const MAX_VOICES: usize = 256;
 pub const MAX_ENGINES: usize = 16;
 
-/// A clip is never longer than this, and never longer than `max(MIN_CLIP_BOUND_SECONDS, chars ÷ CHARS_PER_SECOND_BOUND)`.
+/// A clip is never longer than this, and never longer than `max(MIN_CLIP_BOUND_SECONDS, spoken length ÷ CHARS_PER_SECOND_BOUND)`.
 pub const MAX_CLIP_SECONDS: u32 = 120;
 pub const MIN_CLIP_BOUND_SECONDS: u32 = 10;
 pub const CHARS_PER_SECOND_BOUND: u32 = 6;
+/// A digit or a sign of a number is read as a word (`192.168.0.1`, `2¹⁴ = 16,384`): it counts as this many characters.
+pub const NUMBER_CHAR_WEIGHT: usize = 6;
 /// Sample rates a speech engine can have. Every clip bound is `seconds × rate`, so a rate the other side made up
 /// (up to 4 GHz fits the field) would lift them all.
 pub const MIN_SAMPLE_RATE: u32 = 8_000;
@@ -121,9 +125,53 @@ impl Default for Timing {
     }
 }
 
-/// The longest clip, in samples, the phone accepts for a text of `text_chars` characters.
+/// The length of a text for its clip bound: its characters, with the digits and signs of numbers counting more.
+pub fn spoken_length(text: &str) -> usize {
+    let numeric = |character: &char| character.is_numeric() || matches!(character, '=' | '/' | '%' | '+' | '×' | '.' | ':' | '@');
+    text.chars().map(|character| if numeric(&character) { NUMBER_CHAR_WEIGHT } else { 1 }).sum()
+}
+
+/// The length a phone of `phone_minor` bounds a clip of `text` by. An older phone ends the session at a clip longer than
+/// its own bound, so the computer must not send it one.
+pub fn clip_text_length(text: &str, phone_minor: u16) -> usize {
+    if phone_minor >= SPOKEN_LENGTH_MINOR { spoken_length(text) } else { text.chars().count() }
+}
+
+/// The longest clip, in samples, the phone accepts for a text of `text_chars` spoken length ([`spoken_length`]).
 pub fn max_clip_samples(text_chars: usize, sample_rate: u32) -> u64 {
     let by_text = u32::try_from(text_chars).unwrap_or(u32::MAX) / CHARS_PER_SECOND_BOUND;
     let seconds = by_text.clamp(MIN_CLIP_BOUND_SECONDS, MAX_CLIP_SECONDS);
     u64::from(seconds) * u64::from(sample_rate)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The longest sentence of the seven test books has 968 characters; even a slow voice (10 characters a second) makes it
+    /// in 97 seconds. A cancelled item, whose text is no longer known, gets the bound of any clip.
+    #[test]
+    fn the_longest_sentence_of_the_books_and_a_cancelled_item_fit_their_bounds() {
+        let rate = 24_000;
+        assert!(max_clip_samples(968, rate) >= 97 * u64::from(rate));
+        assert_eq!(max_clip_samples(usize::MAX, rate), u64::from(MAX_CLIP_SECONDS) * u64::from(rate));
+        assert_eq!(max_clip_samples(0, rate), u64::from(MIN_CLIP_BOUND_SECONDS) * u64::from(rate));
+    }
+
+    /// A short line of numbers is read slowly: an address of 18 characters takes about 12 seconds.
+    #[test]
+    fn a_short_sentence_of_numbers_has_room_for_its_words() {
+        let rate = 24_000;
+        assert!(max_clip_samples(spoken_length("192.168.100.254/30"), rate) >= 16 * u64::from(rate));
+        assert_eq!(spoken_length("Lamp"), 4);
+    }
+
+    /// A phone from before the spoken length ends the session at a clip longer than its characters allow.
+    #[test]
+    fn a_phone_of_minor_0_is_sent_no_clip_longer_than_its_characters_allow() {
+        let (rate, address) = (24_000, "192.168.100.254/30");
+        assert_eq!(max_clip_samples(clip_text_length(address, 0), rate), u64::from(MIN_CLIP_BOUND_SECONDS) * u64::from(rate));
+        assert_eq!(clip_text_length(address, SPOKEN_LENGTH_MINOR), spoken_length(address));
+        assert_eq!(clip_text_length(address, PROTOCOL_MINOR), spoken_length(address), "this build's own phone");
+    }
 }

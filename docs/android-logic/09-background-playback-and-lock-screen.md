@@ -87,7 +87,7 @@ Errors from `open`:
 | `SpeechSynthesisFailed` | retry once; if it fails again, **skip** that item (`seekToNextMediaItem`) and show the snackbar **new** "Couldn't read one sentence, so it was skipped."; 3 failures in a row → pause, status Voice unavailable, R9 |
 | `SpeechEngineUnavailable` / `ModelMissing` | pause; status per file 05 §3.2 |
 | `SentenceNotFound` | rebuild the window from `playback_order` (the document changed); log |
-| `VoiceUnknown` | switch this book to the default voice, rebuild, log (file 16) |
+| `VoiceUnknown` | go on in the default voice, keep the saved choice, log (file 16) |
 
 ### 3.6 Speed
 

@@ -1,13 +1,16 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { BookSearch } from '../../hooks/useBookSearch';
+import type { PanelFocusRequest } from '../../hooks/useChaptersPanel';
 import controls from '../../styles/controls.module.css';
 import type { TocEntry } from '../../types/document';
-import { childrenText, entryLength, filterTocTree, flattenTocTree, isChapterNode, isPartNode, nodeView } from '../../utils/toc';
+import { childrenText, entryLength, flattenTocTree, isChapterNode, isPartNode, nodeView } from '../../utils/toc';
 import type { TocLocation, TocNode } from '../../utils/toc';
-import { ChevronIcon, CloseIcon, ListIcon, LocateIcon } from '../icons/icons';
+import { ChevronIcon, CloseIcon, LocateIcon } from '../icons/icons';
 import { ChaptersEmpty } from './ChaptersEmpty';
 import styles from './ChaptersRail.module.css';
 import panel from './ChaptersPanel.module.css';
-import { centreIn, findDeepestRendered, keepInView, titleButtons, titleOfRow } from './scrollInto';
+import { centreIn, findDeepestRendered, keepInView, isChaptersKey, moveBetweenRows, panelRows, rowOf } from './panelRows';
+import { SearchField } from './SearchField';
 import { TocRow } from './TocRow';
 
 interface ChaptersRailProps {
@@ -19,8 +22,15 @@ interface ChaptersRailProps {
   currentSentenceId: number | null;
   location: TocLocation | null;
   pageLabelOf: (pageIndex: number) => string;
-  /** Each change scrolls the rail to the current chapter and focuses its row. */
-  focusRequest: number;
+  /** Each new one takes the focus: to the field, or to the current chapter, which is scrolled to. */
+  focusRequest: PanelFocusRequest;
+  search: BookSearch;
+  /** The <BookmarkList/> above the chapters. */
+  bookmarkList: React.ReactNode;
+  /** The <FoundList/>, in place of everything else while there is something to look for. */
+  foundList: React.ReactNode;
+  /** The <BackLine/> above the chapters while there is a way back after a jump. */
+  backLine: React.ReactNode;
   onSelect: (sentenceId: number) => void;
   onClose: () => void;
   /** Escape: the reader wants focus back where it was. */
@@ -41,20 +51,19 @@ const canExpand = (node: TocNode): boolean => node.children.length > 0 && !isPar
  * The whole book as one tree: parts as group headings, a length- and progress-bar on every chapter, sections inline.
  * View state: which rows are expanded (the current path at first) and the filter.
  */
-export const ChaptersRail = ({ bookTitle, toc, tree, sentenceCount, currentSentenceId, location, pageLabelOf, focusRequest, onSelect, onClose, onLeave }: ChaptersRailProps) => {
+export const ChaptersRail = ({ bookTitle, toc, tree, sentenceCount, currentSentenceId, location, pageLabelOf, focusRequest, search, bookmarkList, foundList, backLine, onSelect, onClose, onLeave }: ChaptersRailProps) => {
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set(location?.path ?? []));
-  const [filter, setFilter] = useState('');
   const [settle, setSettle] = useState<Settle>('centre');
   const railRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const filterRef = useRef<HTMLInputElement>(null);
+  const fieldRef = useRef<HTMLInputElement>(null);
 
   const nodes = useMemo(() => flattenTocTree(tree), [tree]);
   const nodeAt = useMemo(() => new Map(nodes.map((node) => [node.index, node])), [nodes]);
   const isFlat = useMemo(() => nodes.every((node) => node.children.length === 0), [nodes]);
   const widestChapter = useMemo(() => Math.max(1, ...nodes.filter(isChapterNode).map((node) => entryLength(toc, node.index, sentenceCount))), [nodes, toc, sentenceCount]);
-  const isFiltering = filter.trim() !== '';
-  const shown = useMemo(() => filterTocTree(tree, filter), [tree, filter]);
+  const isFinding = search.foldedQuery !== '';
+  const { setQuery } = search;
   const path = location?.path ?? NO_PATH;
   const pathRef = useRef(path);
   useEffect(() => {
@@ -62,16 +71,22 @@ export const ChaptersRail = ({ bookTitle, toc, tree, sentenceCount, currentSente
   });
 
   /** Expands the current path, centres the current row and moves focus into it. */
-  const goToCurrent = (currentPath: readonly number[]) => {
-    setFilter('');
+  const goToCurrent = useCallback((currentPath: readonly number[]) => {
+    setQuery('');
     setExpanded((previous) => new Set([...previous, ...currentPath]));
     setSettle('focus');
-  };
+  }, [setQuery]);
 
-  // Opened by the C key or the popover's "Chapters…".
+  // Opened by a key or a button of the ⋯ panel.
   useEffect(() => {
-    if (focusRequest > 0) goToCurrent(pathRef.current);
-  }, [focusRequest]);
+    if (focusRequest.count === 0) return;
+    if (focusRequest.target === 'field') {
+      fieldRef.current?.focus();
+      fieldRef.current?.select();
+    } else {
+      goToCurrent(pathRef.current);
+    }
+  }, [focusRequest, goToCurrent]);
 
   useLayoutEffect(() => {
     if (settle === null || !bodyRef.current) return;
@@ -101,47 +116,39 @@ export const ChaptersRail = ({ bookTitle, toc, tree, sentenceCount, currentSente
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey || !bodyRef.current) return;
-    if (event.target === filterRef.current) {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        if (filter) setFilter('');
-        else onLeave();
-      } else if (event.key === 'ArrowDown') {
-        event.preventDefault();
-        titleButtons(bodyRef.current)[0]?.focus();
+    if (event.target === fieldRef.current) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (search.query) {
+        setQuery('');
+        fieldRef.current?.focus();
+      } else {
+        onLeave();
       }
       return;
     }
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      onLeave();
-      return;
-    }
-    if (event.key === 'c' || event.key === 'C') {
+    if (isChaptersKey(event)) {
       event.preventDefault();
       onClose();
       return;
     }
-    const title = titleOfRow(event.target);
-    if (!title) return;
-    const titles = titleButtons(bodyRef.current);
-    const at = titles.indexOf(title);
-    const node = nodeAt.get(Number(title.dataset.tocIndex));
-    if (!node) return;
-    const isOpen = isFiltering || isPartNode(node) || expanded.has(node.index);
-    const focusAt = (k: number) => titles[k]?.focus();
+    if (moveBetweenRows(event, bodyRef.current, fieldRef.current)) {
+      event.preventDefault();
+      return;
+    }
+    const title = rowOf(event.target);
+    const node = title?.dataset.tocIndex === undefined ? undefined : nodeAt.get(Number(title.dataset.tocIndex));
+    if (!title || !node) return;
+    const titles = panelRows(bodyRef.current);
+    const isOpen = isPartNode(node) || expanded.has(node.index);
     switch (event.key) {
-      case 'ArrowDown': focusAt(at + 1); break;
-      case 'ArrowUp': focusAt(at - 1); break;
-      case 'Home': focusAt(0); break;
-      case 'End': focusAt(titles.length - 1); break;
       case 'ArrowRight':
         if (node.children.length === 0) break;
         if (canExpand(node) && !isOpen) toggleExpanded(node.index, true);
-        else focusAt(at + 1);
+        else titles[titles.indexOf(title) + 1]?.focus();
         break;
       case 'ArrowLeft':
-        if (canExpand(node) && isOpen && !isFiltering) toggleExpanded(node.index, false);
+        if (canExpand(node) && isOpen) toggleExpanded(node.index, false);
         else if (node.parentIndex !== null) titles.find((button) => Number(button.dataset.tocIndex) === node.parentIndex)?.focus();
         break;
       default: return;
@@ -154,7 +161,7 @@ export const ChaptersRail = ({ bookTitle, toc, tree, sentenceCount, currentSente
       {list.map((node) => {
         const view = nodeView(toc, node, location, currentSentenceId, sentenceCount);
         const expandable = canExpand(node);
-        const isOpen = isFiltering || view.isPart || expanded.has(node.index);
+        const isOpen = view.isPart || expanded.has(node.index);
         const childrenId = `rail-children-${node.index}`;
         const leading = isFlat || view.isPart ? undefined : (expandable
           ? <button type="button" className={panel.disclosure} aria-expanded={isOpen} aria-controls={isOpen ? childrenId : undefined} aria-label={`${isOpen ? 'Hide' : 'Show'} ${childrenText(node)} of ${node.entry.title}`} onClick={() => toggleExpanded(node.index, !isOpen)}><ChevronIcon /></button>
@@ -191,19 +198,18 @@ export const ChaptersRail = ({ bookTitle, toc, tree, sentenceCount, currentSente
         <button type="button" className={`${controls.iconButton} ${styles.headButton}`} aria-label="Close the chapters rail" title="Close (C)" onClick={onClose}><CloseIcon /></button>
       </div>
       <div className={styles.tools}>
-        <input ref={filterRef} type="search" className={styles.filter} placeholder="Filter titles" aria-label="Filter chapters by title" value={filter} onChange={(event) => setFilter(event.target.value)} />
-        {!isFlat && <button type="button" className={`${controls.button} ${styles.toggleAll}`} onClick={toggleAll}>{expanded.size > 0 ? 'Collapse all' : 'Expand all'}</button>}
+        <SearchField search={search} fieldRef={fieldRef} listRef={bodyRef} onLeave={onLeave} />
       </div>
       <div ref={bodyRef} className={styles.body}>
-        {tree.length === 0 && <ChaptersEmpty />}
-        {tree.length > 0 && shown.length === 0 && <p className={panel.noMatch}>No titles match.</p>}
-        {shown.length > 0 && renderNodes(shown)}
+        {isFinding ? foundList : (
+          <>
+            {backLine}
+            {bookmarkList}
+            <h3 className={panel.group}>Chapters{!isFlat && <button type="button" onClick={toggleAll}>{expanded.size > 0 ? 'Collapse all' : 'Expand all'}</button>}</h3>
+            {tree.length === 0 ? <ChaptersEmpty /> : renderNodes(tree)}
+          </>
+        )}
       </div>
     </nav>
   );
 };
-
-/** The way back once the rail is closed: a small tab at the top-left edge. */
-export const ChaptersRailHandle = ({ onOpen }: { onOpen: () => void }) => (
-  <button type="button" className={styles.handle} aria-label="Show the chapters rail" onClick={onOpen}><ListIcon />Chapters</button>
-);

@@ -159,7 +159,7 @@ follow the text".
 |---|---|---|
 | Not an M4B / damaged / no audio (`AudiobookUnreadable` 3103) | snackbar "This file isn't an audiobook Lectrice can play." | nothing linked |
 | Lectrice map of another book (`AudiobookOtherBook` 3102) | §2 B sheet | open that PDF or not now |
-| File gone or permission lost when playing (`FileUnreadable` 4006) | pill status "Audiobook file missing"; sheet row "Find it again…" (picker) · "Use Made on this phone" | playback pauses at the current sentence; switching to generated continues from there |
+| File gone or permission lost when playing (`FileUnreadable` 4006) | pill status "File missing"; a banner in the reader with "Use this phone's voice"; Play says so, too; the export page offers to make the file again; sheet row "Find it again…" (picker) · "Use Made on this phone" | playback pauses at the current sentence; switching to generated continues from there |
 | File changed since linking (size or date) | re-read silently; if the match gets worse (Exact → Chapters), snackbar "The audiobook changed; the text follows chapters now." | |
 | Remapped below 90 % | the link is made in chapter mode; sheet note "Made from an older version of this book's text, so the text follows chapters." | |
 | A sentence slice can't be decoded | that sentence is skipped (like a failed synthesis, file 09 §3.5); 3 in a row → as "file missing" | |
@@ -172,7 +172,7 @@ New registry names (C39): `AudiobookNotLectrice` 3101 (only logged: foreign file
 Ids, counts, mode, matched percent, durations, file size; never titles of foreign files' chapters, never the map's
 hashes, never sentence text. The lock-screen title rule (sentence text on the lock screen, file 09) is unchanged.
 
-### 3.9 Security (review 2026-11-13, S13)
+### 3.9 Security
 
 An audiobook file is untrusted input, also when Lectrice's name is on it.
 
@@ -199,7 +199,7 @@ An audiobook file is untrusted input, also when Lectrice's name is on it.
 | file active, sentence mode | `audiobook` mark before the status | "Audiobook file" selected; detail "Text follows each sentence" |
 | file active, chapter mode | mark | detail "Text follows chapters" |
 | file active, unaligned | mark | detail "Can't follow the text" |
-| file missing | "Audiobook file missing" | warning + "Find it again…" |
+| file missing | "File missing" | warning + "Find it again…" |
 
 ## 5. Edge cases
 
@@ -244,7 +244,7 @@ book listening preferences. All excluded from backup like the rest of `filesDir`
 - Desktop and phone exports carry the map; `read_audiobook` reads it back (core tests with invented documents).
 - On the S10+: export a book, "Listen from this file", the highlight follows each sentence at 1× and 1.5× within one
   sentence for the whole book; prev/next, slider, chapters, sleep timer, lock screen work; CPU well under the generated
-  path; a file deleted behind the app's back gives "Audiobook file missing" without a crash.
+  path; a file deleted behind the app's back gives "File missing" without a crash.
 - A foreign M4B (made by ffmpeg from invented audio with chapters) links in chapter mode.
 
 ## 10. Design

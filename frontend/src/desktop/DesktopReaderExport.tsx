@@ -1,13 +1,14 @@
 import { useEffect } from 'react';
+import { ApiError } from '../api/errors';
 import type { ExportPanelContext } from '../pages/ReaderPage/readerShell';
 import type { AudioExport } from '../types/api';
-import type { ModelStatus } from './commands/types';
+import type { ExportAwake, ModelStatus } from './commands/types';
 import { DesktopExportPanel } from './components/ExportPanel/DesktopExportPanel';
 import type { ExportAvailabilityState } from './hooks/useExportAvailability';
 import type { ExportSaves } from './hooks/useExportSaves';
-import { desktopExportPhase } from './utils/exportPhase';
+import { awakeText, desktopExportPhase } from './utils/exportPhase';
 import type { ExportSaveState } from './utils/exportPhase';
-import { isInProgress } from '../utils/exportStatus';
+import { exportTimeLeftText, isInProgress } from '../utils/exportStatus';
 import { exportSeconds, formatApproxTimeLeft, formatDuration } from './utils/format';
 
 interface DesktopReaderExportProps {
@@ -15,6 +16,7 @@ interface DesktopReaderExportProps {
   status: ModelStatus;
   saves: ExportSaves;
   exporter: ExportAvailabilityState;
+  awake: ExportAwake | null;
   /** The book's export is under way: the toast should watch for its end. */
   onExportActive: () => void;
 }
@@ -26,12 +28,14 @@ const withSavedPath = (job: AudioExport, savedPath: string | null): AudioExport 
   savedPath === null || job.location?.kind === 'shared' ? job : { ...job, location: { kind: 'shared', uri: savedPath } };
 
 /** The reader's export section on the desktop: the web hook's job, plus Save as…, Show in folder and the ffmpeg check. */
-export const DesktopReaderExport = ({ context, status, saves, exporter, onExportActive }: DesktopReaderExportProps) => {
+export const DesktopReaderExport = ({ context, status, saves, exporter, awake, onExportActive }: DesktopReaderExportProps) => {
   const { exportState } = context;
   const job = exportState.job;
   const savedPath = job === null ? null : saves.savedPathOf(job);
   const save = job === null ? NOTHING_SAVED : saves.saveStateOf(job.id);
-  const phase = desktopExportPhase(job === null ? null : withSavedPath(job, savedPath), exportState.isStarting, save, exporter.availability.available);
+  const { error } = exportState;
+  const missingSpace = error instanceof ApiError ? error.diskSpace : null;
+  const phase = desktopExportPhase(job === null ? null : withSavedPath(job, savedPath), exportState.isStarting, save, exporter.availability.available, missingSpace !== null);
 
   const isActive = job !== null && isInProgress(job);
   useEffect(() => {
@@ -53,17 +57,22 @@ export const DesktopReaderExport = ({ context, status, saves, exporter, onExport
       onCheckAgain={exporter.checkAgain}
       voiceName={context.voiceName}
       modelName={modelName}
-      readSkipped={context.readSkipped}
+      readAloud={context.readAloud}
       durationText={durationText}
       fileVoiceName={context.fileVoiceName}
       fileBytes={fileBytes}
       sentencesDone={job?.sentencesDone ?? 0}
       sentencesTotal={job?.sentencesTotal ?? 0}
-      timeLeftText={job?.estimatedSecondsLeft == null ? null : formatApproxTimeLeft(job.estimatedSecondsLeft)}
+      timeLeftText={exportTimeLeftText(job, formatApproxTimeLeft)}
+      awakeText={awakeText(awake)}
       savedPath={savedPath}
       saveFailedStorageFull={save.kind === 'failed' && save.storageFull}
+      missingSpace={missingSpace}
+      errorMessage={missingSpace === null ? error?.message ?? null : null}
       canStart={context.canStart}
       onStart={context.onStart}
+      onPause={exportState.pause}
+      onContinue={exportState.resume}
       onCancel={exportState.cancel}
       onSaveAs={() => job && saves.saveAs(job.id)}
       onReveal={() => job && saves.reveal(job.id)}

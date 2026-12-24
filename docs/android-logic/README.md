@@ -11,8 +11,7 @@ Sources, newest first (when two disagree, the newer one wins and the conflict is
 1. The user's decisions of 2026-10-24 ("Remove from library" in v1; every core change in `v0.2.0`; a concrete read-ahead
    stop rule; one fixed voice-sample sentence; predict export size and offer a partial export; pause and keep parts when
    space runs out; cache and exports visible in Android's Settings) and of 2026-10-23 (export M4B only, Listen view over
-   the lock screen as an off-by-default setting, chapters access "do the best practice", Quiet v2 approved). Recorded in
-   `CLAUDE.md`.
+   the lock screen as an off-by-default setting, chapters access "do the best practice", Quiet v2 approved).
 2. The approved design: `design/2026-10-23-android-quiet-v2.html` and its brief `docs/2026-10-23-android-quiet-v2-brief.md`
    ("the v2 brief"), on top of `docs/2026-10-23-android-design-brief.md` ("the first brief"; its tokens, type, components
    and copy still apply).
@@ -55,7 +54,7 @@ Status: **decided** = fully specified, nothing waits on anyone · **open** = a q
 | 19 | [19-core-and-ffi-changes.md](19-core-and-ffi-changes.md) | Every new core (main repo) and `lectrice-ffi` change these features need (C10–C30), incl. **baked-in speed (time-stretch)**; all ship in core **`v0.2.0`** | decided | — |
 | 20 | [20-storage.md](20-storage.md) | Where every file lives, what Android's Settings → Apps → Lectrice → Storage shows ("Cache", "Clear storage" → our screen), the Storage screen | decided (3 UNVERIFIED device checks) | core C15, C19, C28, C29 |
 | 21 | [21-remove-from-library.md](21-remove-from-library.md) | "Remove from library": book sheet, confirm, 8 s undo, what's deleted (exports kept by default), playing/exporting books | decided | core C28 |
-| 22 | [22-npu-acceleration.md](22-npu-acceleration.md) | "Use the NPU" on tested Snapdragon chips: opt-in **NPU edition** APK, `:npu` process, allow-list + probe + self-test, first-use screen, CPU fallback with one notice, NPU files, engine ids | **blocked on licensing** (user eligibility, Qualcomm's written answers, a lawyer; license review §6–§7); Settings UI: user picks from the brief | core C31–C34, 01, 08, 10, 11 |
+| 22 | [22-npu-acceleration.md](22-npu-acceleration.md) | "Use the NPU" on tested Snapdragon chips: opt-in **NPU edition** APK, `:npu` process, allow-list + probe + self-test, first-use screen, CPU fallback with one notice, NPU files, engine ids | **blocked on licensing** (the license question, Qualcomm's written answers, a lawyer); Settings UI: user picks from the brief | core C31–C34, 01, 08, 10, 11 |
 | 23 | [23-audiobook-source.md](23-audiobook-source.md) | Play a book from an M4B file (imported or exported by Lectrice) instead of generated speech; the text still follows along. UI: "Audio" row in the player sheet → "Listen with" sheet (option B) | decided; built in `lectrice-android` 2026-11-13 | core C35–C39 |
 | 24 | [24-desktop-helper.md](24-desktop-helper.md) | "Your computer makes the audio": pair with a desktop on the same Wi-Fi (6-digit code, SPAKE2 + Noise), it makes the sentence clips (FLAC), 30 listening-minutes ahead, no-gap fallback to the phone; opt-in, LAN only | decided; **H0, H1 (`lectrice-link`) and H3 (desktop, Windows parts open) built 2026-11-13**; H2 (core app wiring) and H4 (Android) next | core C40–C52, 08, 11, 14; desktop spec `lectrice-desktop/docs/2026-11-13-phone-helper-spec.md` |
 
@@ -104,7 +103,7 @@ The milestones are the spec's (§16), filled with the features.
 | **M2** design system, library (incl. remove), open PDF, reader, chapters, position, settings shell, fake playback | 02, 03, 04, 07, 13, 21, 11 (theme, text size), 12 (their states) | the M2 line of spec §16 |
 | **M3** real playback | 05, 06, 08, 09, 15, 16, 17 (notifications, media), 12 (slow phone) | a whole chapter with the screen off, earbuds work, Listen view works over the lock screen when the setting is on |
 | **M4** model download, export, storage, release | 01, 10, 11 (model page, Storage row), 20, 14 (only if conditional is true), 17 (battery page, `manageSpaceActivity`), 18 | the M4 line of spec §16 |
-| **M-later** NPU edition (**blocked on licensing**; only after M4 and after the user, Qualcomm and a lawyer say yes) | 22 (+ core C31–C34 in a later core release); spike N1–N7 first | file 22 §9 |
+| **M-later** NPU edition (**blocked on licensing**; only after M4 and after the license question is settled) | 22 (+ core C31–C34 in a later core release); spike N1–N7 first | file 22 §9 |
 
 During M2–M3 the model is put on the phone with the spike's `push-model.sh`, so playback can be built before the
 download screens.

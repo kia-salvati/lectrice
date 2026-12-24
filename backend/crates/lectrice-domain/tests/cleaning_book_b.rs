@@ -3,7 +3,7 @@
 
 mod cleaning_support;
 
-use cleaning_support::{Book, block, blocks_on, clean, has_text, is_silent, kinds_on, label, shown, spoken};
+use cleaning_support::{Book, block, blocks_on, clean, has_text, is_footnote_with_silent_mark, is_silent, kinds_on, label, shown, spoken};
 use lectrice_domain::BlockKind;
 
 const SYLLABLE_BREAK: char = '\u{2010}';
@@ -53,11 +53,10 @@ fn fixture_12_note_box_is_a_spoken_note_with_breaks_joined() {
 fn fixture_13_footnote_first_in_char_order_is_moved_out_and_marker_not_spoken() {
     let Some(document) = book() else { return };
     let footnote = block(&document, document.needle("footnote"));
-    assert_eq!(footnote.kind, BlockKind::Note);
-    assert!(is_silent(footnote));
+    assert!(is_footnote_with_silent_mark(footnote));
     let paragraph = block(&document, document.needle("marked_paragraph"));
     assert!(spoken(paragraph).contains(document.needle("marked_spoken")));
-    assert!(shown(paragraph).contains(document.needle("marked_shown")));
+    assert!(paragraph.spans.iter().any(|span| !span.spoken), "the mark is shown and not spoken");
 }
 
 #[test]

@@ -2,8 +2,9 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::bookmarks::{Bookmark, move_bookmarks};
 use crate::clock::Timestamp;
-use crate::ids::{BlockId, DocumentId, SentenceId};
+use crate::ids::{BlockId, DocumentId, ImageId, SentenceId};
 
 const CODE_CUE: &str = "Code example.";
 const TABLE_CUE: &str = "Table.";
@@ -24,10 +25,22 @@ pub struct Document {
 }
 
 impl Document {
+    /// Each takes room in memory and on the disk, however short it is. The longest of the seven real books has 22 000.
+    pub const MAX_SENTENCES: usize = 1_000_000;
+
     /// Sentence ids run from 0 without gaps, cue sentences included.
     pub fn sentence_count(&self) -> u32 {
         let count: usize = self.blocks.iter().map(|block| block.sentences.len() + usize::from(block.cue.is_some())).sum();
         u32::try_from(count).unwrap_or(u32::MAX)
+    }
+
+    /// Gives figure blocks the images that were drawn after the document was saved.
+    pub fn set_images(&mut self, images: &[(BlockId, FigureImage)]) {
+        for (id, image) in images {
+            if let Some(block) = self.blocks.iter_mut().find(|block| block.id == *id) {
+                block.image = Some(image.clone());
+            }
+        }
     }
 }
 
@@ -57,16 +70,20 @@ pub enum BlockKind {
     Heading,
     Paragraph,
     ListItem,
+    /// A boxed note or tip, read like text.
     Note,
+    /// A footnote, a note at a chapter's end or in the margin. It starts with its mark, which is never spoken.
+    Footnote,
     Code,
     Table,
     Caption,
+    Figure,
 }
 
 impl BlockKind {
-    /// Code, tables and captions are shown but not read unless the listener turns "read aloud" on.
+    /// The other kinds are shown but not read unless the listener asks for them (`ReadAloud`).
     pub const fn is_spoken_by_default(self) -> bool {
-        !matches!(self, Self::Code | Self::Table | Self::Caption)
+        !matches!(self, Self::Code | Self::Table | Self::Caption | Self::Figure | Self::Footnote)
     }
 
     /// The short stand-in playback says once instead of a skipped block.
@@ -77,6 +94,38 @@ impl BlockKind {
             _ => None,
         }
     }
+}
+
+/// What the listener wants to hear besides the text. The shells keep it as a setting; changing it needs no new import and no new
+/// audio, because the sentences and their ids stay the same.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadAloud {
+    /// Code, tables and captions, instead of their cue.
+    #[serde(rename = "readSkipped")]
+    pub skipped_blocks: bool,
+    #[serde(rename = "readFootnotes", default)]
+    pub footnotes: bool,
+}
+
+impl ReadAloud {
+    /// Whether playback reads the block's own sentences.
+    pub fn includes(self, block: &Block) -> bool {
+        match block.kind {
+            BlockKind::Footnote => self.footnotes,
+            _ => block.spoken || self.skipped_blocks,
+        }
+    }
+}
+
+/// The picture of a figure. `width` and `height` are pixels; `column_share` (0–1) is how much of the text column it
+/// filled in the PDF.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FigureImage {
+    pub id: ImageId,
+    pub width: u32,
+    pub height: u32,
+    pub column_share: f32,
 }
 
 /// `text` is set for skipped kinds (display text with its line breaks); `cue` only for code and tables.
@@ -95,6 +144,9 @@ pub struct Block {
     pub sentences: Vec<Sentence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cue: Option<Sentence>,
+    /// A figure without one could not be rendered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<FigureImage>,
 }
 
 fn spoken_when_absent() -> bool {
@@ -148,6 +200,7 @@ impl fmt::Debug for Block {
             .field("text_chars", &self.text.as_ref().map(|text| text.chars().count()))
             .field("sentences", &self.sentences)
             .field("cue", &self.cue)
+            .field("image", &self.image)
             .finish()
     }
 }
@@ -163,6 +216,15 @@ impl fmt::Debug for Sentence {
     }
 }
 
+/// An update to a newer cleaner that the book's PDF doesn't get through. Each try can read the PDF for minutes, so it isn't made at every
+/// opening.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FailedUpdate {
+    pub cleaner_version: u32,
+    pub tries: u32,
+}
+
 /// Library bookkeeping kept next to a document (`meta.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -170,32 +232,82 @@ pub struct DocumentMeta {
     pub added_at: Timestamp,
     pub last_opened_at: Timestamp,
     pub last_sentence_id: Option<SentenceId>,
+    /// See [`ReadingPosition::listened_at`].
+    pub listened_at: Option<Timestamp>,
+    /// The name the person gave the book; `None` shows the PDF's own title.
+    pub custom_title: Option<String>,
+    /// In the order of the book, one per sentence.
+    #[serde(default)]
+    pub bookmarks: Vec<Bookmark>,
+    /// Belongs to the saved text: one that is cleaned again has none.
+    #[serde(default)]
+    pub failed_update: Option<FailedUpdate>,
 }
 
 impl DocumentMeta {
+    /// A book that comes into the library `now`.
+    pub fn added(now: Timestamp) -> Self {
+        Self { added_at: now, last_opened_at: now, last_sentence_id: None, listened_at: None, custom_title: None, bookmarks: Vec::new(), failed_update: None }
+    }
+
+    /// The book's name everywhere but in `document.json`, which keeps the PDF's own.
+    pub fn shown_title<'a>(&'a self, pdf_title: &'a str) -> &'a str {
+        self.custom_title.as_deref().unwrap_or(pdf_title)
+    }
+
     /// What to store when a document is saved again while `saved` is on disk: re-cleaning takes seconds, and a
     /// position or an open recorded meanwhile must not be lost (review L5). The saved position wins if it still
-    /// names a sentence of the new document (`sentence_count`); the earliest add and the latest open are kept.
+    /// names a sentence of the new document (`sentence_count`); the earliest add, the latest open, and the saved own name
+    /// and bookmarks (also when they were taken away meanwhile) are kept.
     pub fn merged_with_saved(self, saved: &DocumentMeta, sentence_count: u32) -> DocumentMeta {
-        let saved_position = saved.last_sentence_id.filter(|id| id.0 < sentence_count);
+        self.merged_with_moved(saved, sentence_count, &Some)
+    }
+
+    /// The same for a document that was cleaned again: `moved` gives the new id of a saved sentence.
+    pub fn merged_with_moved(self, saved: &DocumentMeta, sentence_count: u32, moved: &dyn Fn(SentenceId) -> Option<SentenceId>) -> DocumentMeta {
+        let saved_position = saved.last_sentence_id.and_then(moved).filter(|id| id.0 < sentence_count);
+        // When it was listened to is part of the place, so both come from the same one.
+        let (last_sentence_id, listened_at) =
+            if saved_position.is_some() { (saved_position, saved.listened_at) } else { (self.last_sentence_id, self.listened_at) };
         DocumentMeta {
             added_at: self.added_at.min(saved.added_at),
             last_opened_at: self.last_opened_at.max(saved.last_opened_at),
-            last_sentence_id: saved_position.or(self.last_sentence_id),
+            last_sentence_id,
+            listened_at,
+            custom_title: saved.custom_title.clone(),
+            bookmarks: move_bookmarks(&saved.bookmarks, sentence_count, moved),
+            failed_update: self.failed_update,
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReadingPosition {
-    pub sentence_id: SentenceId,
+/// What is left of a saved document whose files are damaged.
+#[derive(Clone)]
+pub struct DamagedDocument {
+    /// As much of its bookkeeping as can be read.
+    pub meta: DocumentMeta,
+    /// Its text, when that is whole: the places in `meta` name sentences of it.
+    pub document: Option<Document>,
+}
+
+/// A book that the library can't list, with what it was called as far as any of its files still says it: to tell the person which PDF to
+/// add again.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DamagedBook {
+    pub id: DocumentId,
+    /// The name the person gave the book, else the PDF's own.
+    pub title: Option<String>,
+    pub source_file_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentSummary {
     pub id: DocumentId,
+    /// The name the person gave the book, else the PDF's own.
     pub title: String,
+    pub pdf_title: String,
     pub source_file_name: String,
     pub page_count: u32,
     pub sentence_count: u32,
@@ -204,6 +316,7 @@ pub struct DocumentSummary {
     pub added_at: Timestamp,
     pub last_opened_at: Timestamp,
     pub last_sentence_id: Option<SentenceId>,
+    pub listened_at: Option<Timestamp>,
 }
 
 /// What one library document takes on disk (its PDF copy, cleaned text and bookkeeping).
@@ -224,8 +337,17 @@ mod tests {
 
     #[test]
     fn spoken_block_serializes_like_spec_section_5() {
-        let block =
-            Block { id: 1, kind: BlockKind::Paragraph, level: None, page_index: 25, spoken: true, text: None, sentences: vec![sentence(1, "Hi.")], cue: None };
+        let block = Block {
+            id: 1,
+            kind: BlockKind::Paragraph,
+            level: None,
+            page_index: 25,
+            spoken: true,
+            text: None,
+            sentences: vec![sentence(1, "Hi.")],
+            cue: None,
+            image: None,
+        };
         let expected = json!({ "id": 1, "kind": "paragraph", "pageIndex": 25, "sentences": [{ "id": 1, "text": "Hi.", "pageIndex": 26 }] });
         assert_eq!(serde_json::to_value(&block).unwrap(), expected);
     }
@@ -241,6 +363,7 @@ mod tests {
             text: Some("fn x() {}".into()),
             sentences: vec![sentence(811, "fn x() {}")],
             cue: Some(sentence(812, "Code example.")),
+            image: None,
         };
         let value = serde_json::to_value(&block).unwrap();
         assert_eq!(value["kind"], "code");
@@ -251,8 +374,8 @@ mod tests {
 
     #[test]
     fn toc_is_camel_case_and_missing_in_older_documents() {
-        let entry = TocEntry { id: 0, title: "Pods".into(), level: 2, sentence_id: SentenceId(41), page_index: 29 };
-        assert_eq!(serde_json::to_value(&entry).unwrap(), json!({ "id": 0, "title": "Pods", "level": 2, "sentenceId": 41, "pageIndex": 29 }));
+        let entry = TocEntry { id: 0, title: "Lamps".into(), level: 2, sentence_id: SentenceId(41), page_index: 29 };
+        assert_eq!(serde_json::to_value(&entry).unwrap(), json!({ "id": 0, "title": "Lamps", "level": 2, "sentenceId": 41, "pageIndex": 29 }));
         let saved_by_v2 = json!({
             "id": "a".repeat(64), "title": "T", "sourceFileName": "t.pdf", "pageCount": 1, "cleanerVersion": 2, "pages": [], "blocks": []
         });
@@ -271,6 +394,7 @@ mod tests {
         assert_eq!(BlockKind::Caption.cue_text(), None);
         assert!(!BlockKind::Caption.is_spoken_by_default());
         assert!(BlockKind::Note.is_spoken_by_default());
+        assert!(!BlockKind::Footnote.is_spoken_by_default() && BlockKind::Footnote.cue_text().is_none());
     }
 
     #[test]
@@ -279,6 +403,30 @@ mod tests {
         assert_eq!(shown.spoken_text(), "See [12] for more.");
         shown.speech_text = Some("See for more.".into());
         assert_eq!(shown.spoken_text(), "See for more.");
+    }
+
+    fn meta(place: Option<(u32, i64)>, name: Option<&str>) -> DocumentMeta {
+        let at = |seconds| Timestamp::from_timestamp(seconds, 0).unwrap();
+        DocumentMeta {
+            last_sentence_id: place.map(|(id, _)| SentenceId(id)),
+            listened_at: place.map(|(_, seconds)| at(seconds)),
+            custom_title: name.map(String::from),
+            ..DocumentMeta::added(at(1))
+        }
+    }
+
+    #[test]
+    fn what_was_saved_while_a_book_was_cleaned_again_wins() {
+        let read_before = meta(Some((2, 20)), Some("Old name"));
+        let merged = |saved: &DocumentMeta| read_before.clone().merged_with_moved(saved, 10, &|id| id.0.checked_sub(5).map(SentenceId));
+        assert_eq!(merged(&meta(Some((8, 30)), Some("New name"))), meta(Some((3, 30)), Some("New name")));
+        assert_eq!(merged(&meta(Some((8, 30)), None)), meta(Some((3, 30)), None), "the name was taken away");
+        assert_eq!(merged(&meta(Some((1, 30)), None)), meta(Some((2, 20)), None), "a place that is lost takes its time along");
+
+        let mark = |id| Bookmark::new(SentenceId(id), read_before.added_at);
+        let with = |ids: &[u32]| DocumentMeta { bookmarks: ids.iter().copied().map(mark).collect(), ..meta(None, None) };
+        assert_eq!(with(&[1]).merged_with_moved(&with(&[6, 9]), 10, &|id| Some(SentenceId(id.0 - 5))).bookmarks, with(&[1, 4]).bookmarks);
+        assert!(with(&[1]).merged_with_saved(&with(&[]), 10).bookmarks.is_empty());
     }
 
     #[test]
@@ -292,6 +440,7 @@ mod tests {
             text: Some("let secret = 1;".into()),
             sentences: vec![sentence(4, "A private line.")],
             cue: None,
+            image: None,
         };
         let shown = format!("{block:?}");
         assert!(!shown.contains("secret") && !shown.contains("private"), "{shown}");

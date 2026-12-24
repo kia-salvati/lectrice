@@ -153,7 +153,7 @@ sticky chapter headers. Dark theme is **true black** (both test phones have OLED
 
 **Suits:** heavy daily use, one-handed, people who like Telegram's feel.
 
-**Pros:** the most text on screen; fastest to operate once learned; search scales to 390-entry books (GoF).
+**Pros:** the most text on screen; fastest to operate once learned; search scales to 390-entry books (book C).
 **Cons:** gestures are invisible (need a one-time hint and TalkBack alternatives); more custom gesture code (more to
 test on two phones); a collapsed pill hides the chapter label until you scroll up.
 

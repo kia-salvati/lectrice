@@ -3,7 +3,7 @@ import type { AppInfo, DesktopOs } from '../commands/types';
 
 const OS_LABEL: Record<DesktopOs, string> = { linux: 'Linux', windows: 'Windows' };
 
-/** "Version 0.1.0 · core and UI 0.3.0 · Linux x64": the About tab's line, also what "Copy details" copies for bug reports. */
+/** "Version 0.3.0 · core and UI 0.5.0 · Linux x64": the About tab's line, also what "Copy details" copies for bug reports. */
 export const versionLine = (info: AppInfo): string => `Version ${info.appVersion} · core and UI ${info.coreVersion} · ${OS_LABEL[info.os]} ${info.arch}`;
 
 const MB = 1_000_000;
@@ -17,13 +17,18 @@ export const formatMb = (bytes: number): string => `${Math.round(bytes / MB)} MB
 /** "23.4 GB" above a gigabyte, else "610 MB": the free-space line. */
 export const formatSpace = (bytes: number): string => (bytes >= GB ? `${(bytes / GB).toFixed(1)} GB` : formatMb(bytes));
 
-/** "142 MB of 350 MB" */
-export const formatProgressMb = (doneBytes: number, totalBytes: number): string => `${Math.floor(doneBytes / MB)} MB of ${formatMb(totalBytes)}`;
+/** "142 MB of 350 MB"; "almost 350 MB of 350 MB" when the missing bytes are too few to show. */
+export const formatProgressMb = (doneBytes: number, totalBytes: number): string => {
+  const done = `${Math.floor(doneBytes / MB)} MB`;
+  const total = formatMb(totalBytes);
+  return `${doneBytes < totalBytes && done === total ? 'almost ' : ''}${done} of ${total}`;
+};
 
 /** "2.1 MB/s" */
 export const formatSpeed = (bytesPerSecond: number): string => `${(bytesPerSecond / MB).toFixed(1)} MB/s`;
 
-export const percentOf = (done: number, total: number): number => (total <= 0 ? 0 : Math.min(100, Math.round((done / total) * 100)));
+/** Rounded down, so 100 means that nothing is missing. */
+export const percentOf = (done: number, total: number): number => (total <= 0 ? 0 : Math.min(100, Math.floor((done * 100) / total)));
 
 /** "1 min", "45 min", "8 h", "8 h 10 min": minutes rounded up. */
 export const formatDuration = (seconds: number): string => {

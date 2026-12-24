@@ -1,0 +1,560 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lectrice: design choices for 14 small features</title>
+<style>
+/* ===== the page around the pictures ===== */
+:root{--p-bg:#ffffff;--p-bg2:#f3f3ef;--p-fg:#1c1f24;--p-fg2:#525a64;--p-line:#d3d3cd;--p-ac:#1d5fae;--p-on:#ffffff;--p-ok:#1e6b35;--p-okbg:#e2f1e5;--p-new:#c2187a;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--p-bg:#121417;--p-bg2:#1c1f24;--p-fg:#e8e6e1;--p-fg2:#a8adb5;--p-line:#363a41;--p-ac:#8ab8ff;--p-on:#0b1a33;--p-ok:#8fd6a3;--p-okbg:#1c3324;--p-new:#ff7fc1;color-scheme:dark}}
+*{box-sizing:border-box;scrollbar-width:none}
+*::-webkit-scrollbar{display:none}
+[hidden]{display:none!important}
+html{scroll-padding-top:4.5rem}
+body{margin:0;background:var(--p-bg);color:var(--p-fg);font:1rem/1.6 system-ui,sans-serif}
+main{max-width:84rem;margin:0 auto;padding:1.5rem 1.25rem 5rem}
+h1{font-size:1.75rem;line-height:1.25;margin:.5rem 0}
+h2{font-size:1.4rem;line-height:1.3;margin:3.5rem 0 .4rem;padding-top:1.25rem;border-top:1px solid var(--p-line)}
+h3{font-size:1.1rem;line-height:1.35;margin:0 0 .35rem;display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+p{margin:.4rem 0;max-width:46rem}
+a{color:var(--p-ac)}
+.lead{font-size:1.05rem}
+.bar{position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;gap:.4rem 1.25rem;align-items:center;padding:.6rem 1.25rem;background:var(--p-bg2);border-bottom:1px solid var(--p-line)}
+.bar b{font-weight:600}
+.pick{display:inline-flex;gap:.35rem;align-items:center;flex-wrap:wrap}
+.pick button,.copy{font:inherit;color:inherit;border:1px solid var(--p-line);background:var(--p-bg);border-radius:999px;padding:.2rem .85rem;cursor:pointer}
+.pick button[aria-pressed=true]{background:var(--p-ac);color:var(--p-on);border-color:transparent}
+:focus-visible{outline:3px solid var(--p-ac);outline-offset:2px}
+.pg-k,main p>kbd,.opt p>kbd{font:.9em ui-monospace,Menlo,Consolas,monospace;background:var(--p-bg2);border:1px solid var(--p-line);border-radius:4px;padding:.05rem .35rem}
+.badge{font-size:.8rem;font-weight:600;color:var(--p-ok);background:var(--p-okbg);border-radius:999px;padding:.1rem .7rem}
+.newkey{border:2px dashed var(--p-new);border-radius:4px;padding:0 .35rem}
+table{border-collapse:collapse;width:100%;margin:1rem 0}
+th,td{text-align:left;vertical-align:top;padding:.55rem .6rem;border-bottom:1px solid var(--p-line)}
+th{font-size:.875rem;color:var(--p-fg2)}
+td:first-child{font-weight:600;white-space:nowrap}
+td label{display:block;cursor:pointer;margin:0 0 .15rem}
+td label input{margin:0 .45rem 0 0;accent-color:var(--p-ac)}
+.why{color:var(--p-fg2)}
+.answer{display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;border:1px solid var(--p-ac);border-radius:.75rem;padding:.75rem 1rem;margin:1rem 0}
+.answer output{font-weight:600;overflow-wrap:anywhere}
+.opts{display:grid;gap:2.25rem;margin-top:1.25rem}
+.opt{border-left:3px solid var(--p-line);padding-left:1rem;min-width:0}
+.opt.rec{border-color:var(--p-ok)}
+.shots{display:flex;flex-wrap:wrap;gap:1.25rem;align-items:flex-start;margin-top:.8rem}
+.shot{margin:0;max-width:100%;min-width:0}
+.shot .win{position:relative;overflow:hidden;line-height:0}
+.shot figcaption{font-size:.875rem;color:var(--p-fg2);margin-top:.45rem;line-height:1.45}
+.big{position:absolute;inset:0;width:100%;height:100%;background:none;border:0;cursor:zoom-in;z-index:5}
+.note{background:var(--p-bg2);border-radius:.75rem;padding:.75rem 1rem;margin:1rem 0;max-width:52rem}
+.note ul{margin:.3rem 0;padding-left:1.2rem}
+dialog.look{border:0;padding:0;max-width:none;max-height:none;width:100%;height:100%;background:rgba(0,0,0,.82);overflow:auto}
+dialog.look .in{min-width:max-content;min-height:100%;display:grid;place-items:center;padding:4rem 1rem 1rem}
+dialog.look .x{position:fixed;top:.75rem;right:.75rem;z-index:9;font:inherit;padding:.4rem 1rem;border-radius:.5rem;border:1px solid #fff;background:#1c1f24;color:#fff;cursor:pointer}
+@media (max-width:44rem){table,tbody,tr,td{display:block}thead{display:none}tr{border-bottom:1px solid var(--p-line);padding:.6rem 0}td{border:0;padding:.15rem 0}main{padding-inline:.9rem}.bar{position:static;padding-inline:.9rem}.opt{padding-left:.7rem}}
+
+/* ===== tokens of the app (the same values as tokens.css and LectriceTheme.kt) ===== */
+.s{--bg:#ffffff;--bg2:#f3f3ef;--fg:#1c1f24;--fg2:#5b636d;--line:#d3d3cd;--cl:#8a8a84;--ac:#1d5fae;--on:#ffffff;--hl:#ffe58f;--hlf:#1c1f24;--eb:#fbe7e5;--ef:#8b1a12;--acc:#dce8f7;--oacc:#0e3a6e;--wb:#fff1d0;--wf:#6b4a00;--ok:#1e6b35;--ib:#1c1f24;--if:#ffffff;--scrim:rgba(28,31,36,.32);--back:rgba(0,0,0,.35);
+ --t0:#dce8f7;--ot0:#0e3a6e;--t1:#e5f0dc;--ot1:#22461a;--t2:#f6e3d3;--ot2:#5a2e0b;--t3:#eadff3;--ot3:#3d2257;--t5:#f3e6c4;--ot5:#4f3a00;--new:#c2187a;
+ --serif:Charter,"Iowan Old Style",Georgia,"Times New Roman",serif;--sans:system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,Cantarell,sans-serif;--mono:ui-monospace,"Source Code Pro",Menlo,Consolas,"DejaVu Sans Mono",monospace;
+ position:relative;overflow:hidden;background:var(--bg);color:var(--fg);text-align:left;color-scheme:light}
+.s.dark{--bg:#121417;--bg2:#1c1f24;--fg:#e8e6e1;--fg2:#a8adb5;--line:#363a41;--cl:#6e737c;--ac:#8ab8ff;--on:#0b1a33;--hl:#4d4214;--hlf:#fff6d8;--eb:#44181a;--ef:#f4b1ad;--acc:#22344f;--oacc:#d6e6ff;--wb:#3a2e0e;--wf:#f5d27a;--ok:#8fd6a3;--ib:#e8e6e1;--if:#121417;--scrim:rgba(0,0,0,.5);--back:rgba(0,0,0,.55);
+ --t0:#22344f;--ot0:#d6e6ff;--t1:#25361e;--ot1:#cde8bf;--t2:#40291a;--ot2:#f6d5bc;--t3:#33264a;--ot3:#e6d6f5;--t5:#3b2f10;--ot5:#f1dfa8;--new:#ff7fc1;color-scheme:dark}
+.s svg{display:block;flex:none}
+.new{outline:2px dashed var(--new)!important;outline-offset:3px;border-radius:6px}
+.all .new{outline:0!important}
+.f2{color:var(--fg2)}.acx{color:var(--ac)}.err{color:var(--ef)}.b6{font-weight:600}
+.ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fx{display:flex;align-items:center;gap:8px}.g1{flex:1;min-width:0}
+
+/* ===== desktop ===== */
+.d{font:14px/1.5 var(--sans);border:1px solid var(--line);border-radius:8px}
+.d .art{position:absolute;top:0;font:19px/1.7 var(--serif)}
+.d .art p{margin:0 0 19px;max-width:none}
+.d .art .h{font-weight:700;font-size:1.06em;margin:26px 0 10px;line-height:1.4;position:relative}
+.d .art .rd{color:var(--fg2)}
+.d .art mark{background:var(--hl);color:var(--hlf);border-radius:2px;padding:1px 0}
+.d .art .mk{position:absolute;left:-72px;width:60px;text-align:right;font:12px/1.2 var(--sans);color:var(--fg2);padding-top:9px}
+.d .art .mk.on{color:var(--ac);text-decoration:underline}
+.d .art .bm{position:absolute;right:-30px;color:var(--ac);padding-top:7px}
+.d .art .hit{box-shadow:inset 0 -3px 0 var(--ac)}
+.pl{position:absolute;bottom:16px;transform:translateX(-50%);display:flex;align-items:center;gap:5px;padding:5px 6px;border:1px solid var(--line);background:var(--bg2);border-radius:999px;font-size:13.6px;white-space:nowrap;z-index:4}
+.ib{width:36px;height:36px;border:1px solid var(--line);border-radius:50%;background:var(--bg);display:grid;place-items:center;flex:none;color:var(--fg)}
+.ib.play{width:44px;height:44px;background:var(--ac);color:var(--on);border-color:transparent}
+.ib.sm{width:30px;height:30px}
+.ib.plain{border-color:transparent;background:none;color:var(--fg2)}
+.pl .st{color:var(--fg2);padding:0 7px}
+.pop{position:absolute;width:336px;background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:14px;display:grid;gap:10px;font-size:14px;z-index:4;line-height:1.5}
+.pop.static{position:relative}
+.bt{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid var(--line);background:var(--bg);border-radius:6px;font-size:14px;line-height:1.45;white-space:nowrap;color:var(--fg)}
+.bt.pr{background:var(--ac);color:var(--on);border-color:transparent}
+.bt.dg{background:var(--ef);color:var(--bg);border-color:transparent}
+.bt.tx{border:0;background:none;color:var(--ac);padding:6px 8px}
+.ln{display:flex;align-items:center;gap:8px}
+.ln>.lb{width:56px;flex:none}
+.sel{display:flex;align-items:center;justify-content:space-between;gap:6px;border:1px solid var(--cl);border-radius:6px;background:var(--bg);padding:4px 8px;min-width:0;flex:1;white-space:nowrap}
+.rg{position:relative;height:16px;flex:1}
+.rg i{position:absolute;left:0;right:0;top:5px;height:6px;border-radius:3px;background:var(--line)}
+.rg i+i{background:var(--ac);right:auto}
+.rg u{position:absolute;top:0;width:16px;height:16px;border-radius:50%;background:var(--ac);margin-left:-8px}
+.rg s{position:absolute;top:13px;width:1px;height:6px;background:var(--fg2)}
+.cb{width:14px;height:14px;border:1px solid var(--cl);border-radius:3px;background:var(--bg);flex:none;display:grid;place-items:center}
+.cb.on{background:var(--ac);border-color:var(--ac);color:var(--on)}
+.sm{font-size:13px;color:var(--fg2)}
+.hr{height:1px;background:var(--line)}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.tl{display:grid;justify-items:center;gap:2px;padding:7px 2px 5px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:12.5px;line-height:1.35;color:var(--fg)}
+.tl.on{color:var(--ac)}
+.tabs2{display:flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;background:var(--bg)}
+.tabs2 span{flex:1;text-align:center;padding:5px}
+.tabs2 .on{background:var(--ac);color:var(--on)}
+.chp{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:4px 11px;font-size:13px;white-space:nowrap}
+.chp.on{background:var(--ac);color:var(--on);border-color:transparent}
+.chp.dis{opacity:.5}
+.bk{position:absolute;transform:translateX(-50%);display:inline-flex;align-items:center;gap:7px;padding:6px 14px 6px 10px;border-radius:999px;border:1px solid var(--line);background:var(--bg2);font-size:13.6px;color:var(--fg);z-index:4;white-space:nowrap}
+.bk svg{color:var(--ac)}
+.rail{position:absolute;left:0;top:0;bottom:0;width:272px;border-right:1px solid var(--line);background:var(--bg);font-size:13px;display:flex;flex-direction:column;z-index:3}
+.rail .hd{display:flex;align-items:center;gap:2px;padding:8px 6px 8px 12px;border-bottom:1px solid var(--line);font-weight:600;font-size:14px}
+.rail .tools{display:flex;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}
+.fld{flex:1;min-width:0;display:flex;align-items:center;gap:6px;padding:5px 8px;border:1px solid var(--cl);border-radius:6px;background:var(--bg);color:var(--fg2);white-space:nowrap;overflow:hidden}
+.fld.act{color:var(--fg);border-color:var(--ac);outline:1px solid var(--ac)}
+.rail .bd{padding:6px 8px 20px 6px;flex:1;overflow:hidden}
+.grp{font-size:11.5px;letter-spacing:.04em;text-transform:uppercase;color:var(--fg2);padding:10px 6px 3px;display:flex;justify-content:space-between;font-weight:500}
+.rr{position:relative;display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:0 4px;padding:5px 7px 5px 4px;border-radius:4px;line-height:1.3;align-items:start}
+.rr.cur::before{content:"";position:absolute;left:0;top:5px;bottom:5px;width:3px;border-radius:2px;background:var(--ac)}
+.rr.cur .t{font-weight:600}
+.rr .t{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.rr .p{color:var(--fg2);font-size:12.5px;white-space:nowrap}
+.rr .ic{color:var(--fg2);padding-top:1px;display:grid;justify-items:center}
+.rr .bar2{height:3px;background:var(--line);border-radius:2px;margin-top:5px;overflow:hidden}.rr .bar2 i{display:block;height:100%;background:var(--ac)}
+.dhd{padding:9px 16px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;font-size:14px}
+.dhd b{font-size:16px}
+.drop{margin:34px auto 26px;width:448px;border:2px dashed var(--line);border-radius:12px;padding:26px 24px;text-align:center;display:grid;gap:10px;justify-items:center;line-height:1.5}
+.drop .ti{font-size:20px;font-weight:700}
+.prg{height:6px;border-radius:3px;background:var(--line);overflow:hidden;width:100%}.prg i{display:block;height:100%;background:var(--ac)}
+.lib{width:608px;margin:0 auto;position:relative}
+.lib .hh{font-weight:700;font-size:16px;margin-bottom:6px}
+.li{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line);padding:11px 4px;position:relative}
+.li .n{font-weight:600;font-size:16px;line-height:1.4}
+.li .rt{margin-left:auto;display:grid;justify-items:end;gap:5px;color:var(--ac);white-space:nowrap}
+.li .rt .prg{width:96px;height:4px}
+.menu{position:absolute;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:5px;z-index:6;font-size:14px;min-width:210px}
+.menu div{padding:7px 10px;border-radius:5px;display:flex;gap:9px;align-items:center}
+.menu .hv{background:var(--bg2)}
+.bdp{position:absolute;inset:0;background:var(--back);z-index:7}
+.dlg{position:absolute;z-index:8;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:20px;display:grid;gap:14px;align-content:start}
+.dlg .dt{display:flex;justify-content:space-between;align-items:center;font-size:20px;font-weight:600}
+.dlg.wide{width:704px;grid-template-columns:176px minmax(0,1fr);gap:16px 16px}
+.dlg.wide .dt{grid-column:1/-1}
+.dlg .nav{display:grid;gap:4px;align-content:start}
+.dlg .nav span{padding:6px 12px;border-radius:6px}
+.dlg .nav .on{background:var(--bg2);font-weight:600}
+.set{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 0;border-bottom:1px solid var(--line)}
+.set .n{font-weight:600}
+.sw{width:38px;height:22px;border-radius:11px;border:1px solid var(--cl);background:var(--bg2);position:relative;flex:none}
+.sw::after{content:"";position:absolute;width:14px;height:14px;border-radius:50%;background:var(--fg2);left:3px;top:3px}
+.sw.on{background:var(--ac);border-color:var(--ac)}.sw.on::after{left:19px;background:var(--on)}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13.5px;align-items:center}
+.keys.two{grid-template-columns:auto 1fr auto 1fr}
+.keys .k{display:flex;gap:4px}
+kbd{font:13px var(--mono);background:var(--bg2);border:1px solid var(--line);border-radius:4px;padding:1px 6px;white-space:nowrap}
+.toast{position:absolute;background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:12px 16px;display:grid;gap:8px;z-index:6;width:352px}
+.osn{position:absolute;right:16px;top:16px;width:340px;border-radius:14px;background:#2b2d33;color:#f2f2f2;padding:12px 14px;display:flex;gap:12px;font-size:14px;line-height:1.4;z-index:9}
+.osn .lg,.lg{width:36px;height:36px;border-radius:8px;background:#1d5fae;color:#fff;display:grid;place-items:center;font:600 20px var(--serif);flex:none}
+.osn em{font-style:normal;color:#b9bcc4}
+.osn .a{display:inline-block;margin-top:6px;background:#43464f;border-radius:6px;padding:3px 12px}
+
+/* a page of the PDF, as the PDF worker would draw it: always paper */
+.paper{background:#fff;color:#222;font:10.5px/1.5 "Times New Roman",Georgia,serif;padding:44px 48px 30px;display:flex;flex-direction:column;gap:9px;text-align:justify}
+.paper .run{display:flex;justify-content:space-between;font-size:9px;color:#555;border-bottom:1px solid #bbb;padding-bottom:3px;font-style:italic}
+.paper .hh{font-weight:700;font-size:15px;text-align:left}
+.paper table{margin:4px 0;font:9.5px/1.4 "Times New Roman",serif;display:table;color:#222}
+.paper tbody{display:table-row-group}.paper tr{display:table-row;border:0;padding:0}
+.paper td{display:table-cell;border:1px solid #888;padding:3px 6px;font-weight:400;white-space:normal}
+.paper .fn{margin-top:auto;border-top:1px solid #999;padding-top:4px;font-size:8.5px}
+.paper .no{text-align:center;font-size:9px}
+
+/* ===== phone ===== */
+.phb{display:inline-block;border:10px solid #0b0b0c;border-radius:44px;background:#0b0b0c;line-height:0}
+.p{--serif:"Noto Serif",Georgia,"Times New Roman",serif;--sans:Roboto,"Noto Sans",system-ui,sans-serif;font:400 16px/24px var(--sans);border-radius:34px;line-height:24px}
+.p .cam{position:absolute;top:8px;left:50%;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:#0b0b0c;z-index:40}
+.p .sbar{position:absolute;top:0;left:0;right:0;height:32px;display:flex;justify-content:space-between;align-items:center;padding:0 24px;font:500 14px/20px var(--sans);z-index:30}
+.p .sbar.sc{background:var(--bg)}
+.p .gb{position:absolute;left:50%;bottom:10px;width:108px;height:4px;margin-left:-54px;border-radius:2px;background:var(--fg2);z-index:30}
+.p .doc{position:absolute;left:0;right:0;top:0;padding:40px 16px;font:400 19px/32px var(--serif)}
+.p .doc p{margin:0 0 16px;max-width:none}
+.p .doc .h{font-weight:600;font-size:22px;line-height:30px;margin:28px 0 12px}
+.p .doc mark{background:var(--hl);color:var(--hlf);border-radius:4px;padding:0 2px}
+.p .pg{display:inline-block;font:400 12px/18px var(--sans);color:var(--fg2);border:1px solid var(--line);border-radius:6px;padding:0 6px;height:20px;vertical-align:2px;margin-right:6px}
+.p .pg.on{color:var(--ac);border-color:var(--ac)}
+.p .ppl{position:absolute;left:12px;right:12px;bottom:36px;height:56px;border-radius:999px;background:var(--bg2);border:1px solid var(--line);padding:0 8px;display:flex;align-items:center;z-index:5}
+.p .i48{width:48px;height:48px;display:grid;place-items:center;flex:none;border-radius:50%}
+.p .pc{width:40px;height:40px;border-radius:50%;background:var(--ac);color:var(--on);display:grid;place-items:center;margin:0 4px;flex:none}
+.p .pst{flex:1;min-width:0;padding:0 8px;font:500 14px/20px var(--sans);display:flex;align-items:center;gap:4px;white-space:nowrap}
+.p .btc{position:absolute;bottom:104px;height:40px;border-radius:999px;background:var(--bg2);border:1px solid var(--line);padding:0 16px 0 12px;display:flex;align-items:center;gap:8px;font:500 14px/20px var(--sans);z-index:5;white-space:nowrap}
+.p .scr{position:absolute;inset:0;background:var(--scrim);z-index:20}
+.p .sh{position:absolute;left:0;right:0;bottom:0;background:var(--bg2);border-radius:28px 28px 0 0;z-index:21;overflow:hidden}
+.p .sh .gr{height:36px;position:relative}.p .sh .gr::before{content:"";position:absolute;top:12px;left:50%;width:32px;height:4px;margin-left:-16px;border-radius:2px;background:var(--fg2)}
+.p .shh{display:flex;align-items:center;padding:0 4px 0 16px;height:52px;font:600 18px/24px var(--sans)}
+.p .shh span{flex:1}
+.p .tr{display:flex;justify-content:center;align-items:center;gap:14px;padding:4px 0}
+.p .tr .pc{width:56px;height:56px;margin:0 4px}
+.p .sl{position:relative;height:20px;margin:10px 16px 0}
+.p .sl i{position:absolute;left:0;right:0;top:8px;height:4px;border-radius:2px;background:var(--line)}.p .sl i+i{right:auto;background:var(--ac)}
+.p .sl u{position:absolute;top:0;width:20px;height:20px;border-radius:50%;background:var(--ac);margin-left:-10px}
+.p .sl s{position:absolute;top:6px;width:2px;height:8px;background:var(--fg2)}
+.p .cp{display:flex;justify-content:space-between;padding:2px 16px 0;font:400 12px/16px var(--sans);color:var(--fg2)}
+.p .r{display:flex;align-items:center;gap:16px;min-height:56px;padding:8px 16px}
+.p .r+.r{border-top:1px solid var(--line)}
+.p .r .x{flex:1;min-width:0}
+.p .r .t{font:500 16px/20px var(--sans)}
+.p .r .m{font:400 14px/18px var(--sans);color:var(--fg2)}
+.p .r>svg:last-child{color:var(--fg2)}
+.p .swt{width:52px;height:32px;border-radius:16px;border:2px solid var(--fg2);background:var(--bg2);position:relative;flex:none}
+.p .swt::after{content:"";position:absolute;width:16px;height:16px;border-radius:50%;background:var(--fg2);top:6px;left:6px}
+.p .swt.on{background:var(--ac);border-color:var(--ac)}.p .swt.on::after{width:24px;height:24px;background:var(--on);top:2px;left:24px}
+.p .q{display:grid;grid-template-columns:repeat(4,1fr);padding:4px 8px}
+.p .q div{display:grid;justify-items:center;gap:4px;font:400 12px/16px var(--sans);color:var(--fg);padding:8px 0;min-height:60px}
+.p .q .on{color:var(--ac)}
+.p .q b{font:500 16px/24px var(--sans)}
+.p .seg{display:flex;height:40px;border-radius:999px;border:1px solid var(--line);overflow:hidden;margin:6px 16px;background:var(--bg2)}
+.p .seg span{flex:1;display:grid;place-items:center;font:500 14px/20px var(--sans)}.p .seg span+span{border-left:1px solid var(--line)}
+.p .seg .on{background:var(--acc);color:var(--oacc)}
+.p .sec{font:600 14px/20px var(--sans);color:var(--ac);padding:18px 16px 4px}
+.p .shd{font:600 14px/20px var(--sans);padding:0 16px}
+.p .stp{display:flex;align-items:center;justify-content:space-between;padding:2px 8px 0 16px;font:600 14px/20px var(--sans)}
+.p .stp .v{font:600 18px/24px var(--sans);min-width:64px;text-align:center}
+.p .rnd{width:36px;height:36px;border:1px solid var(--line);border-radius:50%;display:grid;place-items:center;background:var(--bg)}
+.p .bn{display:flex;align-items:center;justify-content:center;gap:8px;height:48px;border-radius:999px;background:var(--ac);color:var(--on);font:500 16px/24px var(--sans)}
+.p .bn.sec2{background:none;border:1px solid var(--line);color:var(--fg)}
+.p .tb{display:flex;align-items:center;height:88px;padding:32px 4px 0}
+.p .tb b{font:600 20px/24px var(--sans);padding-left:4px;flex:1}
+.p .tile{width:40px;height:56px;border-radius:8px;display:grid;place-items:center;font:600 21px/1 var(--serif);flex:none}
+.p .card{margin:0 16px;border:1px solid var(--line);background:var(--bg2);border-radius:16px;padding:16px;display:flex;gap:16px;align-items:center;position:relative}
+.p .card::before{content:"";position:absolute;left:0;top:16px;bottom:16px;width:3px;background:var(--ac);border-radius:2px}
+.p .srch{margin:0 16px 8px;height:48px;border-radius:999px;border:1px solid var(--line);background:var(--bg);display:flex;align-items:center;gap:10px;padding:0 16px;color:var(--fg2)}
+.p .srch.act{color:var(--fg);border-color:var(--ac)}
+.p .o{position:relative;display:flex;gap:10px;align-items:center;padding:11px 16px;font:500 16px/20px var(--sans)}
+.p .o .g1{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.p .o.l2{padding-left:32px;font:400 15px/20px var(--sans)}
+.p .o.cur{font-weight:600}.p .o.cur::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--ac)}
+.p .o small{font:400 12px/16px var(--sans);color:var(--fg2)}
+.p .pdlg{position:absolute;left:24px;right:24px;top:50%;transform:translateY(-50%);background:var(--bg2);border-radius:28px;padding:24px;z-index:22;display:grid;gap:14px}
+.p .inp{border:1px solid var(--ac);border-radius:8px;padding:12px;background:var(--bg)}
+.p .chr{display:flex;flex-wrap:wrap;gap:8px;padding:6px 16px}
+.p .ch2{height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--line);font:500 14px/30px var(--sans)}
+.p .ch2.on{background:var(--acc);color:var(--oacc);border-color:transparent}
+.p .scrb{position:absolute;background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:8px;display:grid;gap:4px;z-index:6}
+.p .kb{position:absolute;left:0;right:0;bottom:0;height:250px;background:var(--line);z-index:25;display:grid;grid-template-rows:repeat(4,1fr);gap:6px;padding:10px 6px 34px}
+.p .kb div{display:flex;gap:5px;justify-content:center}.p .kb span{flex:1;background:var(--bg);border-radius:6px;display:grid;place-items:center;font-size:18px}
+</style>
+</head>
+<body>
+<div class="bar"><b>Lectrice · 14 small features</b><span class="pick" role="group" aria-label="Colour of the pictures">Pictures: <button type="button" data-set="light" aria-pressed="true">Light</button><button type="button" data-set="dark" aria-pressed="false">Dark</button></span><a href="#choices">Table</a><a href="#P">All together</a></div>
+<main>
+<h1>Design choices for 14 small features</h1>
+<p class="lead">23 December 2026. Nothing is built yet. Please pick one letter for each line. If you agree with every suggestion, <b>“all recommended”</b> is a complete answer.</p>
+<p>Press a picture to see it larger. Something new in a picture has a <span class="newkey">pink dashed line</span>; the line is not part of the app. All book names and texts are invented.</p>
+<section id="choices">
+<h2 style="margin-top:1.5rem">All choices</h2>
+<table><thead><tr><th>Name</th><th>Feature</th><th>Options</th><th>My suggestion, and why</th></tr></thead><tbody id="rows"></tbody></table>
+<div class="answer"><span>Your answer:</span><output id="out"></output><button class="copy" id="copy" type="button">Copy</button></div>
+<div class="note"><b>Already decided, so not in the table</b><ul><li>One speed for all books, on the computer and the phone.</li><li>The computer stays awake during an export only when it is plugged in.</li><li>The step back comes only after a pause of 5 minutes, with a switch.</li><li>A backup holds places, bookmarks, names and settings, but no PDFs.</li><li>Feature 13 (“say this word like that”) comes later with its own design.</li></ul></div>
+</section>
+<div id="features"></div>
+</main>
+<dialog class="look" id="look" aria-label="Larger picture"><button class="x" type="button">Close</button><div class="in"></div></dialog>
+<script>
+const P = {
+  play:'M8 5v14l11-7z', pause:'M6 19h4V5H6v14zm8-14v14h4V5h-4z', next:'M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z', prev:'M6 6h2v12H6zm3.5 6l8.5 6V6z',
+  more:'M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z',
+  toc:'M3 9h14V7H3v2zm0 4h14v-2H3v2zm0 4h14v-2H3v2zm16 0h2v-2h-2v2zm0-10v2h2V7h-2zm0 6h2v-2h-2v2z', down:'M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z', up:'M12 8l-6 6 1.41 1.41L12 10.83l4.59 4.58L18 14z',
+  back:'M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z', close:'M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
+  right:'M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z', left:'M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z', check:'M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
+  gear:'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z',
+  moon:'M9.27 4.49c-1.63 7.54 3.75 12.41 7.66 13.8C15.54 19.38 13.81 20 12 20c-4.41 0-8-3.59-8-8 0-3.45 2.2-6.4 5.27-7.51m2.72-2.48C6.5 2.63 2 6.84 2 12c0 5.52 4.48 10 10 10 3.71 0 6.93-2.02 8.66-5.02-7.51-.25-12.09-8.21-8.32-14.97z',
+  voice:'M9 13c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0-6c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2zm0 8c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4zm-6 4c.22-.72 3.31-2 6-2 2.7 0 5.8 1.29 6 2H3zm12.76-9.64l1.68 1.69c.84-1.18.84-2.71 0-3.89l-1.68 1.69c.23.54.23 1.24 0 1.5zM20.07 2l-1.63 1.63c2.77 3.02 2.77 7.56 0 10.74L20.07 16c3.9-3.89 3.91-9.95 0-14z',
+  dl:'M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z', find:'M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',
+  full:'M21 11V3h-8l3.29 3.29-10 10L3 13v8h8l-3.29-3.29 10-10z', book:'M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z',
+  say:'M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z',
+  ll:'M17.59 18L19 16.59 14.42 12 19 7.41 17.59 6l-6 6zM11 18l1.41-1.41L7.83 12l4.58-4.59L11 6l-6 6z', rr:'M6.41 6L5 7.41 9.58 12 5 16.59 6.41 18l6-6zM13 6l-1.41 1.41L16.17 12l-4.58 4.59L13 18l6-6z',
+  bin:'M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z', sweep:'M15 16h4v2h-4zm0-8h7v2h-7zm0 4h6v2h-6zM3 18c0 1.1.9 2 2 2h6c1.1 0 2-.9 2-2V8H3v10zM14 5h-3l-1-1H6L5 5H2v2h12z',
+  wifi:'M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z', bat:'M15.67 4H14V2h-4v2H8.33C7.6 4 7 4.6 7 5.33v15.33C7 21.4 7.6 22 8.33 22h7.33c.74 0 1.34-.6 1.34-1.33V5.33C17 4.6 16.4 4 15.67 4z',
+  page:'M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z',
+  undo:'M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8z',
+  mark:'M17 3H7c-1.1 0-1.99.9-1.99 2L5 21l7-3 7 3V5c0-1.1-.9-2-2-2zm0 15l-5-2.18L7 18V5h10v13z', marked:'M17 3H7c-1.1 0-1.99.9-1.99 2L5 21l7-3 7 3V5c0-1.1-.9-2-2-2z',
+  edit:'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z',
+  minus:'M19 13H5v-2h14v2z', plus:'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z', list:'M4 6h2v2H4zm4 0h12v2H8zM4 11h2v2H4zm4 0h12v2H8zM4 16h2v2H4zm4 0h12v2H8z', add:'M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 14h-3v3h-2v-3H8v-2h3v-3h2v3h3v2zm-3-7V3.5L18.5 9H13z',
+  loc:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm9 3h-2.07A7 7 0 0 0 13 5.07V3h-2v2.07A7 7 0 0 0 5.07 11H3v2h2.07A7 7 0 0 0 11 18.93V21h2v-2.07A7 7 0 0 0 18.93 13H21v-2zm-9 6a5 5 0 1 1 0-10 5 5 0 0 1 0 10z', arrd:'M20 12l-1.41-1.41L13 16.17V4h-2v12.17l-5.58-5.59L4 12l8 8 8-8z',
+};
+const ic = (n, z = 20) => `<svg viewBox="0 0 24 24" width="${z}" height="${z}" aria-hidden="true"><path fill="currentColor" d="${P[n]}"/></svg>`;
+
+/* ===== desktop pieces ===== */
+const mk = (n, on) => `<span class="mk${on ? ' on' : ''}">p. ${n}</span>`;
+const MOON = `<span style="display:inline-flex;vertical-align:-2px;margin-right:3px">${ic('moon', 13)}</span>28 min`;
+const T = {
+  a:'Pick one screen you know well. Write down every signal on it, and next to each one, the single thing it is supposed to mean. Cross out the ones you cannot explain in a sentence.',
+  b1:'A table of contents is a promise. It tells the reader what is inside, in what order, and roughly how far away each part is.', b2:'When the promise is kept, people jump around a long document without fear.', b3:'When it is broken, they stop trusting every other signpost too.',
+  c1:'The most common way to break it is drift.', c2:'Headings change during editing, but the contents page was typed once and never touched again. A generated outline cannot drift, because it is read from the headings themselves.',
+  d:'Length is the other trap. An entry that runs over three lines is no longer a signpost; it is a paragraph wearing a number.',
+};
+const article = ({ x, w = 608, size = 19, bm = false, pgOn = false, hits = false, noRead = false, top = 26 } = {}) => {
+  const hit = (t) => hits ? t.replace(/(contents|outline)/g, (m) => m === 'contents' ? `<span class="hit b6">${m}</span>` : m) : t;
+  return `<div class="art" style="left:${x}px;width:${w}px;top:${top}px;font-size:${size}px"><p class="${noRead ? '' : 'rd'}">${T.a}</p><div class="h">${mk(265, pgOn)}${hit('7.3 Tables of contents that tell the truth')}</div><p style="position:relative">${bm ? `<span class="bm">${ic('marked', 18)}</span>` : ''}<span class="${noRead ? '' : 'rd'}">${hit(T.b1)}</span> <mark>${T.b2}</mark> ${T.b3}</p><p style="position:relative">${mk(266)}${T.c1} ${hit(T.c2)}</p><p>${T.d}</p></div>`;
+};
+const pill = ({ x, st = 'Ch. 7 · Long Documents · p. 265', list = true, extra = '', moreNew = false, play = 'pause' }) => `<div class="pl" style="left:${x}px"><span class="ib">${ic('prev')}</span><span class="ib play">${ic(play, 22)}</span><span class="ib">${ic('next')}</span><span class="st">${st}</span>${extra}${list ? `<span class="ib">${ic('list')}</span>` : ''}<span class="ib${moreNew ? ' new' : ''}">${ic('more')}</span></div>`;
+const sel = (t, st = '') => `<span class="sel" style="${st}"><span class="ell">${t}</span>${ic('down', 16)}</span>`;
+const ln = (l, r, c = '') => `<div class="ln ${c}"><span class="lb">${l}</span>${r}</div>`;
+const stepper = (v = '1.1×', c = '') => `<span class="fx ${c}" style="flex:1"><span class="ib sm">${ic('minus', 16)}</span>${sel(v)}<span class="ib sm">${ic('plus', 16)}</span></span>`;
+const ticks = [0, 20, 40, 60, 80, 100];
+const speedSlider = (c = '') => `<span class="fx ${c}" style="flex:1"><span class="rg"><i></i><i style="width:28%"></i>${ticks.map((t) => `<s style="left:${t}%"></s>`).join('')}<u style="left:28%"></u></span><b class="b6">1.1×</b></span>`;
+const textRow = (c = '') => ln('Text', `<span class="fx ${c}"><span class="bt" style="padding:3px 10px;font-size:12px">A−</span><span class="sm" style="min-width:42px;text-align:center">Large</span><span class="bt" style="padding:3px 10px;font-size:16px">A+</span></span>`);
+const cb = (on, t) => `<span class="fx" style="gap:6px"><span class="cb${on ? ' on' : ''}">${on ? ic('check', 11) : ''}</span>${t}</span>`;
+const whereAt = (book, chapter) => `<div class="ln"><span class="rg"><i></i><i style="width:46%"></i><u style="left:46%"></u></span><span class="f2">${book} left</span></div><div><div style="line-height:1.35">7. Long Documents › 7.3 Tables of contents that tell the truth</div><div class="sm">29 % of this chapter · ${chapter} left in it</div></div>`;
+const where = whereAt('3 h 59 min', '31 min'), whereFast = whereAt('3 h 37 min', '28 min');
+const locLine = `<div class="ln" style="justify-content:space-between"><span class="sm">Page 265 · PDF page 278 of 589</span><span class="bt">Chapters…</span></div>`;
+const tiles = ({ on = false, neu = '' } = {}) => `<div class="tiles">${[['list', 'Chapters'], ['find', 'Find'], [on ? 'marked' : 'mark', 'Bookmark'], ['page', 'See page']].map(([i, t]) => `<span class="tl${on && i === 'marked' ? ' on' : ''}${neu === t || neu === '*' ? ' new' : ''}">${ic(i, 18)}<span class="ell" style="max-width:100%">${t}</span></span>`).join('')}</div>`;
+const exportOpen = (line = '') => `<div class="hr"></div><div class="b6">Export audiobook</div><div><span class="bt">Export whole book</span></div><div class="sm">Heart voice · code and tables: cue only · runs in the background while you listen.${line}</div>`;
+const foot = (keys = true) => `<div class="ln" style="flex-wrap:wrap"><span class="bt">Open another PDF…</span><span class="bt">Settings…</span></div>${keys ? '<div class="sm">Keys: Space play or pause · ← → previous or next sentence · C chapters</div>' : ''}`;
+/** Today's panel with one thing changed: what the single options show. */
+const panelNow = ({ speed = sel('1×'), sleep = '', text = '', theme = '', expLine = '', extra = '', fast = false } = {}) => `${fast ? whereFast : where}${locLine}${extra}${ln('Speed', speed)}${ln('Voice', sel('Heart (US, female)'))}${sleep}${text}${theme}${cb(false, 'Read code &amp; tables aloud')}${cb(false, 'Read footnotes aloud')}${exportOpen(expLine)}${foot()}`;
+/** The panel with everything in, grouped. */
+const panelAll = ({ sleep = 'Stops at 23:41', on = true } = {}) => `${whereFast}<div class="sm" style="margin-top:-6px">Page 265 · PDF page 278 of 589</div>${tiles({ on })}<div class="hr"></div>${ln('Speed', stepper())}${ln('Voice', sel('Heart (US, female)'))}${ln('Sleep', sel(sleep))}${textRow()}<div class="hr"></div><div class="ln" style="gap:14px"><span class="lb" style="width:auto">Read aloud</span>${cb(false, 'Code &amp; tables')}${cb(true, 'Footnotes')}</div><div class="ln" style="justify-content:space-between"><span>Export audiobook</span><span class="bt">Export…</span></div><div class="hr"></div><div class="ln"><span class="bt">Open another PDF…</span><span class="bt">Settings…</span></div>`;
+const panelTabs = (tab) => `<div class="tabs2"><span class="${tab ? '' : 'on'}">Listen</span><span class="${tab ? 'on' : ''}">Book</span></div>${tab ? `<div><div style="line-height:1.35">7. Long Documents › 7.3 Tables of contents that tell the truth</div><div class="sm">Page 265 · PDF page 278 of 589</div></div>${tiles({ on: true })}${textRow()}<div class="ln" style="justify-content:space-between"><span>Export audiobook</span><span class="bt">Export…</span></div><div class="ln"><span class="bt">Open another PDF…</span><span class="bt">Settings…</span></div>` : `${whereFast}${ln('Speed', stepper())}${ln('Voice', sel('Heart (US, female)'))}${ln('Sleep', sel('Stops at 23:41'))}<div class="ln" style="gap:14px"><span>Read aloud</span>${cb(false, 'Code &amp; tables')}${cb(true, 'Footnotes')}</div>`}`;
+const pop = (c, st) => `<div class="pop" style="${st}">${c}</div>`;
+const backChip = (x, b, t = 'Back to p. 37', c = 'new') => `<div class="bk ${c}" style="left:${x}px;bottom:${b}px">${ic('undo', 17)}${t}</div>`;
+
+const rr = (o) => `<div class="rr${o.cur ? ' cur' : ''}" style="${o.in ? `margin-left:${o.in * 16}px` : ''}"><span class="ic">${o.ic ? ic(o.ic, 15) : ''}</span><span><span class="t${o.dim ? ' f2' : ''}">${o.t}</span>${o.bar ? `<div class="bar2" style="width:${o.w || 80}%"><i style="width:${o.bar}%"></i></div>` : ''}</span><span class="p">${o.p}</span></div>`;
+const chaptersList = [
+  { ic: 'right', t: '5. Navigation Without Menus', p: 'p. 169', dim: 1, bar: 100, w: 90 }, { ic: 'right', t: '6. Errors That Help', p: 'p. 209', dim: 1, bar: 100, w: 62 }, { ic: 'down', t: '7. Long Documents', p: 'p. 249', cur: 1, bar: 29, w: 80 },
+  { in: 1, t: '7.1 Rendering only what is visible', p: 'p. 249', dim: 1 }, { in: 1, t: '7.2 Search that respects structure', p: 'p. 257', dim: 1 }, { in: 1, t: '7.3 Tables of contents that tell the truth', p: 'p. 265', cur: 1 }, { in: 1, t: '7.4 Footnotes, figures and asides', p: 'p. 273' }, { in: 1, t: '7.5 Index pages and why we drop them', p: 'p. 281' },
+  { ic: 'right', t: '8. Testing With Real Books', p: 'p. 297', bar: 1, w: 70 }, { ic: 'right', t: '9. Sound and Silence', p: 'p. 331', bar: 1, w: 55 }, { ic: 'right', t: '10. Shipping Small', p: 'p. 352', bar: 1, w: 48 }].map(rr).join('');
+const marksList = (n = 3) => `<div class="grp"><span>Bookmarks · ${n}</span></div>` + [{ ic: 'marked', t: 'Every colour, icon and badge is a signal…', p: 'p. 112' }, { ic: 'marked', t: '<b class="b6">Rule for error texts</b>', p: 'p. 214' }, { ic: 'marked', t: 'When the promise is kept, people jump…', p: 'p. 265' }].slice(0, n).map(rr).join('');
+const hitsList = `<div class="grp"><span>Chapters · 1</span></div>${rr({ t: '7.3 Tables of <b>contents</b> that tell the truth', p: 'p. 265' })}<div class="grp"><span>In the text · 31</span></div>` + [
+  ['…put the <b>contents</b> page first, and people…', 'p. 12'], ['…a <b>contents</b> page typed by hand…', 'p. 88'], ['A table of <b>contents</b> is a promise. It tells…', 'p. 265', 1], ['…but the <b>contents</b> page was typed once and…', 'p. 266'], ['…the <b>contents</b> of a warning box are…', 'p. 274'], ['Print the <b>contents</b> of the list, not…', 'p. 281'], ['…no index, no <b>contents</b>, no way back…', 'p. 303'], ['…hide the <b>contents</b> until they are asked…', 'p. 340']].map(([t, p, cur]) => rr({ t, p, cur })).join('');
+const rail = ({ q = '', marks = 0, list = '', neu = '', back = false } = {}) => `<div class="rail"><div class="hd"><span class="g1 ell">The Long Book</span><span class="ib sm plain">${ic('loc', 17)}</span><span class="ib sm plain">${ic('close', 17)}</span></div><div class="tools"><span class="fld${q ? ' act' : ''} ${neu.includes('f') ? 'new' : ''}">${ic('find', 15)}<span class="ell">${q || 'Find a word or a chapter'}</span></span></div><div class="bd">${back ? `<div class="new">${rr({ ic: 'undo', t: 'Back to where you were', p: 'p. 37' })}</div>` : ''}${marks ? `<div class="${neu.includes('m') ? 'new' : ''}">${marksList(marks)}</div><div class="grp"><span>Chapters</span></div>` : ''}${list || (q ? hitsList : chaptersList)}</div></div>`;
+
+const libRow = (n, m, a, pct, tail) => `<div class="li"><div><div class="n">${n}</div><div class="f2">${m}</div></div><div class="rt">${a}${pct ? `<span class="prg"><i style="width:${pct}%"></i></span>` : ''}</div>${tail}</div>`;
+const books = (tail, top = '') => `<div class="lib"><div class="hh">Recent documents</div>${top}${libRow('Designing Calm Software', '18 pages · opened 2 hours ago', 'Continue · 34 %', 34, tail(0))}${libRow('The Long Book', '589 pages · opened yesterday', 'Continue · 46 %', 46, tail(1))}${libRow('0123456789', '214 pages · opened 2 days ago', 'Start', 0, tail(2))}${libRow('Quarterly Notes', '42 pages · opened last week', 'Continue · 35 %', 35, tail(3))}</div>`;
+const libHead = `<div class="dhd"><b>Lectrice</b><span class="f2">Reads PDFs aloud, locally</span><span class="fx acx" style="margin-left:auto">${ic('gear', 18)}Settings</span></div>`;
+const binTail = () => `<span class="ib plain">${ic('bin', 18)}</span>`;
+const dropIdle = `<div class="drop"><div class="ti">Open a PDF to start listening</div><div>Lectrice cleans up the text and reads it aloud with a local voice. Nothing leaves this computer.</div><span class="bt pr">Open PDF…</span><div class="sm">or drop files anywhere in this window</div></div>`;
+const settings = (tab, body, neu = '') => `<div class="bdp"></div><div class="dlg wide" style="min-height:400px"><div class="dt"><span>Settings</span><span class="ib sm">${ic('close', 17)}</span></div><div class="nav">${['Reading', 'Voice model', 'Phone', 'Backup', 'Keys', 'About'].map((t) => `<span class="${t === tab ? 'on' : ''}${neu.includes(t) ? ' new' : ''}">${t}</span>`).join('')}</div><div>${body}</div></div>`;
+const sizeRow = `<div class="set"><div><div class="n">Text size</div><div class="sm">Ctrl + and Ctrl − change it while you read</div></div><span class="fx"><span class="bt">A−</span><span style="min-width:44px;text-align:center">Large</span><span class="bt">A+</span></span></div>`;
+const themeRow = `<div class="set"><div class="n">Theme</div><span class="tabs2" style="width:250px"><span class="on">System</span><span>Light</span><span>Dark</span></span></div>`;
+const stepRow = (c = '') => `<div class="set ${c}"><div><div class="n">Step back after a long pause</div><div class="sm">After 5 minutes, Play starts a sentence earlier</div></div><span class="sw on"></span></div>`;
+const readingTab = ({ size = true, neu = '' } = {}) => `${size ? `<div class="${neu.includes('s') ? 'new' : ''}">${sizeRow}</div>` : ''}<div class="${neu.includes('t') ? 'new' : ''}">${themeRow}</div>${stepRow(neu.includes('b') ? 'new' : '')}${size ? `<div style="font:20px/1.6 var(--serif);padding:14px 0" class="f2">The quick reader turns the page.</div>` : ''}`;
+const K = (...k) => `<span class="k">${k.map((x) => `<kbd>${x}</kbd>`).join('')}</span>`;
+const keyRows = [[K('Space'), 'Play or pause'], [K('B'), 'Bookmark'], [K('←', '→'), 'Sentence'], [K('C'), 'Chapters'], [K('Shift', '←', '→'), 'Paragraph'], [K('Ctrl', 'F'), 'Find in the book'], [K('Ctrl', '←', '→'), 'Chapter'], [K('Ctrl', '+', '−'), 'Text size'], [K('Alt', '←'), 'Go back'], [K('Ctrl', ','), 'Settings'], [K('S', 'F'), 'Slower, faster'], [K('?'), 'This list']];
+const keysBody = `<div class="keys two">${keyRows.map(([k, t]) => `${k}<span>${t}</span>`).join('')}</div><div class="set" style="border:0;margin-top:12px;border-top:1px solid var(--line)"><div><div class="n">Keys with one letter or sign</div><div class="sm">B, C, F, S and ?. Switch off if you control the computer by voice.</div></div><span class="sw on"></span></div>`;
+const backupBody = `<div style="display:grid;gap:12px"><p style="margin:0">A backup is one small file with your places, bookmarks, book names and settings. It does not hold the PDFs.</p><div class="fx"><span class="bt pr">Save a backup…</span><span class="bt">Restore…</span></div><div class="sm">The file shows which books you read. Keep it where only you can open it.</div><div class="sm">Last saved: never</div></div>`;
+const paper = (w, h) => `<div class="paper" style="width:${w}px;height:${h}px"><div class="run"><span>Chapter 7</span><span>Long Documents</span></div><div class="hh">7.3 Tables of contents that tell the truth</div><div>${T.b1} ${T.b2} ${T.b3}<sup>4</sup></div><div>${T.c1} ${T.c2}</div><table><tbody><tr><td><b>Kind of outline</b></td><td><b>Can drift</b></td><td><b>Time to make</b></td></tr><tr><td>Typed by hand</td><td>yes</td><td>one hour</td></tr><tr><td>Made from headings</td><td>no</td><td>none</td></tr></tbody></table><div>${T.d} ${T.a}</div><div>Every colour, icon and badge is a signal, and signals wear out. A red dot that appears for every small update soon means nothing.</div><div class="fn"><sup>4</sup> A signpost that points the wrong way is worse than none.</div><div class="no">265</div></div>`;
+
+/* ===== phone pieces ===== */
+const sbar = (sc = 1) => `<div class="cam"></div><div class="sbar${sc ? ' sc' : ''}"><span>9:41</span><span class="fx" style="gap:4px">${ic('wifi', 16)}${ic('bat', 16)}</span></div><div class="gb"></div>`;
+const pdoc = ({ bm = 0, on = 0, neuPg = 0 } = {}) => `<div class="doc"><p>Labels that are only decoration can be smaller, but there are fewer of those than designers tend to think.</p><div class="h"><span class="pg${on ? ' on' : ''}${neuPg ? ' new' : ''}">p. 265</span>7.3 Tables of contents that tell the truth</div><p style="position:relative">${bm ? `<span class="acx" style="position:absolute;left:-15px;top:7px">${ic('marked', 14)}</span>` : ''}${T.b1} <mark>${T.b2}</mark> ${T.b3}</p><p><span class="pg">p. 266</span>${T.c1} ${T.c2}</p><p>${T.d}</p></div>`;
+const ppill = (st = 'Ch. 7 · p. 265', extra = '') => `<div class="ppl"><span class="i48">${ic('prev', 24)}</span><span class="pc">${ic('pause', 24)}</span><span class="i48">${ic('next', 24)}</span><span class="pst"><span class="g1 ell">${st}</span>${extra ? '' : `<span class="f2">${ic('full', 16)}</span>`}</span>${extra}<span class="i48">${ic('more', 24)}</span></div>`;
+const pseg = (a, on, st = '') => `<div class="seg" style="${st}">${a.map((t, i) => `<span class="${i === on ? 'on' : ''}">${t}</span>`).join('')}</div>`;
+const SP = ['0.75×', '1×', '1.25×', '1.5×', '1.75×', '2×'];
+const pspeed = (c = '') => `<div class="${c}"><div class="stp"><span>Speed</span><span class="fx" style="gap:2px"><span class="i48"><span class="rnd">${ic('minus', 20)}</span></span><span class="v">1.1×</span><span class="i48"><span class="rnd">${ic('plus', 20)}</span></span></span></div>${pseg(SP, -1)}</div>`;
+const pslider = (c = '') => `<div class="${c}"><div class="stp" style="padding-right:16px"><span>Speed</span><span class="v" style="text-align:right">1.1×</span></div><div class="sl"><i></i><i style="width:28%"></i>${ticks.map((t) => `<s style="left:${t}%"></s>`).join('')}<u style="left:28%"></u></div><div class="cp" style="padding-bottom:8px"><span>0.75×</span><span>1.25×</span><span>1.5×</span><span>2×</span></div></div>`;
+const prow = (i, t, m, tail = ic('right', 24), c = '') => `<div class="r ${c}">${i ? ic(i, 24) : ''}<div class="x"><div class="t">${t}</div>${m ? `<div class="m">${m}</div>` : ''}</div>${tail}</div>`;
+const ptrans = `<div class="tr"><span class="i48">${ic('ll', 24)}</span><span class="i48">${ic('prev', 24)}</span><span class="pc">${ic('pause', 28)}</span><span class="i48">${ic('next', 24)}</span><span class="i48">${ic('rr', 24)}</span></div>`;
+const pslide = `<div class="sl"><i></i><i style="width:49%"></i>${[0, 7, 16, 24, 33, 41, 58, 66, 77, 86, 95].map((t) => `<s style="left:${t}%"></s>`).join('')}<u style="left:49%"></u></div><div class="cp"><span>Ch. 7 · 49 %</span><span>3 h 49 min left</span></div>`;
+const pline = (btn = true) => `<div class="r" style="min-height:64px;padding-top:10px"><div class="x"><div class="t">7. Long Documents › 7.3 Tables of contents that tell the truth</div><div class="m">38 % of this chapter · 8 min left in it</div></div>${btn ? `<span class="fx acx" style="gap:4px;font:500 14px/20px var(--sans)">${ic('toc', 24)}<span style="color:var(--ac)">Chapters</span></span>` : ''}</div>`;
+const pquick = (on = 1, neu = '') => `<div class="q">${[['toc', 'Chapters'], ['find', 'Find'], [on ? 'marked' : 'mark', 'Bookmark'], ['page', 'See page']].map(([i, t]) => `<div class="${on && i === 'marked' ? 'on' : ''}${neu === t || neu === '*' ? ' new' : ''}">${ic(i, 24)}<span>${t}</span></div>`).join('')}</div>`;
+const sheet = (h, body, st = '') => `<div class="scr"></div><div class="sh" style="height:${h}px;${st}"><div class="gr"></div>${body}</div>`;
+const sheetAll = `${ptrans}${pslide}${pline(false)}${pquick(1)}${pspeed()}${prow('voice', 'Voice', 'Heart · US · female', ic('down', 24))}${prow('moon', 'Sleep timer', 'Stops at 23:41', ic('down', 24))}${prow('say', 'Read aloud', 'Footnotes on · code and tables off', ic('down', 24))}${prow('dl', 'Export audiobook', 'Pick the voice, quality and speed')}${prow('book', 'Library')}`;
+const sheetNow = (speed, line, quick = '') => `${ptrans}${pslide}${line}${quick}${speed}${prow('voice', 'Voice', 'Heart · US · female', ic('down', 24))}${prow('moon', 'Sleep timer', 'Off', ic('down', 24))}`;
+const oldSpeed = `<div class="shd" style="padding-top:10px">Speed</div>${pseg(SP, 1)}`;
+const listen = ({ bm = 1, neu = '', st = '1.1×' } = {}) => `${sbar()}<div style="position:absolute;top:32px;left:0;right:0;height:56px;display:flex;align-items:center;padding:0 4px"><span class="i48">${ic('down', 24)}</span><div class="g1" style="padding-left:4px"><div class="f2" style="font-size:14px;line-height:20px">The Long Book</div><div class="ell" style="font-weight:500;line-height:22px">7.3 Tables of contents that tell the truth</div></div><span class="i48 ${bm ? 'acx' : ''} ${neu.includes('b') ? 'new' : ''}">${ic(bm ? 'marked' : 'mark', 24)}</span></div>
+<div style="position:absolute;left:24px;right:16px;top:180px;font:400 20px/30px var(--serif)" class="f2">It tells the reader what is inside, in what order, and roughly how far away each part is.</div><div style="position:absolute;left:24px;right:16px;top:296px;font:500 28px/40px var(--serif)"><span style="position:absolute;left:-10px;top:6px;bottom:6px;width:3px;background:var(--ac)"></span>${T.b2}</div><div style="position:absolute;left:24px;right:16px;top:440px;font:400 20px/30px var(--serif)" class="f2">${T.b3}</div>
+<div style="position:absolute;left:0;right:0;bottom:36px"><div class="sl"><i></i><i style="width:38%"></i><u style="left:38%;opacity:0"></u></div><div class="cp"><span>38 % of chapter 7</span><span>8 min left</span></div><div class="tr" style="gap:24px;padding:14px 0"><span class="rnd" style="width:64px;height:64px">${ic('prev', 32)}</span><span class="pc" style="width:88px;height:88px;margin:0">${ic('pause', 36)}</span><span class="rnd" style="width:64px;height:64px">${ic('next', 32)}</span></div><div class="fx" style="padding:0 16px 8px"><span class="bn sec2 g1">${ic('ll', 22)}Section</span><span class="bn sec2 g1">Section${ic('rr', 22)}</span></div><div class="q"><div class="${neu.includes('s') ? 'new' : ''}"><b>${st}</b><span>Speed</span></div><div>${ic('moon', 24)}<span>28 min</span></div><div>${ic('toc', 24)}<span>Chapters</span></div><div>${ic('more', 24)}<span>More</span></div></div></div>`;
+const po = (t, p, o = {}) => `<div class="o${o.l2 ? ' l2' : ''}${o.cur ? ' cur' : ''}">${o.i ? `<span class="acx">${ic(o.i, 20)}</span>` : ''}<span class="g1">${t}</span><small>${p}</small></div>`;
+const chapSheet = ({ q = '', marks = true, neu = '' } = {}) => sheet(867, `<div class="shh" style="margin-top:-8px"><span>Chapters</span><span class="i48" style="flex:none">${ic('close', 24)}</span></div><div class="srch${q ? ' act' : ''} ${neu.includes('f') ? 'new' : ''}">${ic('find', 22)}<span class="g1 ell">${q || 'Find a word or a chapter'}</span>${q ? ic('close', 20) : ''}</div>${q ? `<div class="sec" style="padding-top:8px">Chapters · 1</div>${po('7.3 Tables of <b>contents</b> that tell the truth', '265')}<div class="sec">In the text · 31</div>${[['…put the <b>contents</b> page first, and people…', '12'], ['…a <b>contents</b> page typed by hand…', '88'], ['A table of <b>contents</b> is a promise. It tells…', '265'], ['…but the <b>contents</b> page was typed once…', '266'], ['…the <b>contents</b> of a warning box are…', '274']].map(([t, p]) => po(`<span style="font-weight:400">${t}</span>`, p)).join('')}` : `${marks ? `<div class="${neu.includes('m') ? 'new' : ''}"><div class="sec" style="padding-top:8px">Bookmarks · 12</div>${po('Every colour, icon and badge is a signal…', '112', { i: 'marked' })}${po('Rule for error texts', '214', { i: 'marked' })}${po('When the promise is kept, people jump…', '265', { i: 'marked' })}<div class="o acx" style="font-size:14px">Show all 12</div></div><div class="sec">Chapters</div>` : ''}${po('6. Errors That Help', '209')}${po('7. Long Documents', '249', { cur: 1 })}${po('7.1 Rendering only what is visible', '249', { l2: 1 })}${po('7.2 Search that respects structure', '257', { l2: 1 })}${po('7.3 Tables of contents that tell the truth', '265', { l2: 1, cur: 1 })}${po('7.4 Footnotes, figures and asides', '273', { l2: 1 })}${po('8. Testing With Real Books', '297')}${po('9. Sound and Silence', '331')}`}`);
+const kb = `<div class="kb">${['qwertyuiop', 'asdfghjkl', 'zxcvbnm'].map((r) => `<div>${[...r].map((c) => `<span>${c}</span>`).join('')}</div>`).join('')}<div><span style="flex:6"></span></div></div>`;
+const plib = (name = '0123456789', ini = '01') => `${sbar()}<div class="tb" style="padding-left:12px"><b>Lectrice</b><span class="i48">${ic('gear', 24)}</span></div><div class="card"><div class="g1"><div class="f2" style="font-size:12px;line-height:16px">Continue listening</div><div style="font:600 18px/26px var(--sans)">The Long Book</div><div class="f2" style="font-size:14px">Ch. 7 · Long Documents · p. 265</div><div class="prg" style="height:4px;margin:8px 0 4px"><i style="width:49%"></i></div><div class="f2" style="font-size:12px;line-height:16px">49 % · 3 h 49 min left</div></div><span class="pc" style="width:48px;height:48px">${ic('play', 24)}</span></div><div class="shd" style="padding:22px 16px 6px">Recent</div>${[['DC', 't3', 'ot3', 'Designing Calm Software', '18 pages · opened 2 hours ago', 'Continue · 34 %'], [ini, 't5', 'ot5', name, '214 pages · opened yesterday', 'Start'], ['QN', 't2', 'ot2', 'Quarterly Notes', '42 pages · opened last week', 'Continue · 35 %'], ['FG', 't0', 'ot0', 'A Field Guide to Small Gardens', '214 pages · opened last week', 'Continue · 72 %']].map(([a, b, c, d, e, f]) => `<div class="r" style="min-height:72px"><span class="tile" style="background:var(--${b});color:var(--${c})">${a}</span><div class="x"><div class="t ell">${d}</div><div class="m ell">${e}</div></div><span class="acx" style="font:500 14px/20px var(--sans)">${f}</span></div>`).join('')}`;
+const pset = (rows) => `${sbar()}<div class="tb"><span class="i48">${ic('back', 24)}</span><b>Settings</b></div>${rows}`;
+const sw = (on) => `<span class="swt${on ? ' on' : ''}"></span>`;
+/* ===== frames ===== */
+const desk = (w, h, body, cap, o = {}) => ({ k: 'd', w, h, body, cap, ...o });
+const phone = (body, cap, o = {}) => ({ k: 'p', w: 412, h: 915, body, cap, ...o });
+const A900 = 146; // text column in a 900 px window
+const reader9 = (o = {}) => article({ x: A900, ...o });
+const panelShot = (body, cap, h, o = {}) => desk(400, h, pop(body, 'left:32px;bottom:76px') + pill({ x: 200, st: 'Ch. 7 · p. 265', list: false }), cap, { z: .92, ...o });
+
+const FEATURES = [
+{ id: 'P', n: 'The whole player panel', all: true, intro: 'This is how the ⋯ panel and the phone’s player sheet look with <b>all 14 features in place</b>. The small pill does not get any new button. Today’s panel is one long list. With six new things in it, it would be crowded, so both options group it.',
+  opts: [
+  { r: 1, t: 'One panel in three groups', d: 'First <b>where you are</b>: slider, chapter, and four buttons (Chapters, Find, Bookmark, See page). Then <b>how it sounds and looks</b>: speed, voice, sleep, text size. Then <b>the book</b>: read aloud, export, library. The two “read aloud” switches share one line, and the export opens when you press it.', why: 'Everything stays one press away, and the panel is about as tall as today.',
+    s: [desk(1240, 800, rail({ marks: 3 }) + article({ x: 402, bm: true }) + pop(panelAll(), 'left:660px;bottom:76px') + pill({ x: 756, list: false, st: 'Ch. 7 · Long Documents · p. 265 · 1.1× · ' + MOON }), 'Computer, light. The list on the left holds find, bookmarks and chapters.', { th: 'light', z: .62 }),
+        desk(1240, 800, rail({ marks: 3 }) + article({ x: 402, bm: true }) + pop(panelAll(), 'left:660px;bottom:76px') + pill({ x: 756, list: false, st: 'Ch. 7 · Long Documents · p. 265 · 1.1× · ' + MOON }), 'The same in dark.', { th: 'dark', z: .62 }),
+        phone(sbar() + pdoc() + sheet(640, sheetAll), 'Phone, light. The sheet opens at this height; drag it up for the rest.', { th: 'light' }),
+        phone(sbar() + pdoc() + sheet(867, sheetAll), 'Phone, dark, pulled up: the whole sheet.', { th: 'dark' }),
+        phone(listen({}), 'Phone, Listen view: one new button (bookmark, top right).', { th: 'light' }),
+        desk(900, 640, reader9({ bm: true }) + backChip(450, 82, 'Back to p. 37', '') + pill({ x: 450, st: 'Ch. 7 · Long Documents · p. 265 · 1.1× · ' + MOON }), 'Computer, panel closed, just after a jump: the fullest the screen gets while you read.', { th: 'light', z: .7 })] },
+  { t: 'Two tabs: Listen and Book', d: '“Listen” holds sound things, “Book” holds places, text size and export. The panel is shorter, but half of it is hidden, and you must remember which tab has what.', why: '',
+    s: [desk(800, 600, pop(panelTabs(0), 'left:40px;bottom:76px') + pop(panelTabs(1), 'left:424px;bottom:76px') + pill({ x: 208, st: 'Ch. 7 · p. 265', list: false }) + pill({ x: 592, st: 'Ch. 7 · p. 265', list: false }), 'Computer: the two tabs side by side, only to compare them.', { z: .8 }),
+        phone(sbar() + pdoc() + sheet(640, ptrans + pslide + pseg(['Listen', 'Book'], 0, 'margin-top:14px') + pspeed() + prow('voice', 'Voice', 'Heart · US · female', ic('down', 24)) + prow('moon', 'Sleep timer', 'Stops at 23:41', ic('down', 24)) + prow('say', 'Read aloud', 'Footnotes on · code and tables off', ic('down', 24))), 'Phone, tab “Listen”.'),
+        phone(sbar() + pdoc() + sheet(640, ptrans + pslide + pseg(['Listen', 'Book'], 1, 'margin-top:14px') + pline(false) + pquick(1) + prow('dl', 'Export audiobook', 'Pick the voice, quality and speed') + prow('book', 'Library')), 'Phone, tab “Book”.')] }] },
+
+{ id: 'F1', n: 'Go back after a jump', intro: 'You press a sentence, a chapter or the slider and land far away. For 10 seconds you can go back with one press. Moving by a few sentences does not show it. Later, <kbd>Alt</kbd>+<kbd>←</kbd> still works on the computer, and the chapter list has a line for it.',
+  opts: [
+  { r: 1, t: 'A small button above the pill', d: 'It has the place and look of “Back to current”, which the phone already has. It goes away by itself.', why: 'You see it exactly when you need it, and the pill stays as it is.',
+    s: [desk(900, 560, reader9() + backChip(450, 82) + pill({ x: 450 }), 'Computer'), phone(sbar() + pdoc() + `<div class="btc new" style="left:16px"><span class="acx">${ic('undo', 20)}</span>Back to p. 37</div>` + ppill(), 'Phone. “Back to current” keeps its place on the right.'), desk(272, 420, rail({ back: true }), 'Later: the same way back, as a line in the chapter list.', { z: .8 })] },
+  { t: 'Inside the pill', d: 'For 10 seconds the pill shows “Back to p. 37” where the chapter and page are. Nothing new floats on the text. But you don’t see where you landed, and on the phone the same spot opens the Listen view, so a late tap does the wrong thing.', why: '',
+    s: [desk(900, 560, reader9() + pill({ x: 450, st: `<span class="fx acx new" style="gap:5px">${ic('undo', 17)}Back to p. 37</span>` }), 'Computer'), phone(sbar() + pdoc() + ppill(`<span class="acx new" style="display:inline-flex;gap:6px;align-items:center">${ic('undo', 18)}Back to p. 37</span>`), 'Phone')] }] },
+
+{ id: 'F2', n: 'Remember the speed', none: 'Nothing new to see. The speed you pick stays for every book and the next start. On the phone, the settings line “Default speed” becomes “Speed”, because there is now one speed for all books.' },
+
+{ id: 'F3', n: 'Text size and theme (computer)', intro: 'Seven sizes, from small to twice as large as today, with <kbd>Ctrl</kbd> <kbd>+</kbd> and <kbd>Ctrl</kbd> <kbd>−</kbd>. Theme: like the system, light or dark. The phone has both already.',
+  opts: [
+  { r: 1, t: 'Size in the ⋯ panel, theme in Settings', d: 'You change the size while you look at the text. The theme is something you set once, so it lives in a new Settings page, “Reading”. The size is there too.', why: 'You see the result of A+ at once, and the panel gets only one short line.',
+    s: [panelShot(panelNow({ text: textRow('new') }), 'The ⋯ panel', 660), desk(900, 560, libHead + settings('Reading', readingTab({ neu: 'st' }), ['Reading']), 'Settings, new page “Reading”'), desk(900, 560, article({ x: 96, w: 770, size: 32, top: 30 }) + pill({ x: 450 }), 'The text at size 6 of 7. The column grows with the letters.')] },
+  { t: 'Both only in Settings', d: 'The panel stays as it is. But the Settings window covers the text while you choose, so you try, close, look and open again.', why: '', s: [desk(900, 560, reader9() + settings('Reading', readingTab({ neu: 'st' }), ['Reading']), 'Settings over the book')] },
+  { t: 'Both in the ⋯ panel', d: 'Quick to reach. But the theme takes a line in the panel every day for something you change once.', why: '', s: [panelShot(panelNow({ text: textRow('new'), theme: ln('Theme', sel('System'), 'new') }), 'The ⋯ panel', 700)] }] },
+
+{ id: 'F4', n: 'Sleep timer (computer)', intro: 'The rules are the phone’s: Off, 15, 30, 45 minutes, 1 hour, end of chapter. It counts only while the book plays. The last sentence ends, the sound fades, and it pauses.',
+  opts: [
+  { r: 1, t: 'A menu in the ⋯ panel', d: 'One line under Speed and Voice, the same kind of menu. While it runs, the pill shows a moon and the minutes left.', why: 'It looks like the lines around it and needs one line only.',
+    s: [panelShot(panelNow({ sleep: ln('Sleep', sel('Off'), 'new') }), 'Timer off', 660), panelShot(panelNow({ sleep: ln('Sleep', sel('Off'), 'new') }).replace('Read footnotes aloud', 'Read footnotes aloud') + `<div class="menu" style="left:78px;top:246px;min-width:240px">${['Off', '15 minutes', '30 minutes', '45 minutes', '1 hour', 'End of chapter 7'].map((t, i) => `<div class="${i === 2 ? 'hv' : ''}">${t}</div>`).join('')}</div>`, 'The menu open', 660), desk(620, 150, pill({ x: 310, st: 'Ch. 7 · Long Documents · p. 265 · <span class="new">' + MOON + '</span>' }), 'The pill while it runs')] },
+  { t: 'Buttons in the ⋯ panel', d: 'Like the phone: the line opens and shows six small buttons. All choices are visible, but it takes three lines.', why: '',
+    s: [panelShot(panelNow({ sleep: `<div class="new" style="display:grid;gap:7px"><div class="ln" style="justify-content:space-between"><span>Sleep timer</span><span class="sm">Stops at 23:41</span></div><div class="fx" style="flex-wrap:wrap;gap:6px">${['Off', '15 min', '30 min', '45 min', '1 h', 'End of chapter'].map((t, i) => `<span class="chp${i === 2 ? ' on' : ''}">${t}</span>`).join('')}</div></div>` }), 'The ⋯ panel', 740)] },
+  { t: 'A moon button in the pill', d: 'One press less. But the pill gets a button that most people use only in the evening.', why: '',
+    s: [desk(620, 330, `<div class="menu" style="right:96px;bottom:78px">${['Off', '15 minutes', '30 minutes', '45 minutes', '1 hour', 'End of chapter 7'].map((t, i) => `<div class="${i === 2 ? 'hv' : ''}">${t}</div>`).join('')}</div>` + pill({ x: 310, extra: `<span class="ib new">${ic('moon')}</span>` }), 'The pill with its menu')] }] },
+
+{ id: 'F5', n: 'Find a word in the book', intro: 'Type two letters or more. Capital letters and accents don’t matter. A press on a result jumps there, and “Back to p. 37” brings you back.',
+  opts: [
+  { r: 1, t: 'In the chapter list, with one field', d: 'The field that finds chapter titles now finds words in the text too. Results come in two groups. <kbd>Ctrl</kbd>+<kbd>F</kbd> opens it; on the phone the “Find” button of the player sheet does.', why: 'One place for finding anything, and no new window to learn.',
+    s: [desk(1240, 700, rail({ q: 'contents', neu: 'f' }) + article({ x: 402, hits: true }) + pill({ x: 756, list: false }), 'Computer. The words found are marked in the text while the list shows them.', { z: .62 }), phone(sbar() + pdoc() + chapSheet({ q: 'contents', neu: 'f' }), 'Phone, the Chapters sheet')] },
+  { t: 'Its own find window', d: 'On the computer a small box at the top right, as in a web browser. On the phone a separate sheet. The chapter list stays as it is, but there are two search fields that look alike and find different things.', why: '',
+    s: [desk(900, 600, reader9({ hits: true }) + `<div class="menu new" style="right:18px;top:14px;width:330px;padding:10px"><span class="fld act" style="margin-bottom:6px">${ic('find', 15)}<span class="g1">contents</span><span class="sm">31 places</span>${ic('close', 15)}</span>${[['…put the <b>contents</b> page first, and people…', 12], ['…a <b>contents</b> page typed by hand…', 88], ['A table of <b>contents</b> is a promise…', 265], ['…but the <b>contents</b> page was typed…', 266], ['…the <b>contents</b> of a warning box…', 274]].map(([t, p]) => `<div style="padding:6px 4px"><span class="g1 ell">${t}</span><span class="sm">p. ${p}</span></div>`).join('')}</div>` + pill({ x: 450 }), 'Computer'),
+        phone(sbar() + pdoc() + sheet(867, `<div class="shh" style="margin-top:-8px"><span>Find in this book</span><span class="i48" style="flex:none">${ic('close', 24)}</span></div><div class="srch act">${ic('find', 22)}<span class="g1">contents</span>${ic('close', 20)}</div><div class="sec" style="padding-top:8px">31 places</div>${[['…put the <b>contents</b> page first, and people…', 12], ['…a <b>contents</b> page typed by hand…', 88], ['A table of <b>contents</b> is a promise. It tells…', 265], ['…but the <b>contents</b> page was typed once…', 266], ['…the <b>contents</b> of a warning box are…', 274]].map(([t, p]) => po(`<span style="font-weight:400">${t}</span>`, p)).join('')}`), 'Phone')] }] },
+
+{ id: 'F6', n: 'A short step back after a long pause', one: 'After 5 minutes or more, Play starts one sentence earlier (two if the first is very short). There is only one thing to see: the switch. It is on at first. It belongs in Settings, because you set it once.',
+  opts: [{ r: 1, t: 'A switch in Settings', d: '', why: 'It is the only sensible place.',
+    s: [desk(900, 520, libHead + settings('Reading', readingTab({ neu: 'b' })), 'Computer: Settings, “Reading”'), phone(pset(`<div class="sec" style="padding-top:6px">Listening</div>${prow('', 'Voice', 'Heart · US · female')}${prow('', 'Speed', '1.1× · for all books')}<div class="new">${prow('', 'Step back after a long pause', 'After 5 minutes, Play starts a sentence earlier', sw(1))}</div>${prow('', 'Read code &amp; tables aloud', '', sw(0))}${prow('', 'Read footnotes aloud', '', sw(1))}${prow('', 'Read ahead', '10 min of listening')}${prow('', 'Sentence on the lock screen', 'Shows what’s being read. Off: the section title.', sw(1))}`), 'Phone: Settings, “Listening”')] }] },
+
+{ id: 'F7', n: 'See the original page', intro: 'Press the page number beside the text, or “See page” in the panel. The page of the PDF opens as a picture. The book keeps playing. A missing picture in the text also gets a “See page” button.',
+  opts: [
+  { r: 1, t: 'Over the whole window', d: 'The same viewer that enlarges a picture today, with arrows for the page before and after, and zoom. Close, <kbd>Esc</kbd> or Back returns to the text.', why: 'The page gets all the room it needs, also on a phone, and the viewer exists already.',
+    s: [desk(900, 640, reader9({ pgOn: true }) + `<div style="position:absolute;inset:0;background:rgba(0,0,0,.88);z-index:6;color:#e8e6e1"><div class="fx" style="position:absolute;left:18px;right:14px;top:12px;justify-content:space-between"><span>Page 265 · PDF page 278 of 589</span><span class="bt" style="background:none;color:#e8e6e1;border-color:#e8e6e1">${ic('close', 17)}Close</span></div><div style="position:absolute;left:50%;top:62px;margin-left:-212px">${paper(424, 560)}</div><span style="position:absolute;left:150px;top:310px">${ic('left', 36)}</span><span style="position:absolute;right:150px;top:310px">${ic('right', 36)}</span><span class="fx" style="position:absolute;right:16px;bottom:14px"><span class="ib" style="background:none;color:#e8e6e1;border-color:#777">${ic('minus')}</span><span class="ib" style="background:none;color:#e8e6e1;border-color:#777">${ic('plus')}</span></span></div>`, 'Computer', { z: .8 }),
+        phone(`<div style="position:absolute;inset:0;background:#141414;color:#e8e6e1"><div class="cam"></div><div class="fx" style="position:absolute;left:16px;right:12px;top:40px;justify-content:space-between"><span style="font-size:14px;line-height:20px">Page 265<br>PDF page 278 of 589</span><span class="bt" style="background:none;color:#e8e6e1;border-color:#888">${ic('close', 18)}Close</span></div><div style="position:absolute;left:6px;top:150px">${paper(400, 548)}</div><div style="position:absolute;left:0;right:0;bottom:56px;display:flex;justify-content:space-around;align-items:center"><span class="i48">${ic('left', 32)}</span><span style="font-size:14px">Pinch or double-tap to zoom</span><span class="i48">${ic('right', 32)}</span></div></div>`, 'Phone'), phone(sbar() + pdoc({ neuPg: 1, on: 1 }) + ppill(), 'Phone: where to press. The number is small, so “See page” in the sheet is the second way.')] },
+  { t: 'Beside the text', d: 'The window splits: text on one side, page on the other, and the page follows the reading. Good for tables on a wide screen. But it needs a wide window, a second design for narrow ones, and it draws every page of the book.', why: '',
+    s: [desk(1240, 700, article({ x: 84, w: 500, pgOn: true }) + `<div style="position:absolute;right:0;top:0;bottom:0;width:610px;background:var(--bg2);border-left:1px solid var(--line)" class="new"><div class="fx" style="justify-content:space-between;padding:8px 14px"><span>Page 265 · PDF page 278</span><span class="ib sm plain">${ic('close', 17)}</span></div><div style="padding:4px 72px">${paper(466, 616)}</div></div>` + pill({ x: 310, st: 'Ch. 7 · p. 265' }), 'Computer', { z: .62 }),
+        phone(sbar() + pdoc() + `<div class="new" style="position:absolute;left:0;right:0;bottom:0;height:470px;background:var(--bg2);border-top:1px solid var(--line);z-index:6;overflow:hidden"><div class="shh" style="font-size:14px"><span>Page 265 · PDF page 278</span><span class="i48" style="flex:none">${ic('close', 24)}</span></div><div style="padding:0 6px">${paper(400, 548)}</div></div>`, 'Phone: the page covers half of the text and is too small to read')] }] },
+
+{ id: 'F8', n: 'Bookmarks', intro: 'Save the sentence that is being read, and find it again at the top of the chapter list with its page and first words. You can give it a name. No notes and no colours.',
+  opts: [
+  { r: 1, t: 'A button in the panel, and the key B', d: 'The sign on the button is filled when this sentence is saved; press it again to remove it. In the phone’s Listen view it is always visible. A small mark stands beside the sentence in the text.', why: 'One press with the keyboard or in the Listen view, and nothing new in the pill.',
+    s: [panelShot(panelNow({ extra: tiles({ on: true, neu: 'Bookmark' }) }).replace(locLine, ''), 'Computer: the ⋯ panel (shown with the four buttons of “P A”)', 700), desk(1240, 640, rail({ marks: 3, neu: 'm' }) + article({ x: 402, bm: true }) + pill({ x: 756, list: false }), 'Computer: the list, and the mark beside the text', { z: .62 }), phone(listen({ neu: 'b', st: '1×' }), 'Phone: the Listen view'), phone(sbar() + pdoc() + chapSheet({ neu: 'm' }), 'Phone: the Chapters sheet')] },
+  { t: 'Always a button in the pill', d: 'One press everywhere. But the pill grows, and on a 360-wide phone there is no room left for the page number.', why: '',
+    s: [desk(900, 200, pill({ x: 450, extra: `<span class="ib new">${ic('mark')}</span>` }), 'Computer'), phone(sbar() + pdoc() + ppill('Ch. 7 · p. 2…', `<span class="i48 new">${ic('mark', 24)}</span>`), 'Phone')] },
+  { t: 'On the sentence itself', d: 'Computer: point at a paragraph and a small bookmark sign appears beside it. Phone: hold a sentence. You can save a place without listening there. But most people will not find it: nothing on the screen shows that it is there.', why: '',
+    s: [desk(900, 480, reader9() + `<span class="ib sm new" style="position:absolute;left:762px;top:216px">${ic('mark', 17)}</span>` + pill({ x: 450 }), 'Computer, with the mouse on the paragraph'), phone(sbar() + pdoc() + `<div class="menu new" style="left:60px;top:330px;font-size:16px"><div>${ic('mark', 22)}Bookmark this sentence</div><div>${ic('play', 22)}Play from here</div></div>` + ppill(), 'Phone, after holding a sentence')] }] },
+
+{ id: 'F9', n: 'Finish long exports (computer)', intro: 'While a book is exported <b>and the computer is plugged in</b>, it doesn’t go to sleep by itself. Closing the lid still works. When the file is ready and Lectrice is not in front, the system shows a notification.',
+  opts: [
+  { r: 1, t: 'A quiet line, no setting', d: 'The export section says it in one short sentence. You start the export yourself, and you can pause it.', why: 'You learn it where it matters, and Settings stays short.',
+    s: [panelShot(panelNow({}).replace(/<div class="hr"><\/div><div class="b6">Export[\s\S]*$/, '') + `<div class="hr"></div><div class="b6">Export audiobook</div><div class="ln" style="justify-content:space-between"><span>Exporting · 42 %</span><span class="f2">about 58 min left</span></div><div class="prg"><i style="width:42%"></i></div><div class="sm new">The computer stays awake until this is done, while it is plugged in.</div><div class="ln"><span class="bt">Pause</span><span class="bt tx" style="color:var(--ef)">Cancel</span></div>` + foot(false), 'The ⋯ panel during an export', 690), desk(900, 330, `<div style="position:absolute;inset:0;background:linear-gradient(135deg,#5d7186,#8a7a86)"></div><div class="osn new"><span class="lg">L</span><span><b>Audiobook ready</b><br><em>The Long Book · 8 h 10 min</em><br><span class="a">Open Lectrice</span></span></div>`, 'The notification. Your system draws it, so it looks a little different on each computer.')] },
+  { t: 'The line, and a switch in Settings', d: 'For people who never want an app to keep the computer awake. One more setting to read for everybody.', why: '',
+    s: [desk(900, 520, libHead + settings('Reading', readingTab({ size: false }) + `<div class="set new"><div><div class="n">Stay awake during an export</div><div class="sm">Only while the computer is plugged in</div></div><span class="sw on"></span></div>`), 'Settings')] }] },
+
+{ id: 'F10', n: 'Open PDFs from the file manager, several at once (computer)', intro: 'Right-click a PDF, “Open with”, Lectrice. Or drop five files on the window. They are read one after the other. One file opens at the end; several stay in the list.',
+  opts: [
+  { r: 1, t: 'The same card counts', d: 'The card you know (“Reading …”) also says “2 of 5”. Files that could not be opened are named together at the end.', why: 'It is the card you already know, with one more line.',
+    s: [desk(900, 640, libHead + `<div class="drop"><div class="ti">Reading Garden Plans.pdf…</div><div class="new">2 of 5 PDFs</div><div class="prg" style="width:60%"><i style="width:35%"></i></div><div class="fx"><span class="bt">Skip this one</span><span class="bt">Cancel all</span></div></div>` + books(binTail), 'While five files are read', { z: .7 }), desk(900, 640, libHead + `<div class="lib new" style="margin:22px auto;background:var(--eb);color:var(--ef);border-radius:10px;padding:12px 16px"><b>1 of 5 PDFs could not be opened</b><br>Old Scan.pdf: it has no text inside, only pictures of pages.</div>` + dropIdle + books(binTail), 'At the end, when one file did not work', { z: .7 })] },
+  { t: 'One line for each file in the list', d: 'Like the phone: each file is a line above the recent books, “Waiting…”, “Reading…” or a message. You see every file, but the list jumps up and down while they come in.', why: '',
+    s: [desk(900, 760, libHead + dropIdle + books(binTail, `<div class="new">${libRow('Garden Plans.pdf', 'Reading… cleaning the text', '<span class="bt">Cancel</span>', 0, '')}${libRow('Boat Manual.pdf', 'Waiting…', '<span class="bt">Remove</span>', 0, '')}${libRow('Old Scan.pdf', '<span class="err">It has no text inside, only pictures of pages.</span>', '<span class="bt">OK</span>', 0, '')}</div>`), 'Computer', { z: .7 })] }] },
+
+{ id: 'F11', n: 'Backup of places and settings', intro: 'One small file with places, bookmarks, book names and settings, but no PDFs. A book you add later finds its place again. You can carry the file from the computer to the phone and back.',
+  opts: [
+  { r: 1, t: 'In Settings', d: 'Computer: a page “Backup”. Phone: two lines under “Backup”. Before anything changes, Lectrice shows what is in the file.', why: 'People look for a backup in Settings, on every device.',
+    s: [desk(900, 520, libHead + settings('Backup', backupBody, ['Backup']), 'Computer: Settings, “Backup”'), desk(900, 520, libHead + `<div class="bdp"></div><div class="dlg" style="width:440px"><div class="dt"><span>Restore this backup?</span></div><div>Made on 23 December 2026 on a phone.<ul style="margin:8px 0;padding-left:18px"><li>5 books are here: place and bookmarks come back</li><li>7 books are missing: open their PDF, and they continue at the old place</li></ul>When a book has a place here and in the backup, the newer one is kept. Nothing is deleted.</div>${cb(true, 'Use the settings from the backup too')}<div class="ln" style="justify-content:flex-end"><span class="bt">Cancel</span><span class="bt pr">Restore</span></div></div>`, 'The question before a restore'),
+        phone(pset(`<div class="sec" style="padding-top:6px">Storage</div>${prow('', 'Storage', '1.2 GB used · 23.4 GB free')}<div class="new"><div class="sec">Backup</div>${prow('', 'Save a backup…', 'Places, bookmarks, names and settings. No PDFs. The file shows which books you read.')}${prow('', 'Restore…', 'From a file made by Lectrice on any device')}</div><div class="sec">Computer helper</div>${prow('', 'Computer helper', 'Not paired')}<div class="sec">About</div>${prow('', 'Version 0.2.0 · core 0.5.0', '', '')}${prow('', 'Open-source licenses', '')}`), 'Phone: Settings')] },
+  { t: 'In a menu of the library', d: 'Close to the books. But the library header gets a menu for something you use twice a year.', why: '',
+    s: [desk(900, 420, libHead.replace('</span></div>', `</span><span class="ib sm new">${ic('more', 17)}</span></div>`) + `<div class="menu" style="right:16px;top:50px"><div class="hv">Save a backup…</div><div>Restore…</div></div>` + dropIdle, 'Computer'), phone(plib().replace(`<span class="i48">${ic('gear', 24)}</span>`, `<span class="i48">${ic('gear', 24)}</span><span class="i48 new">${ic('more', 24)}</span>`) + `<div class="menu" style="right:12px;top:84px;font-size:16px"><div class="hv">Save a backup…</div><div>Restore…</div></div>`, 'Phone')] }] },
+
+{ id: 'F12', n: 'More keys (computer)', intro: 'New keys: paragraph, chapter, slower and faster, back after a jump, find, bookmark, text size. The <kbd>?</kbd> key shows the list. The question is only where the list is.',
+  opts: [
+  { r: 1, t: 'A page “Keys” in Settings', d: '<kbd>?</kbd> opens Settings at this page. The list moves there from “About”, and the long line of keys at the bottom of the ⋯ panel goes away.', why: 'One list in one place, and it has room for the switch.',
+    s: [desk(900, 560, reader9() + settings('Keys', keysBody, ['Keys']), 'Settings, “Keys”')] },
+  { t: 'Its own small window', d: '<kbd>?</kbd> shows only the keys, over the text. Faster to read, but then there are two lists to keep right (this one and “About”).', why: '',
+    s: [desk(900, 560, reader9() + `<div class="bdp"></div><div class="dlg" style="width:520px"><div class="dt"><span>Keys</span><span class="ib sm">${ic('close', 17)}</span></div>${keysBody}</div>`, 'Over the text')] }] },
+
+{ id: 'F14', n: 'Finer speed steps', intro: 'From 0.75× to 2× in steps of <b>0.05</b>: 1.05×, 1.1×, 1.15× and so on. The six speeds of today stay as shortcuts. Your saved speed stays the same. Faster than 2× is left out, because slower phones can’t make speech that fast.',
+  opts: [
+  { r: 1, t: 'Minus and plus beside the known speeds', d: 'Each press is one step of 0.05. Computer: the menu in the middle still offers the six speeds. Phone: the six buttons stay under it. Keys: <kbd>S</kbd> slower, <kbd>F</kbd> faster, and holding the key goes on. The export on the phone gets the same control; an export on the computer stays at 1×, as today.', why: 'You hit exactly the speed you want, also with keys or a screen reader, and one tap still gives 1.5×.',
+    s: [panelShot(panelNow({ speed: stepper('1.1×', 'new'), fast: true }), 'Computer: the ⋯ panel', 640), phone(sbar() + pdoc() + sheet(600, sheetNow(pspeed('new'), pline(true))), 'Phone: the player sheet'), phone(listen({ bm: 0, neu: 's' }) + sheet(200, `<div class="shh" style="margin-top:-8px"><span></span><span class="i48" style="flex:none">${ic('close', 24)}</span></div><div style="margin-top:-52px;padding-right:44px">${pspeed('')}</div>`), 'Phone: the Speed button of the Listen view, with the same control'),
+        phone(sbar() + pdoc() + `<div class="scrb" style="left:62px;bottom:104px">${['2×', '1.75×', '1.5×', '1.25×', '1.1×', '1×', '0.75×'].map((t) => `<span class="ch2${t === '1.1×' ? ' on new' : ''}">${t}</span>`).join('')}</div>` + ppill('Ch. 7 · p. 265 · 1.1×'), 'Phone: holding ▶ in the pill. Your own speed appears between the six.'),
+        phone(sbar() + pdoc() + sheet(867, `<div class="shh" style="margin-top:-8px;padding-left:4px"><span class="i48" style="flex:none">${ic('back', 24)}</span><span>Export audiobook</span></div>${prow('voice', 'Voice', 'Heart · US · female', ic('down', 24))}<div class="shd" style="padding-top:14px">Quality</div>${pseg(['Fast', 'Full quality', 'Small'], 0)}${pspeed('new')}<div class="f2" style="padding:4px 16px;font-size:14px;line-height:20px">Baked into the file: it plays at 1.1× everywhere, at the same pitch.</div>${prow('', 'Read code &amp; tables aloud', '', sw(0))}<div style="position:absolute;left:16px;right:16px;bottom:40px"><div class="f2" style="font-size:14px;padding-bottom:10px">7 h 26 min · about 214 MB</div><span class="bn">${ic('dl', 24)}Export whole book</span></div>`), 'Phone: the export, with the same control. It starts at 1×.')] },
+  { t: 'A slider that stops at every step', d: 'Quick for big changes, with small marks at the six speeds. But 26 stops on a short line are hard to hit with a finger, and 1.1× and 1.15× lie very close together.', why: '',
+    s: [panelShot(panelNow({ speed: speedSlider('new'), fast: true }), 'Computer: the ⋯ panel', 640), phone(sbar() + pdoc() + sheet(600, sheetNow(pslider('new'), pline(true))), 'Phone: the player sheet')] }] },
+
+{ id: 'F15', n: 'Rename a book', intro: 'The new name shows in the library, the player, the lock screen, new exports and the backup. It stays when Lectrice cleans the book again. “Use the PDF’s own name” brings the old one back.',
+  opts: [
+  { r: 1, t: 'A small menu for each book', d: 'On the computer the bin at the end of a line becomes “⋯” with “Rename…” and “Remove from library…”. On the phone the menu exists already: hold a book.', why: 'The list stays calm, and nobody hits the bin by mistake.',
+    s: [desk(900, 480, `<div style="height:26px"></div>` + books((i) => `<span class="ib plain${i === 2 ? ' new' : ''}">${ic('more', 18)}</span>`) + `<div class="menu" style="right:146px;top:246px"><div class="hv">${ic('edit', 17)}Rename…</div><div class="err">${ic('bin', 17)}Remove from library…</div></div>`, 'Computer: the menu of a book'),
+        desk(900, 480, `<div style="height:26px"></div>` + books(() => `<span class="ib plain">${ic('more', 18)}</span>`) + `<div class="bdp"></div><div class="dlg" style="width:420px"><div class="dt"><span>Rename this book</span></div><span class="fld act" style="font-size:15px;padding:8px 10px">The Bird Atlas</span><div><span class="bt tx" style="padding-left:0">Use the PDF’s own name: 0123456789</span></div><div class="ln" style="justify-content:flex-end"><span class="bt">Cancel</span><span class="bt pr">Rename</span></div></div>`, 'Computer: the new name'),
+        phone(plib() + sheet(290, `<div class="r" style="padding-top:0"><span class="tile" style="background:var(--t5);color:var(--ot5)">01</span><div class="x"><div style="font:600 18px/24px var(--sans)">0123456789</div><div class="m">PDF and text 22 MB · audio 31 MB</div></div></div><div class="new">${prow('edit', 'Rename…', '', '')}</div>${prow('sweep', 'Clear this book’s audio · 31 MB', '', '')}<div class="r err">${ic('bin', 24)}<div class="x"><div class="t">Remove from library</div></div></div>`), 'Phone: hold a book (the only option there)'),
+        phone(plib() + `<div class="scr"></div><div class="pdlg" style="top:36%"><div style="font:600 20px/26px var(--sans)">Rename this book</div><div class="inp">The Bird Atlas</div><span class="acx" style="font:500 14px/20px var(--sans)">Use the PDF’s own name</span><div class="fx" style="justify-content:flex-end;gap:24px;font:500 16px/24px var(--sans);color:var(--ac)"><span>Cancel</span><span>Rename</span></div></div>` + kb, 'Phone: the new name')] },
+  { t: 'A pencil beside the bin', d: 'Computer only. One press less, but two signs on every line, for something you do once per book.', why: '',
+    s: [desk(900, 420, `<div style="height:26px"></div>` + books((i) => `<span class="ib plain${i === 0 ? ' new' : ''}">${ic('edit', 18)}</span><span class="ib plain">${ic('bin', 18)}</span>`), 'Computer')] }] },
+];
+
+/* ===== build the page ===== */
+const LET = ['A', 'B', 'C'];
+const optName = (f, i) => `${f.id} ${LET[i]}`;
+const strip = (s) => s.replace(/<[^>]+>/g, '');
+let theme = 'light';
+const shots = [];
+const shotHtml = (s, all) => {
+  const at = shots.push(s) - 1;
+  const inner = `<div class="s ${s.k}${all ? ' all' : ''} ${s.th || theme}" data-th="${s.th || ''}" style="width:${s.w}px;height:${s.h}px">${s.body}</div>`;
+  return `<figure class="shot"><div class="win" data-at="${at}"><div class="z" aria-hidden="true">${s.k === 'p' ? `<div class="phb">${inner}</div>` : inner}</div><button class="big" type="button" data-look="${at}" aria-label="Show larger: ${strip(s.cap).replace(/"/g, '')}"></button></div><figcaption>${s.cap}</figcaption></figure>`;
+};
+document.getElementById('features').innerHTML = FEATURES.map((f) => `<section id="${f.id}"><h2>${f.id === 'P' ? 'P · ' : `${f.id} · `}${f.n}</h2>${f.none ? `<p>${f.none}</p>` : `<p class="lead">${f.intro || f.one}</p>${f.one ? '<p class="why">There is one option only.</p>' : ''}<div class="opts">${f.opts.map((o, i) => `<div class="opt${o.r ? ' rec' : ''}"><h3><span>${optName(f, i)} · ${o.t}</span>${o.r ? '<span class="badge">Recommended</span>' : ''}</h3>${o.d ? `<p>${o.d}</p>` : ''}${o.why ? `<p><b>Why:</b> ${o.why}</p>` : ''}<div class="shots">${o.s.map((s) => shotHtml(s, f.all)).join('')}</div></div>`).join('')}</div>`}</section>`).join('');
+
+const rows = document.getElementById('rows');
+rows.innerHTML = FEATURES.map((f) => `<tr><td><a href="#${f.id}">${f.id}</a></td><td>${f.n}</td><td>${f.none ? '<span class="why">No choice needed</span>' : f.opts.length === 1 ? `<span class="why">${optName(f, 0)}: ${f.opts[0].t} (one option only)</span>` : f.opts.map((o, i) => `<label><input type="radio" name="${f.id}" value="${i}"${o.r ? ' checked' : ''}><b>${LET[i]}</b> ${o.t}</label>`).join('')}</td><td>${f.none ? '' : `<b>${LET[f.opts.findIndex((o) => o.r)]}</b> <span class="why">${f.opts.find((o) => o.r).why}</span>`}</td></tr>`).join('');
+const out = document.getElementById('out');
+const answer = () => {
+  const changed = FEATURES.filter((f) => !f.none && f.opts.length > 1).map((f) => [f, Number(rows.querySelector(`input[name="${f.id}"]:checked`).value)]).filter(([f, i]) => !f.opts[i].r).map(([f, i]) => optName(f, i));
+  out.textContent = changed.length ? `All recommended, but ${changed.join(', ')}` : 'All recommended';
+};
+rows.addEventListener('change', answer);
+answer();
+document.getElementById('copy').addEventListener('click', async (e) => {
+  try { await navigator.clipboard.writeText(out.textContent); e.target.textContent = 'Copied'; } catch { getSelection().selectAllChildren(out); e.target.textContent = 'Selected: press Ctrl+C'; }
+});
+
+/* pictures fit the page: never wider than it, and at a calm size */
+const fit = () => document.querySelectorAll('.win').forEach((win) => {
+  const s = shots[win.dataset.at];
+  const outer = s.k === 'p' ? [s.w + 20, s.h + 20] : [s.w, s.h];
+  const room = win.closest('.shots').clientWidth;
+  const z = Math.min(s.z || (s.k === 'p' ? .64 : .72), room / outer[0]);
+  win.firstElementChild.style.zoom = z;
+  win.style.width = `${Math.ceil(outer[0] * z)}px`;
+  win.style.height = `${Math.ceil(outer[1] * z)}px`;
+  win.parentElement.style.width = win.style.width;
+});
+addEventListener('resize', fit);
+fit();
+document.querySelectorAll('[data-set]').forEach((b) => b.addEventListener('click', () => {
+  theme = b.dataset.set;
+  document.querySelectorAll('[data-set]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+  document.querySelectorAll('.s[data-th=""]').forEach((s) => s.classList.toggle('dark', theme === 'dark'));
+}));
+const look = document.getElementById('look');
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-look]');
+  if (!b) return;
+  look.querySelector('.in').replaceChildren(b.previousElementSibling.firstElementChild.cloneNode(true));
+  look.showModal();
+  look.scrollTo(0, 0);
+});
+look.addEventListener('click', (e) => { if (e.target.closest('.x') || !e.target.closest('.s')) look.close(); });
+</script>
+</body>
+</html>

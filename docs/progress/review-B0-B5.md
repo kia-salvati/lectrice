@@ -228,7 +228,7 @@ Mismatches:
    the play order. The backend's read-ahead already leaves them out (`read_ahead_plan.rs:48-51`), so the
    two orders also differ.
 
-   Measured with the `clean` dev command on *Clean Architecture*: 175 of 5 515 sentences are silent, and
+   Measured with the `clean` dev command on book A: 175 of 5 515 sentences are silent, and
    the longest run is **38 in a row**. That is 38 HTTP round trips with silence and a highlight crawling
    over unread text.
 

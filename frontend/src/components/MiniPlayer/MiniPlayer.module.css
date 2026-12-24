@@ -28,10 +28,11 @@
 .fixed, .separator { flex: none; }
 .separator { padding: 0 .3em; }
 .shrinks { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sleep { flex: none; display: inline-flex; align-items: center; gap: .25rem; padding-right: .4rem; color: var(--fg2); white-space: nowrap; }
 .prep { color: var(--fg); font-weight: 600; }
 @media (max-width: 720px) {
   .pill { left: 1rem; right: 1rem; transform: none; max-width: none; justify-content: center; }
 }
 @media (max-width: 420px) {
-  .status { display: none; }
+  .status, .sleep { display: none; }
 }

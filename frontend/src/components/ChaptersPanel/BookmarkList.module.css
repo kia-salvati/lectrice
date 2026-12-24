@@ -1,0 +1,14 @@
+.bookmarks { margin-bottom: .3rem; }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: start; padding: .1rem 0 .1rem .3rem; }
+.text { display: flex; align-items: start; gap: .5rem; min-width: 0; padding: .3rem .25rem; border: 0; border-radius: 4px; background: none; text-align: left; line-height: 1.35; cursor: pointer; }
+.text:hover { background: var(--row-hover); }
+.text svg { flex: none; margin-top: .05rem; color: var(--fg2); }
+.words, .note { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.noted { min-width: 0; }
+.note { font-weight: 600; white-space: pre-line; }
+.under { display: block; margin-top: .1rem; overflow: hidden; color: var(--fg2); font-size: .8rem; text-overflow: ellipsis; white-space: nowrap; }
+.page { padding: .4rem 0 0 .3rem; color: var(--fg2); font-size: .8rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.more { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--fg2); cursor: pointer; }
+.more:hover, .more[aria-expanded="true"] { background: var(--row-hover); }
+.deleted { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .2rem .4rem .2rem .55rem; color: var(--fg2); }
+.all { padding: .3rem .55rem; border: 0; background: none; color: var(--accent); cursor: pointer; }

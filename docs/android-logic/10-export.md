@@ -47,6 +47,7 @@ The page shows **this document's latest export** (`list_exports(docId)`, newest 
 | `queued`, another export (other book) running | E2 "waiting" | **new** "Waiting for another export to finish." (no bar movement) |
 | `queued` with `waiting_for_engine`, or `paused` by `EngineSwitch` | E2 "waiting" | "This export uses the smaller model. While you listen, it waits and continues when you stop." (or **new** "…uses the full-quality model…") |
 | `running` | **E2** | "Exporting · 42 %" / "Part 21 of 49 · about 1 h 10 min left" / "Listening comes first: the export slows down while you listen." |
+| `running` with `waiting_for_other_speech` | E2 "waiting" | "This export waits while you listen and continues when you stop." (`export_waiting_engine`) |
 | `paused` by `System` | **E3** | "Paused by Android. Long background jobs have a daily time limit. It continues while charging, or when you open Lectrice." · "Continue now" · "Samsung phones may stop it sooner: allow unrestricted battery" |
 | `paused` by `User` | E2 "paused" | **new** "Paused · 42 %" · primary "Continue" · "Cancel export" |
 | `paused` by `StorageFull`, stage `Parts` | **E5** | "The export stopped: the phone ran out of space. 21 of 49 parts are kept, so nothing is lost. Free up space and continue." + **new** line `body-s` "Needs about {needed} free · {free} free now" · "Continue" (disabled while free < needed) · text "Free up space" · "Cancel export" |
@@ -156,7 +157,9 @@ The core holds one engine. A Kotlin `EngineCoordinator` decides which bundle is 
   5. When the app comes to the foreground (the 6-hour budget resets then), a pending export is re-enqueued as foreground
      work at once.
 - **Continue now** (E3) = enqueue the foreground worker now.
-- Priority: export jobs are priority 3 on the speech worker; listening always comes first (E2's note).
+- Priority: export jobs are priority 3 on the speech worker; listening always comes first (E2's note). `seconds_left` is
+  the work left on this export alone, without the waiting. While other speech has gone first for 10 s, the export is
+  still `running`, with `waiting_for_other_speech`; Prepare and exports take turns.
 - Samsung battery optimisation may stop it sooner (UNVERIFIED per device): E3's text button opens the system page
   (file 17).
 - **Heat and battery** (the governor's rules 5 and 7, file 08 §3.3): thermal status CRITICAL or higher → the worker calls

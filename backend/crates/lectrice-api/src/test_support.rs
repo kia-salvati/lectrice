@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -13,18 +14,21 @@ use http_body_util::BodyExt;
 use lectrice_app::exports::ExportSettings;
 use lectrice_app::services::{Adapters, Settings, assemble};
 use lectrice_domain::{
-    AppError, AppResult, Audio, AudioExporter, BlockKind, ChapterMark, CleanedBlock, CleanedDocument, DocumentCleaner, ErrorName, ExportId, ExportPart,
-    ExportTarget, ExportWriter, ExportedFile, OutlineItem, PdfContent, PdfTextSource, SentenceSplitter, SpeechEngine, SpeechRequest, TextSpan, Voice,
-    VoiceGender, VoiceId, VoiceLanguage,
+    AppError, AppResult, Audio, AudioExporter, BlockKind, BoundingBox, Cancellation, ChapterMark, CleanedBlock, CleanedDocument, Deadline, DocumentCleaner,
+    EncodedImage, ErrorName, ExportId, ExportPart, ExportTarget, ExportWriter, ExportedFile, FigureRegion, ImageFormat, ImageId, OriginalPdf, OutlineItem,
+    PdfContent, PdfFigureSource, PdfPageSource, PdfTextSource, SentenceSplitter, SpeechEngine, SpeechRequest, TextSpan, Voice, VoiceGender, VoiceId,
+    VoiceLanguage,
 };
 use lectrice_infra::{
-    FsAudioCache, FsDocumentRepository, FsExportRecordStore, FsVoiceSampleCache, Sha256ContentHasher, SonicTimeStretch, SystemClock, WavDecoder, WavEncoder,
+    FsAudioCache, FsDocumentRepository, FsExportRecordStore, FsVoiceSampleCache, FsWaitingPlaces, Sha256ContentHasher, SonicTimeStretch, SystemClock,
+    WavDecoder, WavEncoder,
 };
 use serde_json::Value;
 use tempfile::TempDir;
 use tower::ServiceExt;
 
 use crate::app::build_app;
+use crate::running::RunningRequests;
 use crate::state::AppState;
 use lectrice_app::speech::ReadAheadSettings;
 
@@ -32,9 +36,12 @@ pub const UPLOAD_MAX_BYTES: usize = 4096;
 pub const PDF_BYTES: &[u8] = b"%PDF-1.7 a small fake book";
 /// The fake PDF reader finds no text in a PDF that contains this marker.
 pub const NO_TEXT_PDF_BYTES: &[u8] = b"%PDF-1.7 NOTEXT scanned pages";
+/// Reading a PDF that contains this marker only ends when it is cancelled.
+pub const ENDLESS_PDF_BYTES: &[u8] = b"%PDF-1.7 ENDLESS book";
 pub const DEFAULT_VOICE: &str = "af_heart";
 const TEST_ORIGIN: &str = "http://localhost:5173";
 const BOUNDARY: &str = "lectrice-test-boundary";
+const ENDLESS_MARKER: &[u8] = b"ENDLESS";
 const NO_TEXT_MARKER: &[u8] = b"NOTEXT";
 const FAKE_SAMPLE_RATE: u32 = 24_000;
 const FAKE_SAMPLES_PER_CHAR: usize = 240;
@@ -55,15 +62,65 @@ pub mod sentences {
 struct FakePdfSource;
 
 impl PdfTextSource for FakePdfSource {
-    fn read_runs(&self, pdf: &[u8]) -> AppResult<PdfContent> {
-        if pdf.windows(NO_TEXT_MARKER.len()).any(|window| window == NO_TEXT_MARKER) {
+    fn read_runs(&self, pdf: &[u8], cancellation: &Cancellation) -> AppResult<PdfContent> {
+        let has = |marker: &[u8]| pdf.windows(marker.len()).any(|window| window == marker);
+        while has(ENDLESS_MARKER) {
+            cancellation.check()?;
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if has(NO_TEXT_MARKER) {
             return Err(AppError::new(ErrorName::PdfNoText));
         }
         Ok(PdfContent::default())
     }
 }
 
-/// A heading, a two-sentence paragraph, a URL-only paragraph (speech text "") and a code block with its cue.
+pub const IMAGE_BYTES: &[u8] = b"\x89PNG fake figure";
+
+impl PdfFigureSource for FakePdfSource {
+    fn render_figures(
+        &self,
+        _pdf: &[u8],
+        regions: &[FigureRegion],
+        _start: &mut dyn FnMut() -> AppResult<Deadline>,
+        _cancellation: &Cancellation,
+        store: &mut dyn FnMut(usize, EncodedImage) -> AppResult<()>,
+    ) -> AppResult<Vec<usize>> {
+        let image = EncodedImage { id: ImageId::from_digest(&[7; 32], ImageFormat::Png), width: 30, height: 20, bytes: IMAGE_BYTES.to_vec() };
+        (0..regions.len()).try_for_each(|index| store(index, image.clone()))?;
+        Ok(Vec::new())
+    }
+}
+
+/// Drawing this page of the fake book only ends when it is cancelled.
+pub const ENDLESS_PAGE: &str = "2";
+
+/// A page is the text "page 1 at 1440".
+impl PdfPageSource for FakePdfSource {
+    fn render_page(
+        &self,
+        open_pdf: &dyn Fn() -> AppResult<OriginalPdf>,
+        page_index: u32,
+        max_side: u32,
+        cancellation: &Cancellation,
+    ) -> AppResult<EncodedImage> {
+        open_pdf()?;
+        while page_index.to_string() == ENDLESS_PAGE {
+            cancellation.check()?;
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let bytes = format!("page {page_index} at {max_side}").into_bytes();
+        Ok(EncodedImage { id: ImageId::from_digest(&[8; 32], ImageFormat::Png), width: 30, height: 20, bytes })
+    }
+}
+
+/// A figure: no text, so no sentence ids.
+fn figure() -> CleanedBlock {
+    let bbox = BoundingBox { left: 0.0, bottom: 0.0, right: 30.0, top: 20.0 };
+    CleanedBlock { figure: Some(FigureRegion { pdf_page: 1, bbox, quarter_turns: 0, column_share: 0.5 }), ..block(BlockKind::Figure, Vec::new()) }
+}
+
+/// A figure, a heading, a two-sentence paragraph, a URL-only paragraph (speech text "") and a code block with its cue.
 struct FakeCleaner;
 
 fn span(text: &str, spoken: bool) -> TextSpan {
@@ -71,7 +128,7 @@ fn span(text: &str, spoken: bool) -> TextSpan {
 }
 
 fn block(kind: BlockKind, spans: Vec<TextSpan>) -> CleanedBlock {
-    CleanedBlock { kind, level: None, page_index: 1, spans }
+    CleanedBlock { kind, level: None, page_index: 1, spans, figure: None }
 }
 
 impl DocumentCleaner for FakeCleaner {
@@ -79,18 +136,20 @@ impl DocumentCleaner for FakeCleaner {
         1
     }
 
-    fn clean(&self, _content: PdfContent) -> AppResult<CleanedDocument> {
+    fn clean(&self, _content: PdfContent, _deadline: &Deadline, _cancellation: &Cancellation) -> AppResult<CleanedDocument> {
         Ok(CleanedDocument {
             title: Some("Fake Book".into()),
             page_count: 2,
             pages: Vec::new(),
             outline: vec![OutlineItem { title: "Intro".into(), level: 1, pdf_page: Some(1) }],
             blocks: vec![
+                figure(),
                 block(BlockKind::Heading, vec![span("Intro", true)]),
                 block(BlockKind::Paragraph, vec![span("One. Two.", true)]),
                 block(BlockKind::Paragraph, vec![span("https://example.com", false)]),
                 block(BlockKind::Code, vec![span("let x = 1;", true)]),
             ],
+            ..CleanedDocument::default()
         })
     }
 }
@@ -322,10 +381,14 @@ fn state_with(data_dir: &Path, engine: Option<Arc<dyn SpeechEngine>>, read_ahead
     let adapters = Adapters {
         hasher: Arc::new(Sha256ContentHasher),
         pdf_source: Arc::new(FakePdfSource),
+        figure_source: Arc::new(FakePdfSource),
+        page_source: Some(Arc::new(FakePdfSource)),
         cleaner: Arc::new(FakeCleaner),
         splitter: Arc::new(FakeSplitter),
         reader: library.clone(),
         writer: library,
+        openings: Arc::default(),
+        waiting_places: Arc::new(FsWaitingPlaces::new(data_dir)),
         clock: Arc::new(SystemClock),
         speech_engine: engine,
         speech_engine_load_ms: None,
@@ -341,7 +404,7 @@ fn state_with(data_dir: &Path, engine: Option<Arc<dyn SpeechEngine>>, read_ahead
     let export = ExportSettings { short_file_names: true, ..ExportSettings::default() };
     let settings = Settings { import_max_bytes: UPLOAD_MAX_BYTES, default_voice: VoiceId::new(DEFAULT_VOICE), read_ahead, export };
     let services = assemble(adapters, settings).unwrap();
-    AppState { services, upload_max_bytes: UPLOAD_MAX_BYTES }
+    AppState { services, upload_max_bytes: UPLOAD_MAX_BYTES, running: RunningRequests::default() }
 }
 
 pub fn get(path: &str) -> Request<Body> {

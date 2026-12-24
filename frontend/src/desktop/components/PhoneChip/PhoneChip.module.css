@@ -13,9 +13,7 @@
   color: var(--fg);
 }
 .chip svg, .line svg { flex: none; }
-/* A row of its own under the popover's buttons. */
 .line {
-  flex-basis: 100%;
   display: inline-flex;
   align-items: center;
   gap: .4rem;

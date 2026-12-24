@@ -1,0 +1,43 @@
+{
+  "about": "One speed for all books, stored as whole percent. Every app that shows a speed runs these cases.",
+  "min": 75,
+  "max": 200,
+  "step": 5,
+  "default": 100,
+  "shortcuts": [75, 100, 125, 150, 175, 200],
+  "toGrid": [
+    { "percent": 75, "becomes": 75 },
+    { "percent": 110, "becomes": 110 },
+    { "percent": 125, "becomes": 125 },
+    { "percent": 112, "becomes": 110 },
+    { "percent": 113, "becomes": 115 },
+    { "percent": 112.5, "becomes": 115 },
+    { "percent": 74, "becomes": 75 },
+    { "percent": 10, "becomes": 75 },
+    { "percent": 201, "becomes": 200 },
+    { "percent": 900, "becomes": 200 }
+  ],
+  "slower": [{ "percent": 100, "becomes": 95 }, { "percent": 80, "becomes": 75 }, { "percent": 75, "becomes": 75 }],
+  "faster": [{ "percent": 100, "becomes": 105 }, { "percent": 195, "becomes": 200 }, { "percent": 200, "becomes": 200 }],
+  "labels": [
+    { "percent": 75, "label": "0.75×" },
+    { "percent": 80, "label": "0.8×" },
+    { "percent": 100, "label": "1×" },
+    { "percent": 105, "label": "1.05×" },
+    { "percent": 110, "label": "1.1×" },
+    { "percent": 115, "label": "1.15×" },
+    { "percent": 200, "label": "2×" }
+  ],
+  "stored": [
+    { "text": null, "becomes": 100 },
+    { "text": "125", "becomes": 125 },
+    { "text": "112", "becomes": 110 },
+    { "text": "999", "becomes": 200 },
+    { "text": "", "becomes": 100 },
+    { "text": "fast", "becomes": 100 },
+    { "text": "1.1", "becomes": 100 },
+    { "text": "-110", "becomes": 100 },
+    { "text": "0", "becomes": 100 },
+    { "text": "NaN", "becomes": 100 }
+  ]
+}

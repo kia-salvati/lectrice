@@ -1,2 +1,8 @@
-.banners { position: sticky; top: 0; z-index: var(--z-banner); }
+.underStrip { --room-above: var(--strip-height); }
+.banners { position: sticky; top: var(--strip-height); z-index: var(--z-banner); }
 .besideRail { padding-left: var(--rail-width); }
+.opening { display: grid; gap: .75rem; }
+.problem { display: grid; gap: .75rem; max-width: 32rem; }
+.updatingText { max-width: 28rem; }
+.updatingProgress { width: 60%; justify-self: center; }
+.keys { justify-self: start; }

@@ -10,6 +10,7 @@ pub mod error;
 pub mod guard;
 pub mod logging;
 pub mod routes;
+pub mod running;
 pub mod server;
 pub mod shutdown;
 pub mod state;

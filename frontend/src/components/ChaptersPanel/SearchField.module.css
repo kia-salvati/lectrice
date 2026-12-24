@@ -1,0 +1,7 @@
+.field { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: .4rem; padding: 0 .5rem; border: 1px solid var(--control-line); border-radius: 6px; background: var(--bg); }
+.field:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.field svg { flex: none; }
+.input { flex: 1; min-width: 0; padding: .4rem 0; border: 0; background: none; }
+/* The whole field shows the focus. */
+.input:focus-visible { outline: none; }
+.clear { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--fg2); cursor: pointer; }

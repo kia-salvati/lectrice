@@ -27,8 +27,9 @@ the user listens gets an honest, one-time explanation and a fix, never a broken 
 | `PdfNoText` | 1005 | yes | import | L4 | "“scan-2019.pdf” is a scanned image with no text inside, so there's nothing to read aloud. Lectrice can't read scans yet." | OK |
 | `FileUnreadable` (new) | 4006 | yes | import, model zip import | L4 / import sheet | **new** "“file.pdf” couldn't be opened. If it's in a cloud folder, download it first and try again." | OK |
 | `DocumentNotFound` | 1101 | yes | open a book, resume (incl. media resumption of a removed book, file 21) | snackbar on the Library | **new** "This book isn't in the library any more." | back to Library |
+| `DocumentDamaged` | 1106 | yes | open a book whose saved data can't be understood | as `DocumentNotFound` | "This book's data is damaged. Add its PDF again to repair it." | add the PDF: place, bookmarks and name stay where they can still be read |
 | `SentenceNotFound` | 1102 | yes | playback | — | — | rebuild the playlist from `playback_order`; position → the nearest valid sentence; log `warn` |
-| `VoiceUnknown` | 2001 | yes | playback, export start | — (playback) / sheet (export) | export: registry text "Unknown voice." | playback: this book falls back to the default voice; log |
+| `VoiceUnknown` | 2001 | yes | playback, export start | — (playback) / sheet (export) | export: registry text "Unknown voice." | playback: goes on in the default voice; log |
 | `SpeechEngineUnavailable` | 2002 | yes | play, sample, export | R9 banner under the status bar + pill "Voice unavailable" | "The voice couldn't start. Try again, or download it again in Settings." | "Try again" → `reload_engine` |
 | `SpeechSynthesisFailed` | 2003 | no | one sentence | snackbar | **new** "Couldn't read one sentence, so it was skipped." | retry once, then skip; 3 in a row → pause + R9 |
 | `ExportNotFound` | 3001 | yes | export page | — | — | page resets to E1; log |

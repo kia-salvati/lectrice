@@ -13,6 +13,147 @@ Android and desktop apps pull by tag. While in beta (0.x), a change to a core tr
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-24
+
+PDFs come out in the order you would read them, with their pictures, and there are many small comforts for reading and listening. The apps
+that use this version are Lectrice for desktop 0.3.0 and Lectrice for Android 0.2.0.
+
+### Cleaning a PDF
+
+#### Added
+- **Pictures stay.** Every figure, diagram and photo is shown at its place in the text, next to its caption. They are never spoken.
+- **Footnotes stay,** as small notes after the paragraph that has their mark. "Read footnotes aloud" decides whether they are spoken; it is
+  off at first.
+- A PDF without a table of contents of its own gets its chapters from its page headers.
+- Powers and indexes are read in words.
+- Reading a PDF, or updating a book, can be cancelled. Nothing is left behind.
+
+#### Changed
+- **Reading order.** Columns are read one after the other and text from top to bottom, however the PDF was made. Paragraphs, lists and
+  sentences go on over the end of a page and past a picture, table, listing or box.
+- **Saved books are cleaned again once,** the first time you open them. Your place and your bookmarks move with their sentences.
+- Reference lists, citation marks such as `[12]`, watermarks and sideways text in the margin are taken out.
+- Long tagged PDFs, as word processors make them, open much faster: a book of 1,000 pages in about 8 seconds instead of 20.
+
+#### Fixed
+- **Missing letters:** words such as "office" came out as "o ce" in some PDFs. A sign that can't be named is shown as `�` and not spoken.
+- Tables, listings, note boxes, captions and lists are recognised far more often, also over two pages, and no longer mix with the text beside them.
+- Ordinary lines at the top or bottom of a page were taken for page headers and left out.
+- Words that ran together, were cut in two at a line end, or stood letter by letter on turned pages.
+- A PDF with a few stray bytes before its beginning is accepted.
+
+### Reading and listening (web page and desktop)
+
+#### Added
+- **Find:** one panel for words in the book, bookmarks and chapters.
+- **Bookmarks** on a sentence, with a note if you like, up to 500 for each book.
+- **See the original page:** press a page number to see that page as the PDF shows it.
+- **Back to p. N** after a jump, and a step back of one or two sentences after a long pause.
+- **Sleep timer:** stops at the end of a sentence, or at the end of the chapter, with a fade.
+- **Speeds from 0.75× to 2× in steps of 0.05.** The speed and the voice picked last are used for every book, also after a restart.
+- Text size, and a light, dark or system theme. Desktop: seven sizes, the largest twice the normal one.
+- More keys, all listed in the settings. Keys of a single letter can be switched off.
+- Pictures open larger on a click.
+
+#### Fixed
+- The place is saved at every sentence, however short.
+- A change of voice, or of what is read aloud, no longer stops the sound.
+- The window froze when a book was left, or a sentence skipped, while its sound was just being opened (WebKitGTK, so the desktop app on Linux).
+- A sound output that stops working is named as the reason.
+- Space plays or pauses also after a click on a player button.
+
+### Library, backup and export
+
+#### Added
+- **Backup:** places, bookmarks with their notes, book names and settings in one file, also between phone and computer. It holds no PDFs and no text of books,
+  but it shows which books you read and what you noted. What belongs to a PDF that isn't here waits until you add it.
+- Several PDFs at once, up to 50, one after the other.
+- Rename a book, or go back to the PDF's own name.
+- Desktop: remove books from the library, with Undo.
+- Exports can be paused and continued. An export that wouldn't fit on the disk says so before it starts.
+
+#### Fixed
+- **A damaged file costs only its own book.** Lectrice names the book, and adding its PDF again repairs it.
+- A saved book opens also when it can't be cleaned again, and on a full disk.
+- An unfinished export goes on when its book was cleaned again meanwhile. It failed before, or mixed two texts.
+- **An update of a saved book that is cut short** (the app is closed, the power fails, the disk is full) no longer puts your place and bookmarks at other sentences: the update has
+  happened as a whole, or not at all. What a write that was cut short leaves behind is deleted at the next start.
+
+### The newest parts
+They answer a test of an earlier build on a real Windows PC. So far they have run only on Linux and on an Android phone.
+- **"Library" at the top left of an open book,** always: while it opens, plays or scrolls, and when it can't be opened. Desktop: **Settings** at the top right.
+  "Open another PDF…" and "Settings…" are gone from the ⋯ panel.
+- **A bookmark sign beside the sentence that is read.** One press saves the sentence, another one opens its card with the note; a press never deletes. The key B and
+  "Bookmark" in the ⋯ panel do the same. Reading waits while you write a note and then goes on.
+- **Notes on bookmarks:** up to 1,000 characters with their line breaks. They move with the bookmark when a book is cleaned again, and are in the backup; where a note
+  is different on both sides, the one changed later stays, and the report says how many gave way. A note is never read aloud, exported or written to a log.
+- **No note gets lost** by a press on the sign, an "Undo" on a full disk, or closing the window: a note that couldn't be saved is kept, and the window asks once before it closes.
+- **Find** also finds words in your notes.
+- **An export no longer waits for books that you opened and left before.** While you listen, the book you listen to still comes first. The time left no longer counts waiting.
+- **A chapter title that the end of a page cut in two** is one entry in the list of chapters.
+- Sentences go on over a page also in paragraphs that are set further in, and after a comma under a gap.
+
+### Safety
+- PDFs are read in a separate program with limits on time and memory. A PDF that breaks it ends in a message, and Lectrice goes on.
+- The reading of PDFs, audiobook files and backups, and the link between phone and computer, got stricter checks and limits. Please update both apps.
+- The log no longer quotes any part of what was sent to the server.
+
+### Known limits
+- Narrow tables without lines between their columns can come out as text.
+- Small notes in the margin stand at the end of their page, not beside their paragraph.
+- Lectrice is made for books, manuals, reports and papers in English. Posters, slides and other languages are not looked at yet.
+- **Going back to an older version** loses book names, bookmarks and the times of places at its next save, and it can't read an
+  unfinished export made at one of the new speeds.
+
+### For apps that build on the core
+The core needs Rust 1.92. New dependencies: `hayro-syntax`, `ttf-parser`, `miniz_oxide`, `png`, `jpeg-encoder` and `fs4`, under MIT or Apache-2.0; parts of
+`jpeg-encoder` are under the IJG license. `NOTICE` names what a program made of the core has to name: the Adobe Glyph List and the Independent JPEG Group.
+
+#### Breaking
+- **`Adapters`** has the new fields `figure_source` and `page_source` (both the PDF reader; `page_source` is `None` where PDFs are read in the app's process),
+  `openings` (made once, kept when the services are assembled again) and `waiting_places` (`FsWaitingPlaces`).
+- **The new crate `lectrice-pdf-worker`** is the program that reads PDFs. App and worker must be of the same build (protocol 3).
+- `ReadAloud { skipped_blocks, footnotes }` replaces `read_skipped` in `playback_order`, `SpeakSentenceArgs`, `PrepareArgs`, the export arguments,
+  `ExportRecord` and `LectriceMap`. Saved records keep `readSkipped`; `readFootnotes` is off when missing.
+- `DocumentMeta` has the new fields `listened_at`, `custom_title`, `bookmarks` and `failed_update`; `DocumentMeta::added` makes a new one. `DocumentSummary` has `pdf_title`
+  and `listened_at`, `OpenedDocument` has `listened_at`, `AppState` has `running`.
+- `ExportRecord.text` and `NewExport.text` (`ExportedText`) say which cleaning an export is of. `ExportSpeed::ALLOWED_PERCENTS` is gone: `ExportSpeed::all` has every step of 5 % from
+  75 to 200, and `ExportSpeed::nearest` rounds.
+- `ImportPdf::new` and `GetDocument::new` take `DocumentDeps`; `SaveReadingPosition::new` takes the clock; `DocumentPipeline::new` takes the figure source, and `process` a callback
+  that stores images. `DocumentCleaner::clean` and `build_toc` take a deadline and a cancellation (`WorkLimits`) and can end with their errors.
+- `DocumentWriter::update_meta` and `update_meta_of` replace `save_position`; `ReadingPosition` is gone.
+- In a book's folder a new text waits as `document.next.json` until `meta.json` names it (`nextText`). Whoever reads the files directly can find it there after a crash.
+- **New error names:** `PdfReadFailed` (1011), `PdfReaderMissing` (1012), `NotEnoughMemory` (1013), `ImageNotFound` (1103), `PageNotFound` (1104), `TooManyBookmarks` (1105),
+  `DocumentDamaged` (1106), `BackupInvalid` (4101) and `BackupTooNew` (4102). Mirrors of the registry need them all.
+- `DocumentDamaged` is what `StorageFailed` was for a book whose saved data can't be understood. `StorageFailed` now only means a file that can't be read or written.
+
+#### Added
+- Figures: `BlockKind::Figure`, `Block.image`, `PdfFigureSource`, `GetFigureImage`. Pictures that couldn't be drawn at the import are drawn later (`PendingFigures`).
+  Design: `docs/2026-12-20-images-spec.md`.
+- `BlockKind::Footnote`; `CleanedDocument.removed` (every line that was left out, with the rule that did it); `CleanedDocument.chapters`.
+- `GetPageImage`, `ListBookmarks`, `SetBookmark`, `DeleteBookmark`, `SearchDocument`, `RenameDocument`, `GetDocumentSummary`, `ListDamagedBooks`, `MakeBackup`, `InspectBackup`,
+  `RestoreBackup`, `CountWaitingPlaces` and `ForgetWaitingPlaces`.
+- `SetBookmark` without a note, and `PUT …/bookmarks/{sentenceId}` with `note: null`, only mark the sentence and never touch a note that is there. An empty note takes it away.
+- `RestoreReport` counts the notes that gave way to another one at the same bookmark: `notes_replaced` (were here) and `notes_not_used` (of the backup).
+- `PlaceAnchor` and `PlaceFinder`: a place that is found again in another cleaning of the same PDF.
+- `Cancellation` for imports, updates, pages and searches; `DocumentServices::stop_openings` before the app closes; `DocumentServices::release_memory` for a phone short of memory;
+  `delete_unfinished_at_start` for what a killed app left.
+- `AudioExporter::space_for` and `AppError::no_room`; `MemoryProbe`; `PdfLimits` has `max_page_texts` and `max_texts`, which a small device should lower.
+- `AudioExport.waiting_for_other_speech` (`waitingForOtherSpeech`): a running export that nothing is made of, because other speech has gone first for ten seconds.
+- `isOutdated` in a summary says whether opening the book cleans it again. Use it instead of comparing `cleaner_version`.
+- HTTP: `GET /api/documents/{id}/summary`, `…/pages/{pageIndex}/image`, `…/bookmarks`, `POST …/search`, `PUT …/title`, `GET /api/documents/damaged`, `POST /api/exports/{id}/pause` and
+  `/resume`, `DELETE /api/requests/{requestId}`; `listened` in `PUT …/position`; `readFootnotes` beside `readSkipped`.
+- `shared-cases/`: rules that the page and the phone app both test (speeds, sleep timer, way back, step back).
+
+#### Changed
+- The cleaner version is 21.
+- `lectrice-api` reads PDFs in the program `lectrice-pdf-worker` beside it, so build both (`cargo build --release`). `reader = "in-process"` under `[pdf]` in `config.toml` goes without it.
+- The cached audio of a book is deleted when the book is cleaned again.
+- There is one read-ahead plan. A sentence asked for in another book or voice drops the queued jobs of the one before; `StopReadAhead` isn't needed for that.
+- A sentence that both the read-ahead and an export ask for is made when the first of the two would get it. `CancelHandle::began` says when the engine began with a job.
+- **Link protocol minor 1.** Phones with 0.4.0 of the core go on working with a computer of this version, and the other way round.
+- An import has five minutes for cleaning and drawing. Reading has a limit of its own, and waiting for another PDF costs nothing.
+
 ## [0.4.0] - 2026-11-14
 
 ### Core
@@ -336,7 +477,9 @@ Prepares the core and the web app for the desktop app (`lectrice-desktop`). No t
 The first release: PDF → cleaned reading view → Kokoro `af_heart` reading sentence by sentence, with read-ahead,
 an audio cache, reading positions, recent documents and MP3/M4B export.
 
-[Unreleased]: https://github.com/kia-salvati/lectrice/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/kia-salvati/lectrice/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/kia-salvati/lectrice/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/kia-salvati/lectrice/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/kia-salvati/lectrice/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kia-salvati/lectrice/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/kia-salvati/lectrice/releases/tag/v0.1.0

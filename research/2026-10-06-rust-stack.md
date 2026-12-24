@@ -278,7 +278,7 @@ The first `cargo build` needs network access to download the sherpa-onnx archive
 
 1. **sherpa-onnx can kill the process.** `SHERPA_ONNX_EXIT(-1)` runs on a bad Kokoro config (missing lexicon/lang) and on internal shape errors. It also panics on NUL in text. Mitigate by validating paths, lang and voice ids before calling, and by stripping `\0`.
 2. **Bad voice ids fall back to voice 0** instead of failing. Validate them against the 54-name table.
-3. **CUDA path is unverified.** There is no cargo feature. It relies on `shared` + `SHERPA_ONNX_LIB_DIR` + the 374 MB GPU archive + system CUDA 12/13 and cuDNN 9, and the NVIDIA driver isn't loaded right now.
+3. **CUDA path is unverified.** There is no cargo feature. It relies on `shared` + `SHERPA_ONNX_LIB_DIR` + the 374 MB GPU archive + system CUDA 12/13 and cuDNN 9.
 4. **libpdfium is an extra runtime `.so`.** Version 7881 must match the `pdfium_7881` bindings. PDFium calls are serialized by a global mutex.
 5. **PDF quality varies.** Header/footer, column and footnote heuristics are custom code and need a test corpus. pdf_oxide is a backup, but it is young and changes fast.
 6. **Mobile builds are untested.** Packaging the sherpa `.so` files and pdfium for Android/iOS through uniffi hasn't been tried.

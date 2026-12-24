@@ -1,6 +1,7 @@
 """Tokenise invented sentences with the bundle's US lexicon (approximation of sherpa's Kokoro front end)."""
 import re, numpy as np
-M = "/home/kia/Desktop/learning/lectrice/models/kokoro-multi-lang-v1_0"
+from pathlib import Path
+M = Path(__file__).resolve().parents[2] / "models/kokoro-multi-lang-v1_0"
 VOICES = ["af_alloy","af_aoede","af_bella","af_heart","af_jessica","af_kore","af_nicole","af_nova","af_river","af_sarah","af_sky","am_adam","am_echo","am_eric","am_fenrir","am_liam","am_michael","am_onyx","am_puck","am_santa","bf_alice","bf_emma","bf_isabella","bf_lily","bm_daniel","bm_fable","bm_george","bm_lewis"]
 def _load():
     tok = {}

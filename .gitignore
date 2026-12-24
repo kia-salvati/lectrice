@@ -1,4 +1,4 @@
-# Model weights: download again (see CLAUDE.md)
+# Model weights: download again (see README.md)
 /models
 
 # Build output and dependencies
@@ -14,12 +14,16 @@ node_modules/
 *.m4b
 *.mp3
 
-# Text from the user's books (copyrighted): regenerate locally, never commit
+# Text from copyrighted books: regenerate locally, never commit
 /backend/test-data/
 /docs/progress/B2-samples/
 
-# Security reports stay local until their findings are fixed (public repo)
+# Security reports stay local
 /docs/security/
 
-# Review reports stay local until their findings are fixed (public repo)
+# Review reports stay local
 /docs/review/
+
+# Working notes stay on the maintainer's computer
+/CLAUDE.md
+/docs/HANDOFF.md

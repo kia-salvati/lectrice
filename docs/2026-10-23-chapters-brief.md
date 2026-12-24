@@ -64,11 +64,11 @@ title page) belong to no entry.
 
 | Book | Entries | Shape | Titles look like |
 |---|---|---|---|
-| Clean Architecture | 222 | **3 levels: parts → chapters → sections**; front matter at level 1 | `PART I Introduction` › `Chapter 1 What Is Design and Architecture?` › `The Goal?` |
-| Designing Distributed Systems | 83 | preface + Chapter 1 at level 1, then **parts at 1, chapters at 2**, sections at 3 | `Part I. Single-Node Patterns` › `Chapter 2. The Sidecar Pattern` |
-| Design Patterns (GoF) | 390 | chapters 1 › patterns/sections 2 › 3 | `1. Introduction`, `3. Creational Patterns` › `Abstract Factory` |
-| LinkedIn Posts 2024 | 198 | **completely flat** (all level 1, no children) | long post titles, e.g. `Comparing Different API Clients: Postman vs. Insomnia vs. ReadyAPI vs. Thunder Client vs. Hoppscotch` |
-| The Kubernetes Book | 125 | chapters 1 › sections 2 | `4: Working with Pods` › `Pod theory`; also `Chapter summary` in every chapter |
+| book A | 222 | **3 levels: parts → chapters → sections**; front matter at level 1 | `PART I Introduction` › `Chapter 1 What Is Light and Shadow?` › `The Aim?` |
+| book B | 83 | preface + Chapter 1 at level 1, then **parts at 1, chapters at 2**, sections at 3 | `Part I. Single-Lamp Patterns` › `Chapter 2. The Lantern Pattern` |
+| book C | 390 | chapters 1 › patterns/sections 2 › 3 | `1. Introduction`, `3. Lamp Patterns` › `Lamp Factory` |
+| book D | 198 | **completely flat** (all level 1, no children) | long post titles, e.g. `Comparing Different Garden Lamps: Paper vs. Glass vs. Copper vs. Clay vs. Driftwood` |
+| book E | 125 | chapters 1 › sections 2 | `4: Working with Lamps` › `Lamp theory`; also `Chapter summary` in every chapter |
 
 So: **"chapter" is not always level 1** (parts sit above chapters in two books), titles already carry their own numbering in
 different styles (`Chapter 5 …`, `Chapter 2. …`, `4: …`, `1. …`), many sections repeat the same name (`Summary`,
@@ -93,13 +93,13 @@ chapters, and a **flat** book of ~200 long titles, to show those shapes.
 - **Path:** the current entry and its ancestors (walk back: each earlier entry with a smaller level than the last one taken).
 - **Current chapter:** the first entry on the path whose title looks like a chapter (`Chapter 4…`, `Ch. 4`, `4: …`, `4. …`),
   else the path's first entry. **Current section:** the path entry right after the chapter, if any.
-  Examples: CA in `Proof` → chapter `Chapter 4 Structured Programming`, section `Proof`; K8s in `Pods` → chapter
-  `2: Kubernetes principles of operation`, section `Pods`; DDS in `Motivations` → chapter `Part I. Single-Node Patterns`
-  (no chapter-like title on the path); LinkedIn → the post's title, no section; the Long Book → `7. Long Documents`,
+  Examples: book A in `Proof` → chapter `Chapter 4 Steady Harbours`, section `Proof`; book E in `Lamps` → chapter
+  `2: Lighthouse principles of operation`, section `Lamps`; book B in `Motivations` → chapter `Part I. Single-Lamp Patterns`
+  (no chapter-like title on the path); book D → the post's title, no section; the Long Book → `7. Long Documents`,
   `7.3 Tables of contents…`.
-- **Short chapter label:** a chapter-like title splits into a number and a name: `Chapter 4 Structured Programming` →
-  `Ch. 4` + `Structured Programming`; `4: Working with Pods` → `Ch. 4` + `Working with Pods`; `7. Long Documents` → `Ch. 7` +
-  `Long Documents`. Anything else (`Preface`, `PART II …`, `Appendix A …`, a LinkedIn title) has no number: show it whole.
+- **Short chapter label:** a chapter-like title splits into a number and a name: `Chapter 4 Steady Harbours` →
+  `Ch. 4` + `Steady Harbours`; `4: Working with Lamps` → `Ch. 4` + `Working with Lamps`; `7. Long Documents` → `Ch. 7` +
+  `Long Documents`. Anything else (`Preface`, `PART II …`, `Appendix A …`, a book D title) has no number: show it whole.
 - **Entry progress:** `read` (the whole part is before the current sentence), `current` (on the path), `unread`.
   The current chapter also gets **% through** (by sentence ids: `(current − start) / (end − start)`) and, optionally,
   **time left in the chapter** (same estimate as the popover's "12 min left": characters × `SECONDS_PER_CHAR` ÷ speed).
@@ -165,7 +165,7 @@ plus a "Phone 375" toggle that renders the same in a 375 × 740 frame.
 - **Opening:** the current chapter's path is expanded and **the current row is scrolled into view** (centred, no smooth
   scroll), and focus goes to the current row.
 - **Expand/collapse:** a separate disclosure button per row with children (chevron, `aria-expanded`, label "Show sections of
-  7. Long Documents"); the title button jumps. A flat list (LinkedIn) has no disclosure buttons. Optional "Expand all".
+  7. Long Documents"); the title button jumps. A flat list (book D) has no disclosure buttons. Optional "Expand all".
 - **Jump:** clicking a title jumps there (`jumpTo(entry.sentenceId)`), **keeps play/pause as it was**, resumes follow-scroll
   (the text scrolls to that heading), and closes the panel (drawer, sheet, popover tab) or keeps it open (rail).
 - **Keyboard:** `C` toggles the panel (ignored in form fields and with modifiers, like the other shortcuts); in the panel
@@ -208,14 +208,14 @@ export const percentThrough = (toc: readonly TocEntry[], index: number, sentence
 ```
 
 - `chapterLabel` recognises, case-insensitively, `Chapter N`, `Ch. N` (N digits or roman), and a leading `N:` / `N.` followed
-  by a space. `20 Popular Open Source Projects…` and `10 years ago, Amazon…` (no `:`/`.`) are **not** chapters. Keep the regex
+  by a space. `20 Popular Garden Paths…` and `10 years ago, everyone…` (no `:`/`.`) are **not** chapters. Keep the regex
   as a named constant.
 - Time left in the chapter goes next to `secondsLeft` in `utils/playbackOrder.ts`:
   `secondsBetween(order, fromSentenceId, toSentenceId | null, speed, secondsPerChar)` from `order.charsFrom`, resolving
   non-playable ids with `resolvePlayable`.
 - Formatting strings (`Ch. 7`, `p. 412`, `38% of this chapter`) go in `utils/` beside `formatPageMarker`, not in JSX.
 - Tests: tree from a 3-level list and from a flat list; current entry before the first entry / on an entry's first sentence /
-  mid-part / after the last; path; end ids; `currentChapter` for the CA-, K8s-, DDS- and LinkedIn-shaped examples in §3;
+  mid-part / after the last; path; end ids; `currentChapter` for the book A-, book E-, book B- and book D-shaped examples in §3;
   `chapterLabel` for every title style in §2 plus the two non-chapters; progress states; `secondsBetween`.
 
 ## 7. The build: which files change (frontend rules' layers)
@@ -262,8 +262,8 @@ export const percentThrough = (toc: readonly TocEntry[], index: number, sentence
       375 px; panel/sheet usable at 375 px.
 - [ ] Light and dark; every text ≥ 4.5:1 (measure, list the lowest pair in the report).
 - [ ] The Long Book still opens fast (≈0.7 s in mock mode before; no regression with the panel closed).
-- [ ] Against the real server (`VITE_API_MODE=http`, after the backend re-cleans a book to version 3): K8s shows
-      `4: Working with Pods`-style chapters, Clean Architecture shows parts › chapters › sections, LinkedIn a flat list.
+- [ ] Against the real server (`VITE_API_MODE=http`, after the backend re-cleans a book to version 3): book E shows
+      `4: Working with Lamps`-style chapters, book A shows parts › chapters › sections, book D a flat list.
 
 ```bash
 cd frontend && npm run build && npm run lint && npm test     # 0 lint warnings, all tests pass

@@ -40,9 +40,9 @@ export const TocRow = ({ node, layout, pageLabel, progress, isHere, isPart, perc
   const { entry } = node;
   const className = [styles.row, LAYOUT_CLASS[layout], PROGRESS_CLASS[progress], isPart ? styles.part : ''].filter(Boolean).join(' ');
   return (
-    <div className={className} data-toc-row>
+    <div className={className} data-panel-line>
       {leading}
-      <button type="button" className={styles.title} data-toc-index={node.index} aria-current={isHere ? 'location' : undefined} onClick={() => onSelect(entry.sentenceId)}>
+      <button type="button" className={styles.title} data-panel-row data-toc-index={node.index} aria-current={isHere ? 'location' : undefined} onClick={() => onSelect(entry.sentenceId)}>
         <span className={styles.titleText} title={entry.title}>{entry.title}</span>
         {sizeText !== null && <span className={styles.size}>{sizeText}</span>}
         {bar !== null && (

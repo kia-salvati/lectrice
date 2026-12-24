@@ -1,0 +1,92 @@
+export interface ClipListener {
+  /** The clip was played to its end. */
+  onEnded: () => void;
+  /** The clip can't be opened or played on. Nothing is heard until another one is put in. */
+  onFailed: () => void;
+}
+
+/** An audio element whose clips are changed by nobody else. Not React. */
+export interface ClipPlayer {
+  /** To play, pause, and set rate and volume. */
+  readonly audio: HTMLAudioElement;
+  /** Puts a clip in as soon as the element may be touched, and says so. Only the clip that was asked for last gets in. */
+  put: (clip: Blob, onIn: () => void) => void;
+  /** Forgets the clip that waits to get in. The one in the element stays. */
+  withdraw: () => void;
+  /** Silent at once, and empty as soon as the element may be touched. */
+  empty: () => void;
+  /** One listener at a time. Answers how to stop listening. */
+  listen: (listener: ClipListener) => () => void;
+}
+
+/**
+ * Make one for the life of the page, not one for each book or clip.
+ *
+ * WebKitGTK stands still for good when a clip is replaced or taken away while it is being opened: the page's thread waits for the thread
+ * that opens the clip, and that one for the page's. So a clip stays until its length is known or it has failed, with its data.
+ */
+export const createClipPlayer = (): ClipPlayer => {
+  const audio = new Audio();
+  audio.preload = 'auto';
+  /** Of the clip in the element. */
+  let url: string | null = null;
+  let isOpening = false;
+  let waiting: { clip: Blob; onIn: () => void } | null = null;
+  let isToBeEmptied = false;
+  let listener: ClipListener | null = null;
+
+  const change = () => {
+    if (isOpening || (waiting === null && !isToBeEmptied)) return;
+    const before = url;
+    const next = waiting;
+    waiting = null;
+    isToBeEmptied = false;
+    if (next !== null) {
+      url = URL.createObjectURL(next.clip);
+      isOpening = true;
+      audio.src = url;
+      next.onIn();
+    } else if (url !== null) {
+      url = null;
+      audio.removeAttribute('src');
+      audio.load();
+    }
+    if (before !== null) URL.revokeObjectURL(before);
+  };
+
+  audio.addEventListener('loadedmetadata', () => {
+    isOpening = false;
+    change();
+  });
+  audio.addEventListener('ended', () => listener?.onEnded());
+  audio.addEventListener('error', () => {
+    // An empty element has nothing that could fail.
+    if (url === null) return;
+    isOpening = false;
+    listener?.onFailed();
+    change();
+  });
+
+  return {
+    audio,
+    put: (clip, onIn) => {
+      waiting = { clip, onIn };
+      change();
+    },
+    withdraw: () => {
+      waiting = null;
+    },
+    empty: () => {
+      audio.pause();
+      waiting = null;
+      isToBeEmptied = true;
+      change();
+    },
+    listen: (next) => {
+      listener = next;
+      return () => {
+        if (listener === next) listener = null;
+      };
+    },
+  };
+};

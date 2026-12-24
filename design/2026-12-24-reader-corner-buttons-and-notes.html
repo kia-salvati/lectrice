@@ -1,0 +1,576 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lectrice: back button, settings, bookmark sign and notes</title>
+<style>
+/* ===== the page around the pictures ===== */
+:root{--p-bg:#ffffff;--p-bg2:#f3f3ef;--p-fg:#1c1f24;--p-fg2:#525a64;--p-line:#d3d3cd;--p-ac:#1d5fae;--p-on:#ffffff;--p-ok:#1e6b35;--p-okbg:#e2f1e5;--p-new:#c2187a;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--p-bg:#121417;--p-bg2:#1c1f24;--p-fg:#e8e6e1;--p-fg2:#a8adb5;--p-line:#363a41;--p-ac:#8ab8ff;--p-on:#0b1a33;--p-ok:#8fd6a3;--p-okbg:#1c3324;--p-new:#ff7fc1;color-scheme:dark}}
+*{box-sizing:border-box;scrollbar-width:none}
+*::-webkit-scrollbar{display:none}
+[hidden]{display:none!important}
+html{scroll-padding-top:4.5rem}
+body{margin:0;background:var(--p-bg);color:var(--p-fg);font:1rem/1.6 system-ui,sans-serif}
+main{max-width:84rem;margin:0 auto;padding:1.5rem 1.25rem 5rem}
+h1{font-size:1.75rem;line-height:1.25;margin:.5rem 0}
+h2{font-size:1.4rem;line-height:1.3;margin:3.5rem 0 .4rem;padding-top:1.25rem;border-top:1px solid var(--p-line)}
+h3{font-size:1.1rem;line-height:1.35;margin:0 0 .35rem;display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+p{margin:.4rem 0;max-width:46rem}
+a{color:var(--p-ac)}
+.lead{font-size:1.05rem}
+.bar{position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;gap:.4rem 1.25rem;align-items:center;padding:.6rem 1.25rem;background:var(--p-bg2);border-bottom:1px solid var(--p-line)}
+.bar b{font-weight:600}
+.pick{display:inline-flex;gap:.35rem;align-items:center;flex-wrap:wrap}
+.pick button,.copy{font:inherit;color:inherit;border:1px solid var(--p-line);background:var(--p-bg);border-radius:999px;padding:.2rem .85rem;cursor:pointer}
+.pick button[aria-pressed=true]{background:var(--p-ac);color:var(--p-on);border-color:transparent}
+:focus-visible{outline:3px solid var(--p-ac);outline-offset:2px}
+main p>kbd,.opt p>kbd{font:.9em ui-monospace,Menlo,Consolas,monospace;background:var(--p-bg2);border:1px solid var(--p-line);border-radius:4px;padding:.05rem .35rem}
+.badge{font-size:.8rem;font-weight:600;color:var(--p-ok);background:var(--p-okbg);border-radius:999px;padding:.1rem .7rem}
+.newkey{border:2px dashed var(--p-new);border-radius:4px;padding:0 .35rem}
+table{border-collapse:collapse;width:100%;margin:1rem 0}
+th,td{text-align:left;vertical-align:top;padding:.55rem .6rem;border-bottom:1px solid var(--p-line)}
+th{font-size:.875rem;color:var(--p-fg2)}
+td:first-child{font-weight:600;white-space:nowrap}
+td label{display:block;cursor:pointer;margin:0 0 .15rem}
+td label input{margin:0 .45rem 0 0;accent-color:var(--p-ac)}
+.why{color:var(--p-fg2)}
+.answer{display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;border:1px solid var(--p-ac);border-radius:.75rem;padding:.75rem 1rem;margin:1rem 0}
+.answer output{font-weight:600;overflow-wrap:anywhere}
+.opts{display:grid;gap:2.25rem;margin-top:1.25rem}
+.opt{border-left:3px solid var(--p-line);padding-left:1rem;min-width:0}
+.opt.rec{border-color:var(--p-ok)}
+.shots{display:flex;flex-wrap:wrap;gap:1.25rem;align-items:flex-start;margin-top:.8rem}
+.shot{margin:0;max-width:100%;min-width:0}
+.shot .win{position:relative;overflow:hidden;line-height:0}
+.shot figcaption{font-size:.875rem;color:var(--p-fg2);margin-top:.45rem;line-height:1.45}
+.big{position:absolute;inset:0;width:100%;height:100%;background:none;border:0;cursor:zoom-in;z-index:5}
+.note{background:var(--p-bg2);border-radius:.75rem;padding:.75rem 1rem;margin:1rem 0;max-width:52rem}
+.note ul{margin:.3rem 0;padding-left:1.2rem}
+dialog.look{border:0;padding:0;max-width:none;max-height:none;width:100%;height:100%;background:rgba(0,0,0,.82);overflow:auto}
+dialog.look .in{min-width:max-content;min-height:100%;display:grid;place-items:center;padding:4rem 1rem 1rem}
+dialog.look .x{position:fixed;top:.75rem;right:.75rem;z-index:9;font:inherit;padding:.4rem 1rem;border-radius:.5rem;border:1px solid #fff;background:#1c1f24;color:#fff;cursor:pointer}
+@media (max-width:44rem){table,tbody,tr,td{display:block}thead{display:none}tr{border-bottom:1px solid var(--p-line);padding:.6rem 0}td{border:0;padding:.15rem 0}main{padding-inline:.9rem}.bar{position:static;padding-inline:.9rem}.opt{padding-left:.7rem}}
+
+/* ===== tokens of the app (the same values as tokens.css and LectriceTheme.kt) ===== */
+.s{--bg:#ffffff;--bg2:#f3f3ef;--fg:#1c1f24;--fg2:#5b636d;--line:#d3d3cd;--cl:#8a8a84;--ac:#1d5fae;--on:#ffffff;--hl:#ffe58f;--hlf:#1c1f24;--eb:#fbe7e5;--ef:#8b1a12;--acc:#dce8f7;--oacc:#0e3a6e;--wb:#fff1d0;--wf:#6b4a00;--ok:#1e6b35;--ib:#1c1f24;--if:#ffffff;--scrim:rgba(28,31,36,.32);--back:rgba(0,0,0,.35);
+ --t0:#dce8f7;--ot0:#0e3a6e;--t1:#e5f0dc;--ot1:#22461a;--t2:#f6e3d3;--ot2:#5a2e0b;--t3:#eadff3;--ot3:#3d2257;--t5:#f3e6c4;--ot5:#4f3a00;--new:#c2187a;
+ --serif:Charter,"Iowan Old Style",Georgia,"Times New Roman",serif;--sans:system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,Cantarell,sans-serif;--mono:ui-monospace,"Source Code Pro",Menlo,Consolas,"DejaVu Sans Mono",monospace;
+ position:relative;overflow:hidden;background:var(--bg);color:var(--fg);text-align:left;color-scheme:light}
+.s.dark{--bg:#121417;--bg2:#1c1f24;--fg:#e8e6e1;--fg2:#a8adb5;--line:#363a41;--cl:#6e737c;--ac:#8ab8ff;--on:#0b1a33;--hl:#4d4214;--hlf:#fff6d8;--eb:#44181a;--ef:#f4b1ad;--acc:#22344f;--oacc:#d6e6ff;--wb:#3a2e0e;--wf:#f5d27a;--ok:#8fd6a3;--ib:#e8e6e1;--if:#121417;--scrim:rgba(0,0,0,.5);--back:rgba(0,0,0,.55);
+ --t0:#22344f;--ot0:#d6e6ff;--t1:#25361e;--ot1:#cde8bf;--t2:#40291a;--ot2:#f6d5bc;--t3:#33264a;--ot3:#e6d6f5;--t5:#3b2f10;--ot5:#f1dfa8;--new:#ff7fc1;color-scheme:dark}
+.s svg{display:block;flex:none}
+.new{outline:2px dashed var(--new)!important;outline-offset:3px;border-radius:6px}
+.all .new{outline:0!important}
+.f2{color:var(--fg2)}.acx{color:var(--ac)}.err{color:var(--ef)}.b6{font-weight:600}
+.ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fx{display:flex;align-items:center;gap:8px}.g1{flex:1;min-width:0}
+
+/* ===== desktop ===== */
+.d{font:14px/1.5 var(--sans);border:1px solid var(--line);border-radius:8px}
+.d .art{position:absolute;top:0;font:19px/1.7 var(--serif)}
+.d .art p{margin:0 0 19px;max-width:none}
+.d .art .h{font-weight:700;font-size:1.06em;margin:26px 0 10px;line-height:1.4;position:relative}
+.d .art .rd{color:var(--fg2)}
+.d .art mark{background:var(--hl);color:var(--hlf);border-radius:2px;padding:1px 0}
+.d .art .mk{position:absolute;left:-72px;width:60px;text-align:right;font:12px/1.2 var(--sans);color:var(--fg2);padding-top:9px}
+.d .art .mk.on{color:var(--ac);text-decoration:underline}
+.pl{position:absolute;bottom:16px;transform:translateX(-50%);display:flex;align-items:center;gap:5px;padding:5px 6px;border:1px solid var(--line);background:var(--bg2);border-radius:999px;font-size:13.6px;white-space:nowrap;z-index:4}
+.ib{width:36px;height:36px;border:1px solid var(--line);border-radius:50%;background:var(--bg);display:grid;place-items:center;flex:none;color:var(--fg)}
+.ib.play{width:44px;height:44px;background:var(--ac);color:var(--on);border-color:transparent}
+.ib.sm{width:30px;height:30px}
+.ib.plain{border-color:transparent;background:none;color:var(--fg2)}
+.pl .st{color:var(--fg2);padding:0 7px}
+.pop{position:absolute;width:336px;background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:14px;display:grid;gap:10px;font-size:14px;z-index:4;line-height:1.5}
+.bt{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid var(--line);background:var(--bg);border-radius:6px;font-size:14px;line-height:1.45;white-space:nowrap;color:var(--fg)}
+.bt.pr{background:var(--ac);color:var(--on);border-color:transparent}
+.bt.tx{border:0;background:none;color:var(--ac);padding:6px 8px}
+.ln{display:flex;align-items:center;gap:8px}
+.ln>.lb{width:56px;flex:none}
+.sel{display:flex;align-items:center;justify-content:space-between;gap:6px;border:1px solid var(--cl);border-radius:6px;background:var(--bg);padding:4px 8px;min-width:0;flex:1;white-space:nowrap}
+.rg{position:relative;height:16px;flex:1}
+.rg i{position:absolute;left:0;right:0;top:5px;height:6px;border-radius:3px;background:var(--line)}
+.rg i+i{background:var(--ac);right:auto}
+.rg u{position:absolute;top:0;width:16px;height:16px;border-radius:50%;background:var(--ac);margin-left:-8px}
+.rg s{position:absolute;top:13px;width:1px;height:6px;background:var(--fg2)}
+.cb{width:14px;height:14px;border:1px solid var(--cl);border-radius:3px;background:var(--bg);flex:none;display:grid;place-items:center}
+.cb.on{background:var(--ac);border-color:var(--ac);color:var(--on)}
+.sm{font-size:13px;color:var(--fg2)}
+.hr{height:1px;background:var(--line)}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.tl{display:grid;justify-items:center;gap:2px;padding:7px 2px 5px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:12.5px;line-height:1.35;color:var(--fg)}
+.tl.on{color:var(--ac)}
+.bk{position:absolute;transform:translateX(-50%);display:inline-flex;align-items:center;gap:7px;padding:6px 14px 6px 10px;border-radius:999px;border:1px solid var(--line);background:var(--bg2);font-size:13.6px;color:var(--fg);z-index:4;white-space:nowrap}
+.bk svg{color:var(--ac)}
+.rail{position:absolute;left:0;top:0;bottom:0;width:272px;border-right:1px solid var(--line);background:var(--bg);font-size:13px;display:flex;flex-direction:column;z-index:3}
+.rail .hd{display:flex;align-items:center;gap:2px;padding:8px 6px 8px 12px;border-bottom:1px solid var(--line);font-weight:600;font-size:14px}
+.rail .tools{display:flex;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}
+.fld{flex:1;min-width:0;display:flex;align-items:center;gap:6px;padding:5px 8px;border:1px solid var(--cl);border-radius:6px;background:var(--bg);color:var(--fg2);white-space:nowrap;overflow:hidden}
+.fld.act{color:var(--fg);border-color:var(--ac);outline:1px solid var(--ac)}
+.rail .bd{padding:6px 8px 20px 6px;flex:1;overflow:hidden}
+.grp{font-size:11.5px;letter-spacing:.04em;text-transform:uppercase;color:var(--fg2);padding:10px 6px 3px;display:flex;justify-content:space-between;font-weight:500}
+.rr{position:relative;display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:0 4px;padding:5px 7px 5px 4px;border-radius:4px;line-height:1.3;align-items:start}
+.rr.cur::before{content:"";position:absolute;left:0;top:5px;bottom:5px;width:3px;border-radius:2px;background:var(--ac)}
+.rr.cur .t{font-weight:600}
+.rr .t{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.rr .p{color:var(--fg2);font-size:12.5px;white-space:nowrap}
+.rr .ic{color:var(--fg2);padding-top:1px;display:grid;justify-items:center}
+.rr .bar2{height:3px;background:var(--line);border-radius:2px;margin-top:5px;overflow:hidden}.rr .bar2 i{display:block;height:100%;background:var(--ac)}
+.dhd{padding:9px 16px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;font-size:14px}
+.dhd b{font-size:16px}
+.drop{margin:34px auto 26px;width:448px;border:2px dashed var(--line);border-radius:12px;padding:26px 24px;text-align:center;display:grid;gap:10px;justify-items:center;line-height:1.5}
+.drop .ti{font-size:20px;font-weight:700}
+.prg{height:6px;border-radius:3px;background:var(--line);overflow:hidden;width:100%}.prg i{display:block;height:100%;background:var(--ac)}
+.lib{width:608px;margin:0 auto;position:relative}
+.lib .hh{font-weight:700;font-size:16px;margin-bottom:6px}
+.li{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line);padding:11px 4px;position:relative}
+.li .n{font-weight:600;font-size:16px;line-height:1.4}
+.li .rt{margin-left:auto;display:grid;justify-items:end;gap:5px;color:var(--ac);white-space:nowrap}
+.li .rt .prg{width:96px;height:4px}
+.menu{position:absolute;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:5px;z-index:6;font-size:14px;min-width:210px}
+.menu div{padding:7px 10px;border-radius:5px;display:flex;gap:9px;align-items:center}
+.menu .hv{background:var(--bg2)}
+.set{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 0;border-bottom:1px solid var(--line)}
+.set .n{font-weight:600}
+kbd{font:13px var(--mono);background:var(--bg2);border:1px solid var(--line);border-radius:4px;padding:1px 6px;white-space:nowrap}
+.lg{width:36px;height:36px;border-radius:8px;background:#1d5fae;color:#fff;display:grid;place-items:center;font:600 20px var(--serif);flex:none}
+
+/* a page of the PDF, as the PDF worker would draw it: always paper */
+
+/* ===== phone ===== */
+.phb{display:inline-block;border:10px solid #0b0b0c;border-radius:44px;background:#0b0b0c;line-height:0}
+.p{--serif:"Noto Serif",Georgia,"Times New Roman",serif;--sans:Roboto,"Noto Sans",system-ui,sans-serif;font:400 16px/24px var(--sans);border-radius:34px;line-height:24px}
+.p .cam{position:absolute;top:8px;left:50%;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:#0b0b0c;z-index:40}
+.p .sbar{position:absolute;top:0;left:0;right:0;height:32px;display:flex;justify-content:space-between;align-items:center;padding:0 24px;font:500 14px/20px var(--sans);z-index:30}
+.p .sbar.sc{background:var(--bg)}
+.p .gb{position:absolute;left:50%;bottom:10px;width:108px;height:4px;margin-left:-54px;border-radius:2px;background:var(--fg2);z-index:30}
+.p .doc{position:absolute;left:0;right:0;top:0;padding:40px 16px;font:400 19px/32px var(--serif)}
+.p .doc p{margin:0 0 16px;max-width:none}
+.p .doc .h{font-weight:600;font-size:22px;line-height:30px;margin:28px 0 12px}
+.p .doc mark{background:var(--hl);color:var(--hlf);border-radius:4px;padding:0 2px}
+.p .pg{display:inline-block;font:400 12px/18px var(--sans);color:var(--fg2);border:1px solid var(--line);border-radius:6px;padding:0 6px;height:20px;vertical-align:2px;margin-right:6px}
+.p .pg.on{color:var(--ac);border-color:var(--ac)}
+.p .ppl{position:absolute;left:12px;right:12px;bottom:36px;height:56px;border-radius:999px;background:var(--bg2);border:1px solid var(--line);padding:0 8px;display:flex;align-items:center;z-index:5}
+.p .i48{width:48px;height:48px;display:grid;place-items:center;flex:none;border-radius:50%}
+.p .pc{width:40px;height:40px;border-radius:50%;background:var(--ac);color:var(--on);display:grid;place-items:center;margin:0 4px;flex:none}
+.p .pst{flex:1;min-width:0;padding:0 8px;font:500 14px/20px var(--sans);display:flex;align-items:center;gap:4px;white-space:nowrap}
+.p .btc{position:absolute;bottom:104px;height:40px;border-radius:999px;background:var(--bg2);border:1px solid var(--line);padding:0 16px 0 12px;display:flex;align-items:center;gap:8px;font:500 14px/20px var(--sans);z-index:5;white-space:nowrap}
+.p .scr{position:absolute;inset:0;background:var(--scrim);z-index:20}
+.p .sh{position:absolute;left:0;right:0;bottom:0;background:var(--bg2);border-radius:28px 28px 0 0;z-index:21;overflow:hidden}
+.p .sh .gr{height:36px;position:relative}.p .sh .gr::before{content:"";position:absolute;top:12px;left:50%;width:32px;height:4px;margin-left:-16px;border-radius:2px;background:var(--fg2)}
+.p .shh{display:flex;align-items:center;padding:0 4px 0 16px;height:52px;font:600 18px/24px var(--sans)}
+.p .shh span{flex:1}
+.p .tr{display:flex;justify-content:center;align-items:center;gap:14px;padding:4px 0}
+.p .tr .pc{width:56px;height:56px;margin:0 4px}
+.p .sl{position:relative;height:20px;margin:10px 16px 0}
+.p .sl i{position:absolute;left:0;right:0;top:8px;height:4px;border-radius:2px;background:var(--line)}.p .sl i+i{right:auto;background:var(--ac)}
+.p .sl u{position:absolute;top:0;width:20px;height:20px;border-radius:50%;background:var(--ac);margin-left:-10px}
+.p .sl s{position:absolute;top:6px;width:2px;height:8px;background:var(--fg2)}
+.p .cp{display:flex;justify-content:space-between;padding:2px 16px 0;font:400 12px/16px var(--sans);color:var(--fg2)}
+.p .r{display:flex;align-items:center;gap:16px;min-height:56px;padding:8px 16px}
+.p .r+.r{border-top:1px solid var(--line)}
+.p .r .x{flex:1;min-width:0}
+.p .r .t{font:500 16px/20px var(--sans)}
+.p .r .m{font:400 14px/18px var(--sans);color:var(--fg2)}
+.p .r>svg:last-child{color:var(--fg2)}
+.p .q{display:grid;grid-template-columns:repeat(4,1fr);padding:4px 8px}
+.p .q div{display:grid;justify-items:center;gap:4px;font:400 12px/16px var(--sans);color:var(--fg);padding:8px 0;min-height:60px}
+.p .q .on{color:var(--ac)}
+.p .q b{font:500 16px/24px var(--sans)}
+.p .sec{font:600 14px/20px var(--sans);color:var(--ac);padding:18px 16px 4px}
+.p .rnd{width:36px;height:36px;border:1px solid var(--line);border-radius:50%;display:grid;place-items:center;background:var(--bg)}
+.p .bn{display:flex;align-items:center;justify-content:center;gap:8px;height:48px;border-radius:999px;background:var(--ac);color:var(--on);font:500 16px/24px var(--sans)}
+.p .bn.sec2{background:none;border:1px solid var(--line);color:var(--fg)}
+.p .card{margin:0 16px;border:1px solid var(--line);background:var(--bg2);border-radius:16px;padding:16px;display:flex;gap:16px;align-items:center;position:relative}
+.p .card::before{content:"";position:absolute;left:0;top:16px;bottom:16px;width:3px;background:var(--ac);border-radius:2px}
+.p .srch{margin:0 16px 8px;height:48px;border-radius:999px;border:1px solid var(--line);background:var(--bg);display:flex;align-items:center;gap:10px;padding:0 16px;color:var(--fg2)}
+.p .srch.act{color:var(--fg);border-color:var(--ac)}
+.p .o{position:relative;display:flex;gap:10px;align-items:center;padding:11px 16px;font:500 16px/20px var(--sans)}
+.p .o .g1{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.p .o.l2{padding-left:32px;font:400 15px/20px var(--sans)}
+.p .o.cur{font-weight:600}.p .o.cur::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--ac)}
+.p .o small{font:400 12px/16px var(--sans);color:var(--fg2)}
+.p .inp{border:1px solid var(--ac);border-radius:8px;padding:12px;background:var(--bg)}
+.p .kb{position:absolute;left:0;right:0;bottom:0;height:250px;background:var(--line);z-index:25;display:grid;grid-template-rows:repeat(4,1fr);gap:6px;padding:10px 6px 34px}
+.p .kb div{display:flex;gap:5px;justify-content:center}.p .kb span{flex:1;background:var(--bg);border-radius:6px;display:grid;place-items:center;font-size:18px}
+
+/* ===== new on this page: the strip, the sign, the note ===== */
+.d .art{line-height:1.7}
+.d .art .li2{padding-left:1.25em}
+.d .art .li2::before{content:"•";position:absolute;margin-left:-1.1em}
+.d .art .mg{white-space:nowrap}
+.d .art .mk{left:auto;right:calc(100% + 12px);width:auto;padding-top:calc(var(--sz)*.663px - 7px);text-indent:0;white-space:nowrap}
+.d .art .chip{display:inline-block;font:12px/1.3 var(--sans);color:var(--fg2);border:1px solid var(--line);border-radius:4px;padding:0 5px;margin-right:6px;vertical-align:2px;font-weight:400}
+.sg{position:absolute;display:inline-grid;place-items:center;width:32px;height:32px;border-radius:50%;color:var(--fg2);text-indent:0;right:var(--sr);margin-top:calc(var(--sz)*.85px - 16px)}
+.d .art .h .sg{margin-top:calc(var(--sz)*.742px - 16px)}
+.sg.on{color:var(--ac)}
+.sg.hv{background:var(--bg2);color:var(--ac)}
+.sg.two{right:calc(var(--sr) - var(--sg2))}
+.sg.lf{right:auto;left:-52px}
+.ins{display:inline-block;vertical-align:-3px;color:var(--ac);margin-right:5px}
+.d .art .cbx{font:14px/1.6 var(--mono);background:var(--bg2);border:1px solid var(--line);border-radius:6px;padding:10px 14px;margin:0 0 19px;position:relative;white-space:pre;overflow:visible}
+.d .art .cbx.cu{border-color:var(--ac)}
+.strip{position:absolute;left:0;right:0;top:0;height:48px;background:var(--bg);display:flex;align-items:center;gap:2px;padding:0 8px;z-index:4;font-size:14px;line-height:1.5}
+.strip::after{content:"";position:absolute;left:0;right:0;top:48px;height:14px;background:linear-gradient(var(--bg),transparent);pointer-events:none}
+.sb{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 13px 0 9px;border-radius:999px;color:var(--fg2);white-space:nowrap}
+.sb.sq{width:36px;padding:0;justify-content:center}
+.sb.hv{background:var(--bg2);color:var(--fg)}
+.strip .sp{margin-left:auto}
+.flo{position:absolute;z-index:4;background:var(--bg2);border:1px solid var(--line)}
+.pl.nar{left:16px!important;right:16px;transform:none;justify-content:center}
+.msg{gap:4px;padding:5px 8px 5px 12px}
+.msg b{font-weight:600;color:var(--ac);padding:3px 8px}
+.nc{position:absolute;background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:10px 12px 12px;display:grid;gap:9px;z-index:5;font:14px/1.5 var(--sans);color:var(--fg)}
+.nc .top{display:flex;align-items:center;gap:8px;color:var(--fg2);font-size:13px}
+.nc .top>svg{color:var(--ac)}
+.nc .ta{border:1px solid var(--cl);border-radius:6px;background:var(--bg);padding:8px 10px;min-height:76px;font-size:15px}
+.nc .ta.act{border-color:var(--ac);outline:1px solid var(--ac)}
+.nc .tx2{font-size:15px;white-space:pre-line}
+.nc .ft{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.cur2{display:inline-block;width:1px;height:1.1em;background:currentColor;vertical-align:-2px}
+.rr .sub{display:block;color:var(--fg2);font-size:12.5px;font-weight:400;margin-top:1px}
+.rr .mo{color:var(--fg2);display:inline-block;vertical-align:-3px;margin-left:3px}
+.p .doc .sg{right:auto;left:-15px;width:14px;height:32px;margin-top:0;border-radius:0}
+.p .doc.wide .sg{left:auto;right:-46px;width:48px;height:48px;margin-top:-8px}
+.p .note2{position:absolute;left:0;right:0;background:var(--bg2);border-radius:28px 28px 0 0;z-index:26;padding:0 16px 16px}
+.p .fldn{border:1px solid var(--ac);border-radius:12px;background:var(--bg);padding:12px;min-height:104px}
+.p .menu{font-size:16px;z-index:9}
+.sep{display:inline-block;width:1px;height:18px;background:var(--line);margin:0 2px}
+.grpd{color:var(--p-fg2)}
+h3.ch{font-size:1.2rem;margin-top:2.25rem}
+.newkey{margin:0 .2rem}
+@media (min-width:44.01rem){th:nth-child(2){width:24%}th:nth-child(3){width:33%}}
+</style>
+</head>
+<body>
+<div class="bar"><b>Lectrice · back button, settings, bookmark sign, notes</b><span class="pick" role="group" aria-label="Colour of the pictures">Pictures: <button type="button" data-set="light" aria-pressed="true">Light</button><button type="button" data-set="dark" aria-pressed="false">Dark</button></span><a href="#choices">Table</a><a href="#ALL">All together</a></div>
+<main>
+<h1>Back button, Settings button, bookmark sign and notes</h1>
+<p class="lead">24 December 2026. These are your three wishes from the Windows test. Nothing is built yet. Please pick one letter for each line. If you agree with every suggestion, <b>“all recommended”</b> is a complete answer.</p>
+<p>Press a picture to see it larger. Something new in a picture has a <span class="newkey">pink dashed line</span>; the line is not part of the app. All books, texts and notes are invented.</p>
+<section id="choices">
+<h2 style="margin-top:1.5rem">All choices</h2>
+<table><thead><tr><th>Name</th><th>Question</th><th>Options</th><th>My suggestion, and why</th></tr></thead><tbody id="rows"></tbody></table>
+<div class="answer"><span>Your answer:</span><output id="out"></output><button class="copy" id="copy" type="button">Copy</button></div>
+<div class="note"><b>The same with every answer</b><ul><li>The way back is one press. Nothing asks first, and your place is kept. The button is also there while a book opens, and when it can’t be opened.</li><li>Wishes 2 and 3 are for the computer. The phone stays as it is there: it has its own Back, and “Library” in the player sheet.</li><li>A bookmark or a note is kept when Lectrice cleans the book again, and it is in the backup and in the move to a new phone.</li><li>What you delete can be brought back for 8 seconds.</li></ul></div>
+</section>
+<div id="features"></div>
+</main>
+<dialog class="look" id="look" aria-label="Larger picture"><button class="x" type="button">Close</button><div class="in"></div></dialog>
+<script>
+const P = {
+  play:'M8 5v14l11-7z', pause:'M6 19h4V5H6v14zm8-14v14h4V5h-4z', next:'M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z', prev:'M6 6h2v12H6zm3.5 6l8.5 6V6z',
+  more:'M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z',
+  toc:'M3 9h14V7H3v2zm0 4h14v-2H3v2zm0 4h14v-2H3v2zm16 0h2v-2h-2v2zm0-10v2h2V7h-2zm0 6h2v-2h-2v2z', down:'M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z', up:'M12 8l-6 6 1.41 1.41L12 10.83l4.59 4.58L18 14z',
+  back:'M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z', close:'M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
+  right:'M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z', left:'M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z', check:'M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
+  gear:'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z',
+  moon:'M9.27 4.49c-1.63 7.54 3.75 12.41 7.66 13.8C15.54 19.38 13.81 20 12 20c-4.41 0-8-3.59-8-8 0-3.45 2.2-6.4 5.27-7.51m2.72-2.48C6.5 2.63 2 6.84 2 12c0 5.52 4.48 10 10 10 3.71 0 6.93-2.02 8.66-5.02-7.51-.25-12.09-8.21-8.32-14.97z',
+  voice:'M9 13c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0-6c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2zm0 8c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4zm-6 4c.22-.72 3.31-2 6-2 2.7 0 5.8 1.29 6 2H3zm12.76-9.64l1.68 1.69c.84-1.18.84-2.71 0-3.89l-1.68 1.69c.23.54.23 1.24 0 1.5zM20.07 2l-1.63 1.63c2.77 3.02 2.77 7.56 0 10.74L20.07 16c3.9-3.89 3.91-9.95 0-14z',
+  dl:'M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z', find:'M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',
+  full:'M21 11V3h-8l3.29 3.29-10 10L3 13v8h8l-3.29-3.29 10-10z', book:'M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z',
+  say:'M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z',
+  ll:'M17.59 18L19 16.59 14.42 12 19 7.41 17.59 6l-6 6zM11 18l1.41-1.41L7.83 12l4.58-4.59L11 6l-6 6z', rr:'M6.41 6L5 7.41 9.58 12 5 16.59 6.41 18l6-6zM13 6l-1.41 1.41L16.17 12l-4.58 4.59L13 18l6-6z',
+  bin:'M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z', sweep:'M15 16h4v2h-4zm0-8h7v2h-7zm0 4h6v2h-6zM3 18c0 1.1.9 2 2 2h6c1.1 0 2-.9 2-2V8H3v10zM14 5h-3l-1-1H6L5 5H2v2h12z',
+  wifi:'M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z', bat:'M15.67 4H14V2h-4v2H8.33C7.6 4 7 4.6 7 5.33v15.33C7 21.4 7.6 22 8.33 22h7.33c.74 0 1.34-.6 1.34-1.33V5.33C17 4.6 16.4 4 15.67 4z',
+  page:'M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z',
+  undo:'M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8z',
+  mark:'M17 3H7c-1.1 0-1.99.9-1.99 2L5 21l7-3 7 3V5c0-1.1-.9-2-2-2zm0 15l-5-2.18L7 18V5h10v13z', marked:'M17 3H7c-1.1 0-1.99.9-1.99 2L5 21l7-3 7 3V5c0-1.1-.9-2-2-2z',
+  edit:'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z',
+  minus:'M19 13H5v-2h14v2z', plus:'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z', list:'M4 6h2v2H4zm4 0h12v2H8zM4 11h2v2H4zm4 0h12v2H8zM4 16h2v2H4zm4 0h12v2H8z', add:'M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 14h-3v3h-2v-3H8v-2h3v-3h2v3h3v2zm-3-7V3.5L18.5 9H13z',
+  loc:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm9 3h-2.07A7 7 0 0 0 13 5.07V3h-2v2.07A7 7 0 0 0 5.07 11H3v2h2.07A7 7 0 0 0 11 18.93V21h2v-2.07A7 7 0 0 0 18.93 13H21v-2zm-9 6a5 5 0 1 1 0-10 5 5 0 0 1 0 10z', arrd:'M20 12l-1.41-1.41L13 16.17V4h-2v12.17l-5.58-5.59L4 12l8 8 8-8z',
+};
+const NOTED = 'M17 3H7c-1.1 0-1.99.9-1.99 2L5 21l7-3 7 3V5c0-1.1-.9-2-2-2zM8.4 7h7.2v1.9H8.4zM8.4 11h7.2v1.9H8.4z';
+const ic = (n, z = 20) => `<svg viewBox="0 0 24 24" width="${z}" height="${z}" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="${n === 'noted' ? NOTED : P[n]}"/></svg>`;
+
+/* ===== the invented book: blocks of sentences ===== */
+const BOOK = [
+  { s: ['Labels that are only decoration can be smaller, but there are fewer of those than designers tend to think.', 'If a label can go without anybody asking for it, it was never a label.'] },
+  { s: ['Every colour, icon and badge is a signal, and signals wear out.', 'A red dot that appears for every small update soon means nothing, and then it fails on the day it carries real news.'] },
+  { s: ['Pick one screen you know well.', 'Write down every signal on it, and next to each one, the single thing it is supposed to mean.', 'Cross out the ones you cannot explain in a sentence.'] },
+  { h: 1, pg: 265, s: ['7.3 Tables of contents that tell the truth'] },
+  { s: ['A table of contents is a promise.', 'It tells the reader what is inside, in what order, and roughly how far away each part is.', 'When the promise is kept, people jump around a long document without fear.', 'When it is broken, they stop trusting every other signpost too.'] },
+  { pg: 266, s: ['The most common way to break it is drift.', 'Headings change during editing, but the contents page was typed once and never touched again.', 'A generated outline cannot drift, because it is read from the headings themselves.'] },
+  { s: ['Length is the other trap.', 'An entry that runs over three lines is no longer a signpost; it is a paragraph wearing a number.'] },
+  { li: 1, s: ['Use the words of the heading, not a summary of it.'] },
+  { li: 1, s: ['Show the page.', 'It is the oldest way to say how far something is.'] },
+  { li: 1, s: ['Leave out the third level, unless people ask for it.'] },
+  { s: ['Then print the list and read it aloud.', 'If you run out of breath, so will the reader.', 'What is left is short, honest and dull, and that is exactly what a signpost should be.'] },
+  { s: ['The same rule holds for buttons and menus.', 'A name that promises more than it does is a small lie, and people remember small lies for a long time.'] },
+];
+const IDS = BOOK.flatMap((b, i) => b.s.map((_, k) => `${i}.${k}`));
+const CUR = '4.2';
+const RAIL = 272;
+/** One sign beside a sentence: 'empty', 'on' (saved) or 'noted' (saved, with a note). */
+const sign = (kind, c = '', z = 18) => `<span class="sg ${kind === 'empty' ? '' : 'on'} ${c}">${ic(kind === 'empty' ? 'mark' : kind === 'on' ? 'marked' : 'noted', z)}</span>`;
+const blocks = ({ cur = CUR, signs = {}, neu = '', two = '', inline = false, left = false, chips = false, under = '', margin = {}, code = false }) => BOOK.map((b, i) => {
+  const body = b.s.map((t, k) => {
+    const id = `${i}.${k}`;
+    const pg = b.pg && k === 0 ? (chips ? `<span class="chip">p. ${b.pg}</span>` : `<span class="mk">p. ${b.pg}</span>`) : '';
+    const kind = signs[id];
+    const cls = `${neu.includes(id) ? 'new' : ''} ${two === id ? 'two' : ''} ${left ? 'lf' : ''}`;
+    const sg = !kind ? '' : inline ? `<span class="ins ${neu.includes(id) ? 'new' : ''}">${ic(kind === 'empty' ? 'mark' : 'marked', 17)}</span>` : sign(kind, cls);
+    const text = id === cur ? `<mark class="cu">${t}</mark>` : IDS.indexOf(id) < IDS.indexOf(cur) ? `<span class="rd">${t}</span>` : t;
+    return `${pg || sg ? `<span class="mg">&#8288;${pg}${sg}&#8288;</span>` : ''}${text}`;
+  }).join(' ');
+  const tag = b.h ? `<div class="h">${body}</div>` : `<p class="${b.li ? 'li2' : ''}" style="position:relative">${body}</p>`;
+  const extra = code && i === 6 ? code : '';
+  return tag + extra + (under && i === 4 ? under : '') + (margin[i] || '');
+}).join('');
+
+/* ===== desktop ===== */
+const sb = (icon, word, c = '') => `<span class="sb${word ? '' : ' sq'} ${c}">${ic(icon, icon === 'gear' ? 19 : 18)}${word ? `<span>${word}</span>` : ''}</span>`;
+const strip = ({ lib = 'Library', ch = false, gear = true, neu = '' } = {}) => `<div class="strip">${sb('back', lib, neu.includes('l') ? 'new' : '')}${ch ? `<span class="sep"></span>${sb('list', 'Chapters', neu.includes('c') ? 'new' : '')}` : ''}${gear ? `<span class="sp"></span>${sb('gear', '', neu.includes('g') ? 'new' : '')}` : ''}</div>`;
+/** Where the text stands in a window, as the page's stylesheet places it; `keep`: room for the sign in a narrow one. */
+const place = (W, { rail = false, size = 19, keep = true } = {}) => {
+  const from = rail ? RAIL : 0, narrow = W <= 720, gutter = narrow ? 0 : 72;
+  const box = Math.min(W - from, 32 * size + 32 + 2 * gutter);
+  return { x: from + (W - from - box) / 2 + 16 + gutter, w: box - 32 - 2 * gutter - (narrow && keep ? 28 : 0), narrow };
+};
+const text = (W, o = {}) => {
+  const { x, w, narrow } = place(W, o), size = o.size || 19;
+  return `<div class="art" data-center="${o.at || .42}" style="left:${x}px;width:${w}px;font-size:${size}px;--sz:${size};--sr:${narrow ? -30 : -44}px;--sg2:${narrow ? 20 : 22}px">${blocks({ ...o, chips: narrow })}</div>`;
+};
+const pill = ({ W, st = 'Ch. 7 · Long Documents · p. 265', list = true, play = 'pause' }) => {
+  const nar = W <= 720;
+  const words = nar ? st.replace(' · Long Documents', ' · Long Doc…') : st;
+  return `<div class="pl${nar ? ' nar' : ''}" style="left:${W / 2}px"><span class="ib">${ic('prev')}</span><span class="ib play">${ic(play, 22)}</span><span class="ib">${ic('next')}</span><span class="st">${words}</span>${list ? `<span class="ib">${ic('list')}</span>` : ''}<span class="ib">${ic('more')}</span></div>`;
+};
+const PAUSED = 'Paused · Ch. 7 · Long Documents · p. 265';
+const msg = (W, t, acts, c = 'new') => `<div class="bk msg ${c}" style="left:${W / 2}px;bottom:82px">${ic('marked', 16)}<span>${t}</span>${acts.map((a) => `<b>${a}</b>`).join('')}</div>`;
+const NOTE = 'Use this in the talk: outline = promise.';
+const NOTE2 = 'Use this in the talk: outline = promise.\nAsk Mira for her example of a typed contents page.';
+const card = (inner, st = '', c = '') => `<div class="nc ${c}" data-under style="${st}">${inner}</div>`;
+const cardTop = (kind = 'marked') => `<div class="top">${ic(kind, 17)}<span>Bookmark · p. 265</span><span style="margin-left:auto">${ic('close', 17)}</span></div>`;
+const cardFoot = (main) => `<div class="ft"><span class="bt tx err" style="color:var(--ef);padding-left:0">Remove bookmark</span>${main}</div>`;
+const done = `<span class="bt pr">Done</span>`;
+const writeCard = (t = '') => card(`${cardTop()}<div class="ta act">${t ? `${t.replace('\n', '<br>')}<i class="cur2"></i>` : `<i class="cur2"></i><span class="f2">Write a note</span>`}</div>${cardFoot(done)}`);
+const readCard = card(`${cardTop('noted')}<div class="tx2">${NOTE2}</div>${cardFoot('<span class="bt">Edit</span>')}`);
+
+const rr = (o) => `<div class="rr${o.cur ? ' cur' : ''} ${o.c || ''}" style="${o.in ? `margin-left:${o.in * 16}px` : ''}"><span class="ic">${o.ic ? ic(o.ic, 15) : ''}</span><span><span class="t${o.dim ? ' f2' : ''}">${o.t}</span>${o.sub ? `<span class="sub ell">${o.sub}</span>` : ''}${o.bar ? `<div class="bar2" style="width:${o.w || 80}%"><i style="width:${o.bar}%"></i></div>` : ''}</span><span class="p">${o.p}${o.mo ? `<span class="mo">${ic('more', 16)}</span>` : ''}</span></div>`;
+const chaptersList = [
+  { ic: 'right', t: '5. Navigation Without Menus', p: 'p. 169', dim: 1, bar: 100, w: 90 }, { ic: 'right', t: '6. Errors That Help', p: 'p. 209', dim: 1, bar: 100, w: 62 }, { ic: 'down', t: '7. Long Documents', p: 'p. 249', cur: 1, bar: 29, w: 80 },
+  { in: 1, t: '7.1 Rendering only what is visible', p: 'p. 249', dim: 1 }, { in: 1, t: '7.2 Search that respects structure', p: 'p. 257', dim: 1 }, { in: 1, t: '7.3 Tables of contents that tell the truth', p: 'p. 265', cur: 1 }, { in: 1, t: '7.4 Footnotes, figures and asides', p: 'p. 273' }, { in: 1, t: '7.5 Index pages and why we drop them', p: 'p. 281' },
+  { ic: 'right', t: '8. Testing With Real Books', p: 'p. 297', bar: 1, w: 70 }, { ic: 'right', t: '9. Sound and Silence', p: 'p. 331', bar: 1, w: 55 }, { ic: 'right', t: '10. Shipping Small', p: 'p. 352', bar: 1, w: 48 }].map(rr).join('');
+const MARKS = [{ ic: 'marked', t: 'Every colour, icon and badge is a signal…', p: 'p. 112', mo: 1 }, { ic: 'noted', t: '<b class="b6">Rule for error texts</b>', sub: 'Say what happened, then what to do.', p: 'p. 214', mo: 1 }];
+const MINE = { ic: 'noted', t: `<b class="b6">${NOTE}</b>`, sub: 'When the promise is kept, people…', p: 'p. 265', mo: 1 };
+const marksList = (all) => `<div class="grp"><span>Bookmarks · ${all.length}</span></div>${all.map(rr).join('')}`;
+const rail = ({ marks = MARKS, top = 48, neu = '', head = '', over = '' } = {}) => `<div class="rail" style="top:${top}px;${top ? 'border-top:1px solid var(--line);' : ''}">${head || `<div class="hd"><span class="g1 ell">The Long Book</span><span class="ib sm plain">${ic('loc', 17)}</span><span class="ib sm plain">${ic('close', 17)}</span></div>`}<div class="tools"><span class="fld">${ic('find', 15)}<span class="ell">Find a word or a chapter</span></span></div><div class="bd"><div class="${neu.includes('m') ? 'new' : ''}">${marksList(marks)}</div><div class="grp"><span>Chapters</span></div>${chaptersList}</div>${over}</div>`;
+/** The reader in a window: strip, list, text, pill. */
+const reader = (W, o = {}) => `${text(W, o)}${o.strip === null ? '' : strip(o.strip)}${o.rail ? rail(o.railWith) : ''}${o.over || ''}${o.pill === null ? '' : pill({ W, list: !o.rail, ...o.pill })}`;
+
+/* ===== the ⋯ panel ===== */
+const sel = (t) => `<span class="sel"><span class="ell">${t}</span>${ic('down', 16)}</span>`;
+const ln = (l, r) => `<div class="ln"><span class="lb">${l}</span>${r}</div>`;
+const cb = (on, t) => `<span class="fx" style="gap:6px"><span class="cb${on ? ' on' : ''}">${on ? ic('check', 11) : ''}</span>${t}</span>`;
+const tiles = `<div class="tiles">${[['list', 'Chapters'], ['find', 'Find'], ['mark', 'Bookmark'], ['page', 'See page']].map(([i, t]) => `<span class="tl">${ic(i, 18)}<span class="ell" style="max-width:100%">${t}</span></span>`).join('')}</div>`;
+const panel = (foot) => `<div class="ln"><span class="rg"><i></i><i style="width:46%"></i><u style="left:46%"></u></span><span class="f2">3 h 59 min left</span></div><div><div style="line-height:1.35">7. Long Documents › 7.3 Tables of contents that tell the truth</div><div class="sm">Page 265 · PDF page 278 of 589</div></div>${tiles}<div class="hr"></div>${ln('Speed', `<span class="fx" style="flex:1"><span class="ib sm">${ic('minus', 16)}</span>${sel('1.1×')}<span class="ib sm">${ic('plus', 16)}</span></span>`)}${ln('Voice', sel('Heart (US, female)'))}${ln('Sleep', sel('Off'))}${ln('Text', '<span class="bt" style="padding:3px 10px;font-size:12px">A−</span><span class="sm" style="min-width:42px;text-align:center">Large</span><span class="bt" style="padding:3px 10px;font-size:16px">A+</span>')}<div class="hr"></div><div class="ln" style="gap:14px">${cb(false, 'Code &amp; tables')}${cb(true, 'Footnotes')}</div><div class="ln" style="justify-content:space-between"><span>Export audiobook</span><span class="bt">Export…</span></div>${foot ? `<div class="hr"></div><div class="ln new"><span class="bt">Open another PDF…</span><span class="bt">Settings…</span></div>` : ''}`;
+const pop = (foot) => `<div class="pop" style="left:32px;bottom:76px">${panel(foot)}</div>`;
+
+/* ===== the library ===== */
+const libRow = (n, m, a, pct) => `<div class="li"><div><div class="n">${n}</div><div class="f2">${m}</div></div><div class="rt">${a}${pct ? `<span class="prg"><i style="width:${pct}%"></i></span>` : ''}</div><span class="ib plain">${ic('more', 18)}</span></div>`;
+const library = `<div class="dhd"><b>Lectrice</b><span class="f2">Reads PDFs aloud, locally</span><span class="fx acx new" style="margin-left:auto">${ic('gear', 18)}Settings</span></div><div class="drop"><div class="ti">Open a PDF to start listening</div><div>Lectrice cleans up the text and reads it aloud with a local voice. Nothing leaves this computer.</div><span class="bt pr">Open PDF…</span><div class="sm">or drop files anywhere in this window</div></div><div class="lib"><div class="hh">Recent documents</div>${libRow('The Long Book', '589 pages · opened a minute ago', 'Continue · 46 %', 46)}${libRow('Designing Calm Software', '18 pages · opened yesterday', 'Continue · 34 %', 34)}${libRow('Quarterly Notes', '42 pages · opened last week', 'Continue · 35 %', 35)}</div>`;
+
+/* ===== phone ===== */
+const sbar = () => `<div class="cam"></div><div class="sbar sc"><span>9:41</span><span class="fx" style="gap:4px">${ic('wifi', 16)}${ic('bat', 16)}</span></div><div class="gb"></div>`;
+const PB = [2, 3, 4, 5, 6, 10];
+const pdoc = ({ signs = {}, neu = '', wide = false, size = 19, at = .4, held = '' } = {}) => `<div class="doc art${wide ? ' wide' : ''}" data-center="${at}" style="font-size:${size}px;line-height:${size * 32 / 19}px;${wide ? 'padding-right:52px' : ''}">${PB.map((i) => {
+  const b = BOOK[i];
+  const body = b.s.map((t, k) => {
+    const id = `${i}.${k}`, kind = signs[id];
+    return `${b.pg && k === 0 ? `<span class="pg">p. ${b.pg}</span>` : ''}${kind ? `<span class="mg">&#8288;${sign(kind, neu.includes(id) ? 'new' : '', wide ? 20 : 14)}&#8288;</span>` : ''}${id === CUR ? `<mark class="cu">${t}</mark>` : id === held ? `<span style="background:var(--acc)">${t}</span>` : t}`;
+  }).join(' ');
+  return b.h ? `<div class="h" style="position:relative;${size > 30 ? 'font-size:44px;line-height:56px' : ''}">${body}</div>` : `<p style="position:relative">${body}</p>`;
+}).join('')}</div>`;
+const ppill = () => `<div class="ppl"><span class="i48">${ic('prev', 24)}</span><span class="pc">${ic('pause', 24)}</span><span class="i48">${ic('next', 24)}</span><span class="pst"><span class="g1 ell">Ch. 7 · p. 265</span><span class="f2">${ic('full', 16)}</span></span><span class="i48">${ic('more', 24)}</span></div>`;
+const pmsg = (t, acts, b = 104, c = 'new') => `<div class="btc ${c}" style="left:50%;transform:translateX(-50%);bottom:${b}px;padding:0 6px 0 14px;height:48px;gap:4px"><span>${t}</span>${acts.map((a) => `<span class="acx" style="padding:0 10px">${a}</span>`).join('')}</div>`;
+const sheet = (h, body) => `<div class="scr"></div><div class="sh" style="height:${h}px"><div class="gr"></div>${body}</div>`;
+const listen = ({ kind = 'mark', neu = '', over = '' } = {}) => `${sbar()}<div style="position:absolute;top:32px;left:0;right:0;height:56px;display:flex;align-items:center;padding:0 4px"><span class="i48">${ic('down', 24)}</span><div class="g1" style="padding-left:4px"><div class="f2" style="font-size:14px;line-height:20px">The Long Book</div><div class="ell" style="font-weight:500;line-height:22px">7.3 Tables of contents that tell the truth</div></div><span class="i48 ${kind === 'mark' ? '' : 'acx'} ${neu}">${ic(kind, 24)}</span></div>
+<div style="position:absolute;left:24px;right:16px;top:180px;font:400 20px/30px var(--serif)" class="f2">${BOOK[4].s[1]}</div><div style="position:absolute;left:24px;right:16px;top:296px;font:500 28px/40px var(--serif)"><span style="position:absolute;left:-10px;top:6px;bottom:6px;width:3px;background:var(--ac)"></span>${BOOK[4].s[2]}</div><div style="position:absolute;left:24px;right:16px;top:440px;font:400 20px/30px var(--serif)" class="f2">${BOOK[4].s[3]}</div>${over}
+<div style="position:absolute;left:0;right:0;bottom:36px"><div class="sl"><i></i><i style="width:38%"></i></div><div class="cp"><span>38 % of chapter 7</span><span>8 min left</span></div><div class="tr" style="gap:24px;padding:14px 0"><span class="rnd" style="width:64px;height:64px">${ic('prev', 32)}</span><span class="pc" style="width:88px;height:88px;margin:0">${ic('pause', 36)}</span><span class="rnd" style="width:64px;height:64px">${ic('next', 32)}</span></div><div class="fx" style="padding:0 16px 8px"><span class="bn sec2 g1">${ic('ll', 22)}Section</span><span class="bn sec2 g1">Section${ic('rr', 22)}</span></div><div class="q"><div><b>1.1×</b><span>Speed</span></div><div>${ic('moon', 24)}<span>28 min</span></div><div>${ic('toc', 24)}<span>Chapters</span></div><div>${ic('more', 24)}<span>More</span></div></div></div>`;
+const po = (t, p, o = {}) => `<div class="o${o.l2 ? ' l2' : ''}${o.cur ? ' cur' : ''}" style="${o.i ? 'padding-right:0' : ''}">${o.i ? `<span class="acx">${ic(o.i, 20)}</span>` : ''}${o.sub ? `<div style="flex:1;min-width:0"><span class="g1">${t}</span><span class="f2 ell" style="display:block;font:400 14px/20px var(--sans)">${o.sub}</span></div>` : `<span class="g1">${t}</span>`}<small>${p}</small>${o.i ? `<span class="i48 f2" style="height:24px">${ic('more', 20)}</span>` : ''}</div>`;
+const chapSheet = (neu = '') => sheet(867, `<div class="shh" style="margin-top:-8px"><span>Chapters</span><span class="i48" style="flex:none">${ic('close', 24)}</span></div><div class="srch">${ic('find', 22)}<span class="g1 ell">Find a word or a chapter</span></div><div class="${neu}"><div class="sec" style="padding-top:8px">Bookmarks · 3</div>${po('<span style="font-weight:400">Every colour, icon and badge is a signal…</span>', '112', { i: 'marked' })}${po('Rule for error texts', '214', { i: 'noted', sub: 'Say what happened, then what to do.' })}${po(NOTE, '265', { i: 'noted', sub: 'When the promise is kept, people jump…' })}</div><div class="sec">Chapters</div>${po('6. Errors That Help', '209')}${po('7. Long Documents', '249', { cur: 1 })}${po('7.1 Rendering only what is visible', '249', { l2: 1 })}${po('7.2 Search that respects structure', '257', { l2: 1 })}${po('7.3 Tables of contents that tell the truth', '265', { l2: 1, cur: 1 })}${po('7.4 Footnotes, figures and asides', '273', { l2: 1 })}${po('8. Testing With Real Books', '297')}`);
+const kb = `<div class="kb">${['qwertyuiop', 'asdfghjkl', 'zxcvbnm'].map((r) => `<div>${[...r].map((c) => `<span>${c}</span>`).join('')}</div>`).join('')}<div><span style="flex:6"></span></div></div>`;
+/** The note of the phone: a sheet that stands on the keyboard. `k`: how large the letters are. */
+const pnote = ({ k = 1, t = NOTE, two = false } = {}) => {
+  const f = (s, l, w = 400) => `font:${w} ${s * k}px/${l * k}px var(--sans)`;
+  const wide = k > 1.5;
+  return `<div class="scr"></div><div class="note2" style="bottom:250px"><div class="gr" style="height:28px"></div><div class="fx"><span class="acx">${ic('marked', 22 * Math.min(k, 1.4))}</span><span class="g1" style="${f(18, 24, 600)}">${wide ? 'Page 265' : 'Bookmark · p. 265'}</span><span class="i48">${ic('close', 24)}</span></div>${wide ? '' : `<div class="f2 ell" style="${f(14, 20)};padding-bottom:10px">When the promise is kept, people jump around…</div>`}${two ? `<div class="f2" style="${f(12, 16)};padding-bottom:4px">Name</div><div class="inp" style="border-color:var(--cl);margin-bottom:10px">Rule for the talk</div><div class="f2" style="${f(12, 16)};padding-bottom:4px">Note</div>` : ''}<div class="fldn" style="${f(16, 24)}">${t}<i class="cur2"></i></div><div class="fx" style="justify-content:space-between;padding-top:12px;flex-wrap:wrap"><span class="err" style="${f(14, 20, 500)}">Remove bookmark</span><span class="bn" style="height:auto;min-height:40px;padding:${wide ? 4 : 8}px 24px;${f(14, 24, 500)};${wide ? 'margin-left:auto' : ''}">Done</span></div></div>${kb}`;
+};
+
+/* ===== frames ===== */
+const desk = (w, h, body, cap, o = {}) => ({ k: 'd', w, h, body, cap, ...o });
+const phone = (body, cap, o = {}) => ({ k: 'p', w: 412, h: 915, body, cap, ...o });
+const EMPTY = { [CUR]: 'empty' }, SAVED = { [CUR]: 'on' }, NOTEDS = { [CUR]: 'noted' };
+
+const both = (f) => [f('light'), f('dark')];
+const MOUSE = (x, y) => `<svg viewBox="0 0 12 19" width="15" height="24" style="position:absolute;left:${x}px;top:${y}px;z-index:6" aria-hidden="true"><path d="M1 1v14l3.6-3.4L7 17.6l2.6-1.1-2.4-5.8H12z" fill="#111" stroke="#fff" stroke-width="1.2"/></svg>`;
+
+const GROUPS = [
+{ id: 'ALL', n: 'All together', intro: 'The reader while it plays, with <b>every suggestion</b> in place. New are: the thin strip at the top with “Library” and the gear, and one small sign beside the sentence that is being read. Nothing else is on the screen by itself.',
+  s: [
+    desk(1240, 800, reader(1240, { rail: true, signs: EMPTY, railWith: { marks: MARKS } }), 'Wide window with the chapter list, light. The sign is empty: this sentence is not saved.', { th: 'light', z: .62 }),
+    desk(1240, 800, reader(1240, { rail: true, signs: { '3.0': 'on', ...NOTEDS }, railWith: { marks: [...MARKS, MINE] } }), 'The same in dark. This sentence is saved and has a note: the sign is filled and has two lines.', { th: 'dark', z: .62 }),
+    desk(1240, 700, reader(1240, { signs: EMPTY, strip: { ch: true } }), 'Chapter list closed. The small “Chapters” tab, which is at the top left today, moves into the strip.', { th: 'light', z: .62 }),
+    desk(480, 800, reader(480, { signs: EMPTY }), 'Narrow window. The text leaves a small free edge on the right for the sign.', { th: 'light', z: .66 }),
+    desk(480, 800, reader(480, { signs: SAVED }), 'Narrow, dark, saved.', { th: 'dark', z: .66 }),
+    desk(900, 640, reader(900, { signs: EMPTY, size: 38 }), 'Letters at 200 %.', { th: 'light', z: .66 }),
+    desk(480, 800, reader(480, { signs: SAVED, size: 38 }), 'Narrow and letters at 200 %.', { th: 'light', z: .66 }),
+    phone(sbar() + pdoc({ signs: { '4.0': 'on' } }) + ppill(), 'Phone: the reader stays as it is. Saved sentences have their mark at the left.', { th: 'light' }),
+    phone(listen({ kind: 'noted' }), 'Phone, Listen view: the same button as today. It shows that this sentence has a note.', { th: 'dark' }) ] },
+
+{ id: 'B1', n: 'Back to the library', intro: 'Today the only button for this is “Open another PDF…”, deep in the ⋯ panel. It leads to the library, but its name doesn’t say so. That is why you had to use the right mouse button.',
+  choices: [
+  { id: 'B1.1', n: 'How the back button looks', opts: [
+    { r: 1, t: 'Arrow with the word “Library”', d: 'The word says where you go.', why: 'After a jump, the reader also offers “Back to p. 37” with an arrow. With the word, nobody mixes up the two.',
+      s: both((th) => desk(900, 420, reader(900, { signs: EMPTY, strip: { neu: 'l' } }), th === 'light' ? 'Light' : 'Dark', { th })) },
+    { t: 'Arrow alone', d: 'A little calmer. But an arrow alone can mean “library” or “the page before”, and you have to try it.', why: '',
+      s: [desk(900, 420, reader(900, { signs: EMPTY, strip: { lib: '', neu: 'l' } }), 'Computer')] }] },
+  { id: 'B1.2', n: 'Where it is while the text moves', opts: [
+    { r: 1, t: 'In a thin strip that belongs to it', d: 'The strip has the colour of the page and no line, and the text fades out just below it. It is as high as one button. The button never moves: not when you scroll, not when the chapter list is open (the list begins under the strip).', why: 'It is always there and can’t cover text, at any window width and any letter size.',
+      s: [desk(1240, 640, reader(1240, { rail: true, signs: EMPTY, strip: { neu: 'l' } }), 'Chapter list open', { z: .62 }), desk(1240, 640, reader(1240, { signs: EMPTY, strip: { ch: true, neu: 'lc' } }), 'Chapter list closed: “Chapters” stands beside “Library”', { z: .62 }), desk(480, 640, reader(480, { signs: EMPTY, strip: { neu: 'l' } }), 'Narrow window'), desk(900, 560, reader(900, { signs: EMPTY, size: 38, strip: { neu: 'l' } }), 'Letters at 200 %')] },
+    { t: 'Floating beside the text', d: 'A round button in the empty edge; the text goes up to the top of the window. Good in a wide window. In a narrow one, or with large letters, there is no empty edge, and the button stands on the text.', why: '',
+      s: [desk(900, 480, text(900, { signs: EMPTY }) + `<span class="ib flo new" style="left:14px;top:14px">${ic('back', 18)}</span>` + pill({ W: 900 }), 'Wide enough'), desk(480, 640, text(480, { signs: EMPTY }) + `<span class="ib flo new" style="left:8px;top:8px">${ic('back', 18)}</span>` + pill({ W: 480 }), 'Narrow: it covers words'), desk(1240, 480, text(1240, { rail: true, signs: EMPTY }) + rail({ top: 0, head: `<div class="hd" style="padding-left:6px"><span class="ib sm new">${ic('back', 16)}</span><span class="g1 ell" style="padding-left:6px">The Long Book</span><span class="ib sm plain">${ic('loc', 17)}</span><span class="ib sm plain">${ic('close', 17)}</span></div>` }) + pill({ W: 1240, list: false }), 'Chapter list open: the button moves into the list', { z: .62 })] },
+    { t: 'A strip that hides while you read', d: 'It goes away while the book plays and comes back when you move the mouse. The calmest screen, but the button is not always there, and you asked for that.', why: '',
+      s: [desk(900, 420, text(900, { signs: EMPTY }) + pill({ W: 900 }), 'While it plays: no button'), desk(900, 420, reader(900, { signs: EMPTY, strip: { neu: 'lg' } }), 'After the mouse moved')] }] }] },
+
+{ id: 'B2', n: 'Settings', intro: 'In the library, “Settings” is at the top right today and stays there. The question is where it goes inside a book. The gear’s name appears when you point at it, with its key: <kbd>Ctrl</kbd> <kbd>,</kbd>.',
+  choices: [
+  { id: 'B2.1', n: 'Settings inside a book', opts: [
+    { r: 1, t: 'Top right, in the same strip', d: 'A gear without a word. The library keeps “Settings” with the word in the same corner.', why: 'It is in the same corner on both screens, and that corner is always free.',
+      s: [desk(900, 420, reader(900, { signs: EMPTY, strip: { neu: 'g' } }), 'In a book'), desk(900, 520, library, 'In the library, as today'), desk(480, 480, reader(480, { signs: EMPTY, strip: { neu: 'g' } }), 'Narrow, dark', { th: 'dark' })] },
+    { t: 'Bottom left', d: 'That corner is not free: the end of the chapter list is there, and in very wide windows also the messages (“Audiobook ready”). In a narrow window the player fills the whole bottom, so the gear would have to stand on the text above it.', why: '',
+      s: [desk(1240, 560, reader(1240, { rail: true, signs: EMPTY, strip: { gear: false }, over: `<span class="ib flo new" style="left:14px;bottom:14px">${ic('gear', 19)}</span>` }), 'With the chapter list: it covers a chapter', { z: .62 }), desk(480, 640, reader(480, { signs: EMPTY, strip: { gear: false }, over: `<span class="ib flo new" style="left:16px;bottom:84px">${ic('gear', 19)}</span>` }), 'Narrow: above the player, on the text')] }] },
+  { id: 'B2.2', n: '“Open another PDF…” and “Settings…” in the ⋯ panel', opts: [
+    { r: 1, t: 'Both go away', d: '“Library” and the gear do the same things, and they are always visible. In the library, “Open PDF…” is the first thing you see.', why: 'Each thing has one place, and the panel gets shorter.',
+      s: [desk(400, 560, pop(false) + pill({ W: 400, st: '', list: false }).replace('pl nar', 'pl').replace('<span class="st"></span>', '<span class="st">Ch. 7 · p. 265</span>'), 'The ⋯ panel without them', { z: .86 })] },
+    { t: 'Both stay', d: 'Nothing changes for people who know the panel. But the same two things are then in two places.', why: '',
+      s: [desk(400, 610, pop(true) + pill({ W: 400, st: '', list: false }).replace('pl nar', 'pl').replace('<span class="st"></span>', '<span class="st">Ch. 7 · p. 265</span>'), 'The ⋯ panel as today', { z: .86 })] }] }] },
+
+{ id: 'B3', n: 'The bookmark sign beside the sentence', intro: 'A small sign stands beside the sentence that is being read and moves along with it. <b>Empty</b>: not saved. <b>Filled</b>: saved. One press saves the sentence. The key <kbd>B</kbd> and the Bookmark button in the ⋯ panel do the same as the sign.',
+  choices: [
+  { id: 'B3.1', n: 'Where the sign stands (computer)', opts: [
+    { r: 1, t: 'In the free edge on the right', d: 'Level with the line where the sentence begins. Saved sentences have their mark in this place already, so an empty sign simply becomes a filled one.', why: 'The text never moves, and the sign is always in the same column, close to the words.',
+      s: [desk(900, 480, reader(900, { signs: { '3.0': 'on', ...EMPTY }, neu: CUR }), 'Not saved. The heading above it is saved.'), desk(900, 480, reader(900, { signs: { '3.0': 'on', ...SAVED }, neu: CUR }), 'After one press', { th: 'dark' }),
+          desk(900, 480, reader(900, { signs: { '10.0': 'on', '10.1': 'empty' }, cur: '10.1', two: '10.1', neu: '10.1', at: .5 }), 'Two sentences begin in the same line: the two signs stand side by side'), desk(900, 480, reader(900, { signs: { '8.1': 'empty' }, cur: '8.1', neu: '8.1', at: .5 }), 'In a list'),
+          desk(480, 640, reader(480, { signs: EMPTY, neu: CUR }), 'Narrow window: the text gives up a little width once, and never moves again'), desk(900, 520, reader(900, { signs: EMPTY, neu: CUR, size: 38 }), 'Letters at 200 %')] },
+    { t: 'On the left, beside the page number', d: 'Close to where a sentence can begin. But the page numbers are there, and where a page begins, both want the same spot.', why: '',
+      s: [desk(900, 480, reader(900, { signs: { '5.0': 'empty' }, cur: '5.0', left: true, neu: '5.0' }), 'Computer')] },
+    { t: 'In the text, before the first word', d: 'As near as it can be. But the sign needs room in the line: with every new sentence the words jump a little, all day long.', why: '',
+      s: [desk(900, 480, reader(900, { signs: EMPTY, inline: true, neu: CUR }), 'Computer')] }] },
+  { id: 'B3.2', n: 'When you point at another sentence (computer)', opts: [
+    { r: 1, t: 'Nothing appears', d: 'Only the sentence being read has an empty sign. For another place: press the sentence, then the sign. Marks that are already saved can always be pressed, and show their note.', why: 'It is what you asked for, and nothing flickers when the mouse moves over the text.',
+      s: [desk(900, 480, reader(900, { signs: EMPTY, over: MOUSE(520, 358) }), 'The mouse is on the next paragraph: nothing changes')] },
+    { t: 'A second empty sign appears there', d: 'You can save a place without listening there. This is close to an idea you did not pick last time for the computer. Signs would come and go under the mouse all the time.', why: '',
+      s: [desk(900, 480, reader(900, { signs: { ...EMPTY, '5.0': 'empty' }, neu: '5.0', over: MOUSE(520, 358) }), 'The mouse is on the next paragraph')] }] },
+  { id: 'B3.3', n: 'The same sign on the phone', opts: [
+    { r: 1, t: 'No: the phone keeps its two ways', d: 'The Listen view has its Bookmark button, always visible. In the text you hold a sentence. Saved sentences keep their small mark at the left.', why: 'A finger needs a much larger spot than a mouse, and there is no room for it beside the text. A press a little too far left or right would jump in the book.',
+      s: [phone(listen({ neu: 'new' }), 'The Listen view, as today'), phone(sbar() + pdoc({ signs: { '4.0': 'on' }, held: '5.1' }) + `<div class="menu" style="left:70px;top:592px"><div>${ic('mark', 22)}Bookmark this sentence</div><div>${ic('play', 22)}Play from here</div></div>` + ppill(), 'Holding a sentence, as today')] },
+    { t: 'Yes, at the right', d: 'One press while you read along. But the text gets narrower on every page (about one word in each line), also for people who never use bookmarks.', why: '',
+      s: [phone(sbar() + pdoc({ signs: EMPTY, wide: true, neu: CUR }) + ppill(), 'The sign, with room for a finger')] }] }] },
+
+{ id: 'B4', n: 'Notes', intro: 'A bookmark can have a note of up to 1,000 characters, with line breaks. Notes stay on your device. They are only in the backup file you save yourself.',
+  choices: [
+  { id: 'B4.1', n: 'How you write a note', opts: [
+    { r: 1, t: 'Press the filled sign again', d: 'The first press only saves, and reading goes on. For a few seconds a small message offers “Add a note” and “Undo”. Later, press the filled sign (or <kbd>B</kbd>) again: a small card opens under the sentence. “Remove bookmark” is there too. So a second press never deletes anything.', why: 'Saving stays one press, a note is one more, and no note is lost by a wrong press.',
+      s: [desk(900, 480, reader(900, { signs: SAVED, over: msg(900, 'Bookmarked', ['Add a note', 'Undo']) }), '1. Just after the first press'), desk(900, 520, reader(900, { signs: SAVED, at: .3, over: writeCard(), pill: { play: 'play', st: PAUSED } }), '2. The card, after a second press or “Add a note”'), desk(480, 640, reader(480, { signs: SAVED, at: .3, over: writeCard(NOTE), pill: { play: 'play', st: 'Paused · Ch. 7 · p. 265' } }), 'Narrow, dark', { th: 'dark' }),
+          phone(listen({ kind: 'marked', over: `<div style="position:absolute;left:0;right:0;top:534px;height:48px">${pmsg('Bookmarked', ['Add a note', 'Undo'], 0)}</div>` }), 'Phone, after the first press'), phone(listen({ kind: 'marked' }) + pnote(), 'Phone, writing'), phone(listen({ kind: 'marked' }) + pnote({ k: 2, t: 'Use this in the talk' }), 'Phone, letters at 200 %')] },
+    { t: 'Ask right after every bookmark', d: 'The card opens after each press. Good if every bookmark gets a note. If not, you close a card each time, and reading stops each time.', why: '',
+      s: [desk(900, 520, reader(900, { signs: SAVED, neu: CUR, at: .3, over: writeCard(), pill: { play: 'play', st: PAUSED } }), 'After the first press')] },
+    { t: 'Only in the bookmark list', d: 'The sign just switches on and off. A note is written in the list, in the menu of a bookmark. Simple, but far from the sentence, and a second press deletes the bookmark with its note.', why: '',
+      s: [desk(1240, 560, reader(1240, { rail: true, signs: SAVED, railWith: { marks: [...MARKS, { ...MINE, ic: 'marked', t: 'When the promise is kept, people jump…', sub: '' }] }, over: `<div class="menu new" style="left:104px;top:318px;min-width:150px"><div class="hv">${ic('edit', 17)}Note…</div><div class="err">${ic('bin', 17)}Delete</div></div>` }), 'The menu in the list', { z: .62 })] }] },
+  { id: 'B4.2', n: 'Where you read a note again', opts: [
+    { r: 1, t: 'At the sign, and in the bookmark list', d: 'A sign with a note has two lines in it. Press it to read the note; “Edit” changes it. In the list, the note comes first and the words of the sentence stand under it. The search field finds words in your notes too.', why: 'The text stays free, and the list becomes your overview of the book.',
+      s: [desk(900, 520, reader(900, { signs: NOTEDS, neu: CUR, at: .3, over: readCard }), 'Reading a note. The book keeps playing.', { th: 'dark' }), desk(272, 520, rail({ marks: [...MARKS, MINE], top: 0, neu: 'm' }), 'The list on the computer', { z: .86 }), desk(620, 130, pill({ W: 760 }).replace('left:380px', 'left:310px').replace('· Long Documents ', '') + msg(620, 'Bookmark deleted', ['Undo']).replace(ic('marked', 16), ic('bin', 16)).replace('bottom:82px', 'bottom:80px'), 'After deleting. After a change it says “Note saved · Undo”.'),
+          phone(sbar() + pdoc() + chapSheet('new'), 'The list on the phone'), phone(sbar() + pdoc({ signs: { '5.1': 'noted' }, held: '5.1', at: .4 }) + `<div class="menu" style="left:70px;top:592px"><div class="new">${ic('noted', 22)}Note…</div><div>${ic('bin', 22)}Remove bookmark</div><div>${ic('play', 22)}Play from here</div></div>` + ppill(), 'Phone: holding a sentence that has a note')] },
+    { t: 'Always written beside the text', d: 'You see it without a press. It works only in wide windows, and that place is already promised to the margin notes of the PDF itself, which come after this release.', why: '',
+      s: [desk(1240, 560, reader(1240, { signs: NOTEDS, strip: { ch: true }, over: `<div class="new" data-beside style="position:absolute;left:984px;width:220px;font:13px/1.5 var(--sans);color:var(--fg2);z-index:3">${NOTE2.replace('\n', '<br>')}</div>` }), 'Wide window', { z: .62 })] },
+    { t: 'In the text, under its paragraph', d: 'Works at every width. But your words stand between the author’s words, and the text gets longer.', why: '',
+      s: [desk(900, 480, reader(900, { signs: NOTEDS, under: `<div class="new" style="font:14px/1.5 var(--sans);border-left:3px solid var(--ac);background:var(--bg2);padding:8px 12px;margin:0 0 19px;border-radius:0 6px 6px 0">${NOTE}</div>` }), 'Computer')] }] },
+  { id: 'B4.3', n: 'The bookmark’s name (exists already) and the new note', opts: [
+    { r: 1, t: 'One field: the note', d: '“Name…” becomes “Note…”. A short note works as a name: it stands in the list in bold. A long note shows its first two lines there. Names you gave in the test version become notes.', why: 'One thing to fill in, and you never have to think about which text belongs where.',
+      s: [desk(272, 420, rail({ marks: [...MARKS, MINE], top: 0 }), 'A short note works as a name', { z: .86 }), desk(900, 480, reader(900, { signs: NOTEDS, at: .3, over: writeCard(NOTE), pill: { play: 'play', st: PAUSED } }), 'The card with its one field')] },
+    { t: 'Two fields: a name and a note', d: 'The name for the list, the note for more. Clearer for long notes. But for “Rule for error texts”, which of the two is right?', why: '',
+      s: [desk(900, 520, reader(900, { signs: NOTEDS, at: .22, over: card(`${cardTop()}<div><div class="sm">Name</div><span class="sel" style="padding:7px 10px;font-size:15px">Rule for the talk</span></div><div><div class="sm">Note</div><div class="ta act">${NOTE}<i class="cur2"></i></div></div>${cardFoot(done)}`, '', 'new'), pill: { play: 'play', st: PAUSED } }), 'Computer'), phone(listen({ kind: 'marked' }) + pnote({ two: true }), 'Phone: little room is left above the keyboard')] }] },
+  { id: 'B4.4', n: 'While you write a note', opts: [
+    { r: 1, t: 'Reading waits, then goes on by itself', d: 'It waits as soon as you can type, and goes on when the card closes. If it was paused before, it stays paused. Only looking at a note does not stop it.', why: 'You can’t write and listen at the same time, and you miss nothing.',
+      s: [desk(900, 480, reader(900, { signs: SAVED, at: .3, over: writeCard(NOTE), pill: { play: 'play', st: PAUSED } }), 'The sentence and the card stay where they are')] },
+    { t: 'Reading goes on', d: 'No silence. But after a note of one minute the book is some ten sentences further, and the page has moved away under the card.', why: '',
+      s: [desk(900, 480, reader(900, { cur: '10.0', at: .55, signs: { '10.0': 'empty' }, pill: { st: 'Ch. 7 · Long Documents · p. 266' }, over: `<div class="nc" style="left:480px;width:318px;top:70px">${cardTop()}<div class="ta act">${NOTE}<i class="cur2"></i></div>${cardFoot(done)}</div>` }), 'The card is still open; its sentence is no longer on the screen')] }] }] },
+];
+
+/* ===== build the page ===== */
+const LET = ['A', 'B', 'C'];
+const CHOICES = GROUPS.flatMap((g) => g.choices || []);
+const recommended = (c) => c.opts.findIndex((o) => o.r);
+const plain = (s) => s.replace(/<[^>]+>/g, '').replace(/"/g, '');
+let theme = 'light';
+const shots = [];
+const shotHtml = (s, all) => {
+  const at = shots.push(s) - 1;
+  const inner = `<div class="s ${s.k}${all ? ' all' : ''} ${s.th || theme}" data-th="${s.th || ''}" style="width:${s.w}px;height:${s.h}px">${s.body}</div>`;
+  return `<figure class="shot"><div class="win" data-at="${at}"><div class="z" aria-hidden="true">${s.k === 'p' ? `<div class="phb">${inner}</div>` : inner}</div><button class="big" type="button" data-look="${at}" aria-label="Show larger: ${plain(s.cap)}"></button></div><figcaption>${s.cap}</figcaption></figure>`;
+};
+const shotsHtml = (list, all) => `<div class="shots">${list.map((s) => shotHtml(s, all)).join('')}</div>`;
+const optHtml = (c, o, i) => `<div class="opt${o.r ? ' rec' : ''}"><h3><span>${c.id} ${LET[i]} · ${o.t}</span>${o.r ? '<span class="badge">Recommended</span>' : ''}</h3><p>${o.d}</p>${o.why ? `<p><b>Why:</b> ${o.why}</p>` : ''}${shotsHtml(o.s)}</div>`;
+document.getElementById('features').innerHTML = GROUPS.map((g) => `<section id="${g.id}"><h2>${g.choices ? `${g.id} · ` : ''}${g.n}</h2><p class="lead">${g.intro}</p>${g.s ? shotsHtml(g.s, true) : ''}${(g.choices || []).map((c) => `<div id="${c.id}"><h3 class="ch">${c.id} · ${c.n}</h3><div class="opts">${c.opts.map((o, i) => optHtml(c, o, i)).join('')}</div></div>`).join('')}</section>`).join('');
+
+const rows = document.getElementById('rows');
+rows.innerHTML = CHOICES.map((c) => `<tr><td><a href="#${c.id}">${c.id}</a></td><td>${c.n}</td><td>${c.opts.map((o, i) => `<label><input type="radio" name="${c.id}" value="${i}"${o.r ? ' checked' : ''}><b>${LET[i]}</b> ${o.t}</label>`).join('')}</td><td><b>${LET[recommended(c)]}</b> <span class="why">${c.opts[recommended(c)].why}</span></td></tr>`).join('');
+const out = document.getElementById('out');
+const answer = () => {
+  const changed = CHOICES.map((c) => [c, Number(rows.querySelector(`input[name="${c.id}"]:checked`).value)]).filter(([c, i]) => !c.opts[i].r).map(([c, i]) => `${c.id} ${LET[i]}`);
+  out.textContent = changed.length ? `All recommended, but ${changed.join(', ')}` : 'All recommended';
+};
+rows.addEventListener('change', answer);
+answer();
+document.getElementById('copy').addEventListener('click', async (e) => {
+  try { await navigator.clipboard.writeText(out.textContent); e.target.textContent = 'Copied'; } catch { getSelection().selectAllChildren(out); e.target.textContent = 'Selected: press Ctrl+C'; }
+});
+
+/* Before the pictures are made smaller: the sentence being read goes to its height in the window, as in the app, and a card goes under it. */
+document.querySelectorAll('.s').forEach((s) => {
+  const art = s.querySelector('[data-center]'), mark = art?.querySelector('.cu');
+  if (!mark) return;
+  const top = (el) => el.getBoundingClientRect().top - s.getBoundingClientRect().top;
+  const first = mark.getClientRects()[0];
+  art.style.top = `${Math.round(s.clientHeight * art.dataset.center - (first.top - art.getBoundingClientRect().top))}px`;
+  const under = s.querySelector('[data-under]'), beside = s.querySelector('[data-beside]');
+  if (beside) beside.style.top = `${Math.round(top(mark))}px`;
+  if (!under) return;
+  const text = art.getBoundingClientRect(), right = text.right - s.getBoundingClientRect().left;
+  const narrow = s.clientWidth <= 720, width = narrow ? right - 16 : 330;
+  Object.assign(under.style, { width: `${width}px`, left: `${narrow ? 16 : right - width}px`, top: `${Math.round(top(mark) + mark.getBoundingClientRect().height + 8)}px` });
+});
+
+/* pictures fit the page: never wider than it, and at a calm size */
+const fit = () => document.querySelectorAll('.win').forEach((win) => {
+  const s = shots[win.dataset.at];
+  const outer = s.k === 'p' ? [s.w + 20, s.h + 20] : [s.w, s.h];
+  const room = win.closest('.shots').clientWidth;
+  const z = Math.min(s.z || (s.k === 'p' ? .64 : .72), room / outer[0]);
+  win.firstElementChild.style.zoom = z;
+  win.style.width = `${Math.ceil(outer[0] * z)}px`;
+  win.style.height = `${Math.ceil(outer[1] * z)}px`;
+  win.parentElement.style.width = win.style.width;
+});
+addEventListener('resize', fit);
+fit();
+document.querySelectorAll('[data-set]').forEach((b) => b.addEventListener('click', () => {
+  theme = b.dataset.set;
+  document.querySelectorAll('[data-set]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+  document.querySelectorAll('.s[data-th=""]').forEach((s) => s.classList.toggle('dark', theme === 'dark'));
+}));
+const look = document.getElementById('look');
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-look]');
+  if (!b) return;
+  look.querySelector('.in').replaceChildren(b.previousElementSibling.firstElementChild.cloneNode(true));
+  look.showModal();
+  look.scrollTo(0, 0);
+});
+look.addEventListener('click', (e) => { if (e.target.closest('.x') || !e.target.closest('.s')) look.close(); });
+</script>
+</body>
+</html>

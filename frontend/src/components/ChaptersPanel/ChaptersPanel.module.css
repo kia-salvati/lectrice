@@ -61,5 +61,23 @@
 .part .title { font-size: .72rem; letter-spacing: .04em; text-transform: uppercase; color: var(--fg2); padding: .2rem .25rem; }
 .part.current .title { color: var(--fg); }
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.group { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin: .5rem 0 .15rem; padding: 0 .4rem 0 .55rem; color: var(--fg2); font-size: .72rem; font-weight: 400; letter-spacing: .04em; text-transform: uppercase; }
+.group button { padding: .15rem .25rem; border: 0; background: none; color: var(--accent); font-size: .78rem; letter-spacing: 0; text-transform: none; cursor: pointer; }
 .empty { margin: 0; padding: 1rem; line-height: 1.5; }
 .noMatch { margin: 0; padding: 1rem; color: var(--fg2); }
+.backLine {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  width: 100%;
+  margin-bottom: .4rem;
+  padding: .5rem .4rem .5rem .55rem;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.backLine:hover { background: var(--row-hover); }
+.backLine svg { flex: none; color: var(--fg2); }
+.backPage { margin-left: auto; color: var(--fg2); font-size: .8rem; white-space: nowrap; }

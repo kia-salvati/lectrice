@@ -2,8 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { ClientError } from '../src/api/errors.ts';
 import { toApiError } from '../src/api/errorResponse.ts';
 import { CLIENT_ERROR_NAMES, ERROR_CODES } from '../src/config/errorRegistry.ts';
+import { openProblem } from '../src/pages/ReaderPage/openProblem.ts';
 import { hasDesktopErrorName } from '../src/desktop/commands/errors.ts';
 import { toDesktopError } from '../src/desktop/commands/wire.ts';
 
@@ -47,6 +49,24 @@ test('a server error keeps its name, code, message and status', async () => {
   assert.equal(error.code, 1010);
   assert.equal(error.message, 'This PDF is too long or too complex to open.');
   assert.equal(error.status, 422);
+});
+
+test('a book that can not be opened says what happened, that its PDF repairs it, and what is kept', async () => {
+  const problemOf = async (name: string, code: number) => openProblem(await toApiError(jsonResponse(500, { error: { name, code, message: 'Something went wrong saving data.' } })));
+  const damaged = await problemOf('DocumentDamaged', ERROR_CODES.DocumentDamaged);
+  assert.match(`${damaged.title}. ${damaged.text}`, /damaged.*Add its PDF again to repair it.*place, bookmarks/);
+  assert.equal(damaged.canRetry, false, 'another try can not help');
+  const older = await problemOf('StorageFailed', ERROR_CODES.StorageFailed);
+  assert.match(older.text, /Try again.*Add its PDF again to repair it/, 'a core without the name');
+  assert.doesNotMatch(older.text, /saving data/);
+  assert.equal(older.canRetry, true);
+  assert.deepEqual([openProblem(new ClientError('NetworkError')).canRetry, openProblem(null).canRetry], [true, true]);
+});
+
+test('a refusal for lack of room keeps its sizes', async () => {
+  const body = { name: 'StorageFull', code: 4004, message: "There isn't enough free space." };
+  assert.deepEqual((await toApiError(jsonResponse(507, { error: { ...body, neededBytes: 200, freeBytes: 30 } }))).diskSpace, { neededBytes: 200, freeBytes: 30 });
+  assert.equal((await toApiError(jsonResponse(507, { error: body }))).diskSpace, null);
 });
 
 test('an error name this build does not know keeps the server message and code', async () => {

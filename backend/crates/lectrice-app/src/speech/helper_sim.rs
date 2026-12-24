@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use lectrice_domain::{
     AppError, AppResult, AudioCache, AudioKey, AudioRetention, Block, BlockKind, Document, DocumentId, ErrorName, HelperEngine, HelperEvent, HelperEvents,
-    HelperItem, HelperState, Sentence, SentenceId, SpeechHelper, VoiceId,
+    HelperItem, HelperState, ReadAloud, Sentence, SentenceId, SpeechHelper, VoiceId,
 };
 
 use super::fakes::{CountingEncoder, ENGINE_ID, GatedEngine, ListedReader, MemoryCache, SAMPLE_RATE};
@@ -291,6 +291,7 @@ fn book(sentence_chars: usize) -> Document {
             text: None,
             sentences: vec![Sentence { id: SentenceId(id), text: format!("{id:04}{}.", "a".repeat(sentence_chars - 5)), page_index: 1, speech_text: None }],
             cue: None,
+            image: None,
         })
         .collect();
     Document {
@@ -325,7 +326,7 @@ impl World {
         });
         fill.start().unwrap();
         helper.emit(HelperEvent::State(HelperState::Connecting));
-        let order: Vec<SentenceId> = playable_in_order(&document, false).into_iter().map(|(_, sentence)| sentence.id).collect();
+        let order: Vec<SentenceId> = playable_in_order(&document, ReadAloud::default()).into_iter().map(|(_, sentence)| sentence.id).collect();
         let keys = order
             .iter()
             .map(|sentence_id| AudioKey {
@@ -396,7 +397,7 @@ impl World {
 
     /// What every audio request does: the helper (and the paused local read-ahead) follow the listener.
     fn request(&mut self, index: usize) {
-        self.fill.follow(ListenerPosition { document: &self.document, key: self.key(index), rate: self.scenario.rate, read_skipped: false });
+        self.fill.follow(ListenerPosition { document: &self.document, key: self.key(index), rate: self.scenario.rate, read_aloud: ReadAloud::default() });
     }
 
     fn ask_urgently(&self, index: usize) {

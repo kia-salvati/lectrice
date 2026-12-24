@@ -38,8 +38,9 @@ fn labelled(block: &CleanedBlock, body: &str) -> String {
         BlockKind::Paragraph if all_silent => format!("[SHOWN, NOT SPOKEN] {body}"),
         BlockKind::Paragraph => body.to_string(),
         BlockKind::ListItem => format!("• {body}"),
-        BlockKind::Note if all_silent => format!("[FOOTNOTE — not spoken] {body}"),
+        BlockKind::Footnote => format!("[FOOTNOTE — spoken only on request] {body}"),
         BlockKind::Note => format!("[NOTE] {body}"),
+        BlockKind::Figure => "[FIGURE]".to_string(),
         BlockKind::Caption => format!("[CAPTION — not spoken] {body}"),
         BlockKind::Code | BlockKind::Table => {
             let name = if block.kind == BlockKind::Code { "CODE" } else { "TABLE" };

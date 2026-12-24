@@ -1,0 +1,6 @@
+.section { display: grid; gap: .5rem; }
+.head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+.title { margin: 0; font-size: .875rem; font-weight: 400; }
+.open { font-weight: 600; }
+.body { display: grid; gap: .5rem; }
+.body p { margin: 0; }

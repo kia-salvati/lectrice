@@ -68,8 +68,17 @@ error_registry! {
     RequestCancelled        => (1008, 499, true,  "The request was cancelled."),
     RequestForbidden        => (1009, 403, true,  "This request didn't come from the Lectrice page."),
     PdfTooComplex           => (1010, 422, true,  "This PDF is too long or too complex to open."),
+    // The separate process that reads PDFs died, ran out of its memory or time, or answered nonsense.
+    PdfReadFailed           => (1011, 422, true,  "This PDF could not be read safely."),
+    PdfReaderMissing        => (1012, 503, true,  "Lectrice's PDF reader is missing. Reinstall Lectrice."),
+    NotEnoughMemory         => (1013, 503, true,  "There isn't enough free memory to open this PDF."),
     DocumentNotFound        => (1101, 404, true,  "Document not found."),
     SentenceNotFound        => (1102, 404, true,  "Sentence not found."),
+    ImageNotFound           => (1103, 404, true,  "Image not found."),
+    PageNotFound            => (1104, 404, true,  "Page not found."),
+    TooManyBookmarks        => (1105, 409, true,  "This book has 500 bookmarks, the most Lectrice keeps."),
+    // Not a disk that fails: what is there can't be understood, or a part of the book is gone.
+    DocumentDamaged         => (1106, 409, true,  "This book's saved data is damaged. Add its PDF again to repair it."),
     VoiceUnknown            => (2001, 400, true,  "Unknown voice."),
     SpeechEngineUnavailable => (2002, 503, true,  "The speech engine isn't available."),
     SpeechSynthesisFailed   => (2003, 500, false, "Speech generation failed."),
@@ -86,6 +95,8 @@ error_registry! {
     StorageFull             => (4004, 507, true,  "There isn't enough free space."),
     ExportPaused            => (4005, 409, true,  "Export paused; it will continue later."),
     FileUnreadable          => (4006, 422, true,  "This file couldn't be opened."),
+    BackupInvalid           => (4101, 422, true,  "This isn't a Lectrice backup."),
+    BackupTooNew            => (4102, 422, true,  "This backup was made by a newer Lectrice. Update this app first."),
     HelperNotPaired         => (5001, 409, true,  "This phone isn't paired with the computer any more."),
     HelperPairingFailed     => (5002, 422, true,  "Pairing with the computer didn't work."),
     HelperUnreachable       => (5003, 503, true,  "The computer isn't reachable."),
@@ -111,13 +122,33 @@ pub struct AppError {
     names: Vec<ErrorName>,
     detail: Option<String>,
     source: Option<BoxedSource>,
+    disk_space: Option<DiskSpace>,
+}
+
+/// What a piece of work needs on its drive, and what is free there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskSpace {
+    pub needed_bytes: u64,
+    pub free_bytes: u64,
+}
+
+impl DiskSpace {
+    pub const fn fits(self) -> bool {
+        self.needed_bytes <= self.free_bytes
+    }
 }
 
 pub type AppResult<T> = Result<T, AppError>;
 
 impl AppError {
     pub fn new(name: ErrorName) -> Self {
-        Self { names: vec![name], detail: None, source: None }
+        Self { names: vec![name], detail: None, source: None, disk_space: None }
+    }
+
+    /// `StorageFull` before any work started, with the numbers clients may show.
+    pub fn no_room(space: DiskSpace) -> Self {
+        Self { disk_space: Some(space), ..Self::new(ErrorName::StorageFull) }
     }
 
     /// Raises another name alongside the first; the first stays the primary one.
@@ -148,6 +179,10 @@ impl AppError {
 
     pub fn detail(&self) -> Option<&str> {
         self.detail.as_deref()
+    }
+
+    pub fn disk_space(&self) -> Option<DiskSpace> {
+        self.disk_space
     }
 
     pub fn is(&self, name: ErrorName) -> bool {
@@ -186,8 +221,9 @@ mod tests {
     /// Spec §8, plus `RequestInvalid` (B4), `RouteNotFound`, `MethodNotAllowed`, `RequestCancelled` (B-fixes)
     /// the five device-neutral 4xxx names (Android spec C4), `FileUnreadable` (C26), the three audiobook names
     /// the six helper names 5001–5006, and `RequestForbidden`
-    /// and `PdfTooComplex`.
-    const SPEC_ERROR_COUNT: usize = 37;
+    /// and `PdfTooComplex`, the PDF worker's `PdfReadFailed`, `PdfReaderMissing` and `NotEnoughMemory`, `PageNotFound`,
+    /// `TooManyBookmarks`, `DocumentDamaged`, and the two backup names.
+    const SPEC_ERROR_COUNT: usize = 46;
 
     /// The mirrors in the other apps read the registry from this file's text, one entry per line.
     #[test]

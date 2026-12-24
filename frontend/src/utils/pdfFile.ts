@@ -14,5 +14,9 @@ export const checkPdfFile = (file: FileFacts, maxBytes: number): ClientErrorName
   return null;
 };
 
-/** Every PDF starts with "%PDF-". */
-export const PDF_MAGIC = '%PDF-';
+const PDF_MAGIC = '%PDF-';
+
+/** Some files have stray bytes before the header; readers (and the server) look for it in the first KiB. */
+export const PDF_HEADER_BYTES = 1024;
+
+export const hasPdfHeader = (start: string): boolean => start.includes(PDF_MAGIC);

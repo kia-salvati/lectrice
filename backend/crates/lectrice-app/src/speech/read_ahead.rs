@@ -1,6 +1,7 @@
 //! Read-ahead (spec §4): after every audio request, queue the next sentences at read-ahead priority and
-//! keep the cache window around the listener. One plan per (document, voice); a new position, rate,
-//! `readSkipped` or read-ahead length re-plans and cancels the queued jobs the new plan doesn't need.
+//! keep the cache window around the listener. There is one listener, so there is one plan: a new position, rate,
+//! `readSkipped` or read-ahead length re-plans and cancels the queued jobs the new plan doesn't need, and when the
+//! listener goes on in another book or voice, the queued jobs of the one they left are dropped.
 //! The shell can stop it (per document or everywhere); only the next planning request starts it again.
 
 use std::collections::{HashMap, HashSet};
@@ -8,8 +9,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use lectrice_domain::{
-    AppError, AppResult, AudioCache, AudioEncoder, AudioKey, AudioRetention, Document, DocumentId, DocumentReader, ErrorName, SentenceId, SpeechRequest,
-    VoiceId,
+    AppError, AppResult, AudioCache, AudioEncoder, AudioKey, AudioRetention, Document, DocumentId, DocumentReader, ErrorName, ReadAloud, SentenceId,
+    SpeechRequest,
 };
 use tracing::{info, warn};
 
@@ -19,8 +20,6 @@ use crate::sync::lock;
 use crate::units::{MILLIS_PER_SECOND, SECONDS_PER_MINUTE};
 
 const NAME: &str = "ReadAhead";
-/// Plans kept at once; the least recently used one is dropped (and its jobs cancelled) past this.
-const MAX_PLANS: usize = 4;
 /// What the shell may set while running (spec 19, C14); the phone's governor uses 2.
 const RUNTIME_MINUTES: std::ops::RangeInclusive<u32> = 1..=60;
 
@@ -48,7 +47,7 @@ pub struct ListenerPosition<'a> {
     /// The requested sentence's key (document, cleaner version, engine, voice, sentence).
     pub key: &'a AudioKey,
     pub rate: f32,
-    pub read_skipped: bool,
+    pub read_aloud: ReadAloud,
 }
 
 /// What one call did, for the log and the tests.
@@ -87,8 +86,6 @@ pub struct ReadAhead {
     paused: Mutex<HashSet<DocumentId>>,
 }
 
-type PlanKey = (DocumentId, VoiceId);
-
 #[derive(Default)]
 struct Plans {
     state: Mutex<PlansState>,
@@ -103,31 +100,28 @@ impl Plans {
 
 #[derive(Default)]
 struct PlansState {
-    by_key: HashMap<PlanKey, ActivePlan>,
-    last_tick: u64,
+    active: Option<ActivePlan>,
+    last_token: u64,
 }
 
 impl PlansState {
-    fn tick(&mut self) -> u64 {
-        self.last_tick += 1;
-        self.last_tick
+    fn next_token(&mut self) -> u64 {
+        self.last_token += 1;
+        self.last_token
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 struct Anchor {
-    cleaner_version: u32,
-    engine_id: String,
-    sentence_id: SentenceId,
+    key: AudioKey,
     rate: f32,
-    read_skipped: bool,
+    read_aloud: ReadAloud,
     minutes: u32,
 }
 
 struct ActivePlan {
     anchor: Anchor,
     jobs: HashMap<SentenceId, QueuedJob>,
-    last_used: u64,
 }
 
 struct QueuedJob {
@@ -176,11 +170,12 @@ impl ReadAhead {
         self.plan(&position)
     }
 
-    /// While a helper computer makes this document's audio, the local read-ahead plans nothing and its queued jobs
-    /// are withdrawn (the clip being made is still cached). Returns how many jobs were cancelled.
+    /// While a helper computer makes this document's audio, the local read-ahead plans nothing for it, and what is
+    /// queued, for it or for the book before, is withdrawn (the clip being made is still cached). Returns how many jobs
+    /// were cancelled.
     pub fn pause_for_helper(&self, document_id: &DocumentId) -> usize {
         let newly = self.paused_documents().insert(document_id.clone());
-        let cancelled = self.stop(document_id);
+        let cancelled = self.stop_all();
         if newly {
             info!(service = NAME, doc_id = %document_id, cancelled, "read-ahead paused for the helper");
         }
@@ -218,33 +213,26 @@ impl ReadAhead {
         self.read_ahead_minutes.load(Ordering::SeqCst)
     }
 
-    /// Cancels the queued read-ahead of one document (every voice and engine) and forgets its plans. A clip being
-    /// made finishes and is cached. Returns how many jobs were cancelled.
+    /// Cancels the queued read-ahead of one document and forgets its plan. A clip being made finishes and is cached.
+    /// Returns how many jobs were cancelled.
     pub fn stop(&self, document_id: &DocumentId) -> usize {
-        self.stop_where(|key| key.0 == *document_id)
+        self.stop_if(|anchor| anchor.key.document_id == *document_id)
     }
 
     pub fn stop_all(&self) -> usize {
-        self.stop_where(|_| true)
+        self.stop_if(|_| true)
     }
 
-    fn stop_where(&self, matches: impl Fn(&PlanKey) -> bool) -> usize {
-        let mut state = self.plans.lock();
-        let stopped: Vec<PlanKey> = state.by_key.keys().filter(|key| matches(key)).cloned().collect();
-        let mut cancelled = 0;
-        for key in stopped {
-            if let Some(plan) = state.by_key.remove(&key) {
-                cancelled += plan.jobs.values().filter(|job| job.cancel.cancel_if_queued()).count();
-            }
-        }
-        cancelled
+    fn stop_if(&self, matches: impl Fn(&Anchor) -> bool) -> usize {
+        let stopped = self.plans.lock().active.take_if(|plan| matches(&plan.anchor));
+        stopped.map_or(0, |plan| plan.jobs.values().filter(|job| job.cancel.cancel_if_queued()).count())
     }
 
     /// Estimated 1x audio of the cached sentences right after the position, in playback order (from the cache index).
     pub fn ready_ahead_ms(&self, position: ListenerPosition<'_>) -> u32 {
         let key = position.key;
         let is_cached = |sentence_id| self.retention.contains(&AudioKey { sentence_id, ..key.clone() }).unwrap_or(false);
-        let seconds = ready_ahead_seconds(position.document, key.sentence_id, position.read_skipped, is_cached);
+        let seconds = ready_ahead_seconds(position.document, key.sentence_id, position.read_aloud, is_cached);
         (seconds * MILLIS_PER_SECOND).round().min(f64::from(u32::MAX)) as u32
     }
 
@@ -273,32 +261,19 @@ impl ReadAhead {
     fn plan(&self, position: &ListenerPosition<'_>) -> ReadAheadOutcome {
         let key = position.key;
         let minutes = self.read_ahead_minutes();
-        let anchor = Anchor {
-            cleaner_version: key.cleaner_version,
-            engine_id: key.engine_id.clone(),
-            sentence_id: key.sentence_id,
-            rate: position.rate,
-            read_skipped: position.read_skipped,
-            minutes,
-        };
-        let plan_key = (key.document_id.clone(), key.voice_id.clone());
+        let anchor = Anchor { key: key.clone(), rate: position.rate, read_aloud: position.read_aloud, minutes };
 
         let mut state = self.plans.lock();
-        let tick = state.tick();
-        if let Some(active) = state.by_key.get_mut(&plan_key)
-            && active.anchor == anchor
-        {
-            active.last_used = tick;
+        if state.active.as_ref().is_some_and(|active| active.anchor == anchor) {
             return ReadAheadOutcome { unchanged: true, ..ReadAheadOutcome::default() };
         }
 
-        let input = ReadAheadInput { document: position.document, from: key.sentence_id, rate: position.rate, read_skipped: position.read_skipped, minutes };
+        let input = ReadAheadInput { document: position.document, from: key.sentence_id, rate: position.rate, read_aloud: position.read_aloud, minutes };
         let plan = plan_read_ahead(input);
         let wanted: HashSet<SentenceId> = plan.sentences.iter().map(|sentence| sentence.id).collect();
-        let previous = state.by_key.remove(&plan_key);
         let mut outcome = ReadAheadOutcome { planned: plan.sentences.len(), ..ReadAheadOutcome::default() };
 
-        let (mut jobs, cancelled) = previous.map_or_else(|| (HashMap::new(), 0), |previous| carry_over(previous, &anchor, &wanted));
+        let (mut jobs, cancelled) = state.active.take().map_or_else(|| (HashMap::new(), 0), |previous| carry_over(previous, &anchor, &wanted));
         outcome.cancelled = cancelled;
 
         for sentence in &plan.sentences {
@@ -315,14 +290,13 @@ impl ReadAhead {
                 Ok(false) => {}
                 Err(error) => warn!(service = NAME, doc_id = %key.document_id, sentence_id = sentence.id.0, error = %error, "audio cache lookup failed"),
             }
-            let token = state.tick();
-            let cancel = self.queue(sentence_key, sentence.spoken_text(), plan_key.clone(), token);
+            let token = state.next_token();
+            let cancel = self.queue(sentence_key, sentence.spoken_text(), token);
             jobs.insert(sentence.id, QueuedJob { token, cancel });
             outcome.queued += 1;
         }
 
-        state.by_key.insert(plan_key, ActivePlan { anchor, jobs, last_used: tick });
-        outcome.cancelled += drop_least_recent_plans(&mut state);
+        state.active = Some(ActivePlan { anchor, jobs });
         drop(state);
 
         info!(
@@ -331,7 +305,7 @@ impl ReadAhead {
             voice_id = %key.voice_id,
             sentence_id = key.sentence_id.0,
             rate = position.rate,
-            read_skipped = position.read_skipped,
+            read_aloud = ?position.read_aloud,
             planned = outcome.planned,
             planned_seconds = plan.estimated_seconds,
             queued = outcome.queued,
@@ -344,14 +318,14 @@ impl ReadAhead {
     }
 
     /// Submits one read-ahead job; its callback (on the worker thread) encodes and caches the audio.
-    fn queue(&self, key: AudioKey, text: &str, plan_key: PlanKey, token: u64) -> CancelHandle {
+    fn queue(&self, key: AudioKey, text: &str, token: u64) -> CancelHandle {
         let request = SpeechRequest { text: text.to_string(), voice_id: key.voice_id.clone() };
         let job = SpeechJob { key: key.clone(), request, priority: SpeechPriority::ReadAhead };
         let store = ClipStore { reader: self.reader.clone(), cache: self.cache.clone(), encoder: self.encoder.clone() };
         let plans = self.plans.clone();
         self.worker.submit_with(job, move |outcome| {
             store.store(&key, outcome);
-            forget_job(&plans, &plan_key, key.sentence_id, token);
+            forget_job(&plans, key.sentence_id, token);
         })
     }
 }
@@ -381,10 +355,16 @@ impl ClipStore {
     }
 }
 
-/// Keeps the previous plan's jobs that the new plan still wants and cancels the rest; returns the kept jobs
-/// and how many were cancelled. A job that is already running only loses its result when cancelled.
+/// Same book, cleaner version, engine and voice: a sentence has the same audio.
+pub(super) fn same_scope(own: &AudioKey, key: &AudioKey) -> bool {
+    own.document_id == key.document_id && own.cleaner_version == key.cleaner_version && own.engine_id == key.engine_id && own.voice_id == key.voice_id
+}
+
+/// Keeps the previous plan's jobs that the new plan still wants and cancels the rest (all of them when the listener
+/// went on in another book or voice); returns the kept jobs and how many were cancelled. A job that is already running
+/// only loses its result when cancelled.
 fn carry_over(previous: ActivePlan, anchor: &Anchor, wanted: &HashSet<SentenceId>) -> (HashMap<SentenceId, QueuedJob>, usize) {
-    let same_audio = previous.anchor.cleaner_version == anchor.cleaner_version && previous.anchor.engine_id == anchor.engine_id;
+    let same_audio = same_scope(&previous.anchor.key, &anchor.key);
     let mut kept = HashMap::new();
     let mut cancelled = 0;
     for (sentence_id, job) in previous.jobs {
@@ -397,34 +377,20 @@ fn carry_over(previous: ActivePlan, anchor: &Anchor, wanted: &HashSet<SentenceId
     (kept, cancelled)
 }
 
-fn forget_job(plans: &Plans, plan_key: &PlanKey, sentence_id: SentenceId, token: u64) {
+fn forget_job(plans: &Plans, sentence_id: SentenceId, token: u64) {
     let mut state = plans.lock();
-    if let Some(active) = state.by_key.get_mut(plan_key)
+    if let Some(active) = state.active.as_mut()
         && active.jobs.get(&sentence_id).is_some_and(|job| job.token == token)
     {
         active.jobs.remove(&sentence_id);
     }
 }
 
-/// Keeps at most [`MAX_PLANS`] plans; returns how many queued jobs were cancelled.
-fn drop_least_recent_plans(state: &mut PlansState) -> usize {
-    let mut cancelled = 0;
-    while state.by_key.len() > MAX_PLANS {
-        let Some(oldest) = state.by_key.iter().min_by_key(|(_, plan)| plan.last_used).map(|(key, _)| key.clone()) else {
-            break;
-        };
-        if let Some(plan) = state.by_key.remove(&oldest) {
-            cancelled += plan.jobs.values().filter(|job| job.cancel.cancel()).count();
-        }
-    }
-    cancelled
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::speech::fakes::{CountingEncoder, GatedEngine, ListedReader, MemoryCache};
-    use lectrice_domain::{Block, BlockKind, Sentence};
+    use lectrice_domain::{Block, BlockKind, Sentence, VoiceId};
     use std::time::{Duration, Instant};
 
     const WAIT_LIMIT: Duration = Duration::from_secs(5);
@@ -442,6 +408,7 @@ mod tests {
                 text: None,
                 sentences: vec![Sentence { id: SentenceId(id), text: format!("{id:04}{SENTENCE_TAIL}"), page_index: 1, speech_text: None }],
                 cue: None,
+                image: None,
             })
             .collect();
         Document {
@@ -494,7 +461,7 @@ mod tests {
 
     fn follow(setup: &Setup, document: &Document, sentence: u32, rate: f32) -> ReadAheadOutcome {
         let key = key(document, sentence, "af_heart");
-        setup.read_ahead.follow(ListenerPosition { document, key: &key, rate, read_skipped: false })
+        setup.read_ahead.follow(ListenerPosition { document, key: &key, rate, read_aloud: ReadAloud::default() })
     }
 
     fn wait_for_puts(cache: &MemoryCache, puts: usize) {
@@ -593,19 +560,27 @@ mod tests {
         setup.engine.release();
     }
 
+    /// There is one listener: what was planned for the voice or the book they left is not made any more.
     #[test]
-    fn voices_have_separate_plans() {
+    fn another_voice_or_another_book_drops_what_was_planned_before() {
         let book = document(400);
+        let other_book = Document { id: DocumentId::parse(&format!("{:064x}", 2)).unwrap(), ..document(400) };
         let setup = setup(&book.blocks[1].sentences[0].text, 1);
         follow(&setup, &book, 0, 1.0);
         setup.engine.wait_until_blocked();
 
-        let other_key = key(&book, 0, "bm_lewis");
-        let other = setup.read_ahead.follow(ListenerPosition { document: &book, key: &other_key, rate: 1.0, read_skipped: false });
+        let other_voice = key(&book, 100, "bm_lewis");
+        let voice = setup.read_ahead.follow(ListenerPosition { document: &book, key: &other_voice, rate: 1.0, read_aloud: ReadAloud::default() });
+        assert_eq!((voice.queued, voice.cancelled), (60, 60));
 
-        assert_eq!((other.queued, other.cancelled), (60, 0));
-        assert!(follow(&setup, &book, 0, 1.0).unchanged);
+        let other = follow(&setup, &other_book, 200, 1.0);
+        assert_eq!((other.queued, other.cancelled), (60, 60));
+
         setup.engine.release();
+        wait_for_puts(&setup.cache, 60);
+        assert_eq!(spoken_ids(&setup.engine)[1..], (201..=260).collect::<Vec<_>>(), "only the running sentence of the first book was made");
+        let back = follow(&setup, &book, 0, 1.0);
+        assert_eq!((back.unchanged, back.queued), (false, 60), "coming back plans again");
     }
 
     /// A stop withdraws the queued jobs of that document only; the clip being made is still cached.
@@ -650,16 +625,27 @@ mod tests {
         setup.engine.release();
     }
 
+    /// The computer makes the book the listener went to; this machine has nothing left to do for the one before.
     #[test]
-    fn stopping_everything_withdraws_every_voice() {
+    fn pausing_for_the_helper_also_drops_the_book_before() {
         let book = document(400);
         let setup = setup(&book.blocks[1].sentences[0].text, 1);
         follow(&setup, &book, 0, 1.0);
         setup.engine.wait_until_blocked();
-        let other_key = key(&book, 0, "bm_lewis");
-        setup.read_ahead.follow(ListenerPosition { document: &book, key: &other_key, rate: 1.0, read_skipped: false });
 
-        assert_eq!(setup.read_ahead.stop_all(), 119);
+        let next = DocumentId::parse(&format!("{:064x}", 2)).unwrap();
+        assert_eq!(setup.read_ahead.pause_for_helper(&next), 59);
+        setup.engine.release();
+    }
+
+    #[test]
+    fn stopping_everything_withdraws_the_queued_jobs() {
+        let book = document(400);
+        let setup = setup(&book.blocks[1].sentences[0].text, 1);
+        follow(&setup, &book, 0, 1.0);
+        setup.engine.wait_until_blocked();
+
+        assert_eq!(setup.read_ahead.stop_all(), 59);
         setup.engine.release();
         wait_for_puts(&setup.cache, 1);
         assert_eq!(spoken_ids(&setup.engine), [1]);
@@ -713,7 +699,7 @@ mod tests {
         }
         let position = key(&book, 0, "af_heart");
 
-        let ready = setup.read_ahead.ready_ahead_ms(ListenerPosition { document: &book, key: &position, rate: 1.0, read_skipped: false });
+        let ready = setup.read_ahead.ready_ahead_ms(ListenerPosition { document: &book, key: &position, rate: 1.0, read_aloud: ReadAloud::default() });
 
         assert_eq!(ready, 2000);
     }
@@ -740,11 +726,10 @@ mod tests {
         assert_eq!(last.planned, 60);
         assert_eq!(last.kept + last.queued + last.cached, 60);
         let started = Instant::now();
-        while setup.read_ahead.plans.lock().by_key.values().any(|plan| !plan.jobs.is_empty()) {
+        while setup.read_ahead.plans.lock().active.as_ref().is_some_and(|plan| !plan.jobs.is_empty()) {
             assert!(started.elapsed() < WAIT_LIMIT, "read-ahead jobs never finished");
             std::thread::yield_now();
         }
-        assert_eq!(setup.read_ahead.plans.lock().by_key.len(), 1);
         let cached: HashSet<u32> = setup.cache.keys().iter().map(|key| key.sentence_id.0).collect();
         assert!((1901..=1960).all(|sentence| cached.contains(&sentence)));
     }

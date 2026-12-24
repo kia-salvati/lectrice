@@ -1,0 +1,2 @@
+.stepper { display: flex; align-items: center; gap: .4rem; min-width: 0; }
+.speeds { flex: 1; }

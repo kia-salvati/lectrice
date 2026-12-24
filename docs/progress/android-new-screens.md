@@ -8,7 +8,7 @@ commands, no Artifact, nothing downloaded (network blocked in every headless run
 ## Open it
 
 ```
-xdg-open /home/kia/Desktop/learning/lectrice/design/2026-10-23-android-quiet-v2.html
+xdg-open design/2026-10-23-android-quiet-v2.html
 ```
 
 - Under the live phone: `◁ Back`, **Phone space: Plenty | Nearly full**, **Android Settings ›** (page chrome).
@@ -176,5 +176,5 @@ Command (one frame; 412 → window 432 × 935, 360 → 380 × 820; the batch use
 google-chrome --headless=new --disable-gpu --host-resolver-rules="MAP * ~NOTFOUND" \
   --force-device-scale-factor=2 --window-size=432,935 --virtual-time-budget=3000 \
   --screenshot=design/screens/android-q2-T3-light.png \
-  'file:///home/kia/Desktop/learning/lectrice/design/2026-10-23-android-quiet-v2.html?opt=3&theme=light&w=412&screen=T3'
+  "file://$PWD/design/2026-10-23-android-quiet-v2.html?opt=3&theme=light&w=412&screen=T3"
 ```

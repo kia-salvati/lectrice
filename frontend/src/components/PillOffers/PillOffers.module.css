@@ -1,0 +1,12 @@
+.offers { display: flex; flex-wrap: wrap; gap: .5rem; }
+/* Side by side above the pill; where there is no room for both, the later one goes above the other. */
+.floating {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + .5rem);
+  transform: translateX(-50%);
+  flex-wrap: wrap-reverse;
+  justify-content: center;
+  width: max-content;
+  max-width: calc(100vw - 2rem);
+}

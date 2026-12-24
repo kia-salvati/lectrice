@@ -2,16 +2,16 @@
 
 Status: **blocked on licensing** (nothing of this is built or shipped in v0.x). Written 2026-10-25 by Opus from the user's
 decision of 2026-10-25 ("a setting that is available, and on by default, only on supported Snapdragon chips; on other
-phones shown disabled with a note"), the S26 Ultra NPU test (`research/2026-10-25-android-npu-test.md` §6) and the license
-review (`research/2026-10-25-qnn-license-review.md`). It unblocks only when **all three** are true:
+phones shown disabled with a note"), a test of the NPU on the S26 Ultra and a review of
+the license. It unblocks only when **all three** are true:
 
-1. the user has answered the eligibility question of the license review §6.1a (where they live; Qualcomm's §10f);
-2. Qualcomm has answered the review's §7 questions 1–4 in writing (which license applies, a free public app on GitHub,
+1. it is clear that we may accept Qualcomm's license;
+2. Qualcomm has answered four questions in writing (which license applies, a free public app on GitHub,
    whether our compiled HTP context files are ours to ship, sublicenses after termination);
-3. a lawyer has checked §7 questions 5–9 (export rules, the §9 indemnity, the GPL-3 "aggregate" reading of the separate
+3. a lawyer has checked the rest (export rules, the indemnity, the GPL-3 "aggregate" reading of the separate
    process, the notice files, symbol stripping).
 
-Until then the `npu-test` app stays local and unpublished, and nothing in this file goes into a release. The design
+Until then nothing in this file goes into a release. The design
 choices below already follow the review's recommendation, so nothing has to be redone if the answers are yes.
 
 ## 1. Goal
@@ -25,7 +25,7 @@ that can disappear (license withdrawn, driver broken, files deleted) without the
 
 ## 2. User flow
 
-There are **two builds** (license review §5.3, §6.1): the **normal edition** `lectrice-vX.apk` (no Qualcomm code; what
+There are **two builds** (license review): the **normal edition** `lectrice-vX.apk` (no Qualcomm code; what
 almost everyone installs) and the opt-in **NPU edition** `lectrice-npu-vX.apk` (same application id and signing key, so
 installing one over the other is an in-place update that keeps books, places and settings). "Edition" below always means
 which of the two APKs is installed.
@@ -104,7 +104,7 @@ Three gates, all needed, cheapest first. **Supported = gate 1 and gate 2 pass; u
 - Exynos, MediaTek, Tensor and older Snapdragon chips are never supported by this feature (no QNN HTP path or no tested
   files; `research/2026-10-25-android-npu-gpu.md` §3).
 
-### 3.2 Where it runs: a separate `:npu` process (license review §4.4, design C)
+### 3.2 Where it runs: a separate `:npu` process (license review)
 
 **Hard rules** (they are what keeps the APK a GPL-3 "aggregate"; a build check enforces 1–3):
 
@@ -124,7 +124,7 @@ Three gates, all needed, cheapest first. **Supported = gate 1 and gate 2 pass; u
 5. The text front end (text → token ids, which may call espeak-ng) and the voice table (`voices.bin` → style vector) stay
    in the **main** process (core C31); the neural model (front part on the CPU, vocoder on the NPU, iSTFT) runs in `:npu`.
 
-What runs in `:npu` is the `npu-test` pipeline, cleaned up: `front.onnx` on ORT's CPU EP (tokens + style → durations,
+What runs in `:npu` is the pipeline of the test, cleaned up: `front.onnx` on ORT's CPU EP (tokens + style → durations,
 decoder features, the harmonic source; Kokoro's random noise lives here), the window plan (`Windows.kt`: split at pauses
 or word gaps when the sentence is longer than the largest bucket, 8-frame cross-fades), `vocoder-b{B}` on the HTP for each
 window padded to the next bucket, and `istft.onnx` on the CPU. Each window output is checked (§3.5, the sanity guard).
@@ -164,7 +164,7 @@ Kokoro's random noise doesn't matter) and the **reference audio** of the fp32 CP
 - **Reasons** (for the row and the logs; registry-style names, Kotlin enum `NpuFailReason`): `NoDevice`, `LoadFailed`,
   `WrongOutput` (checks 1–3), `TooSlow` (4), `Timeout` (5), `Crashed` (the `:npu` process died during the test).
 
-### 3.4 Consent: the first-use screen (license review §6.3)
+### 3.4 Consent: the first-use screen (license review)
 
 - Shown **once** before the NPU is used the first time, in the NPU edition only. Copy as in §3.11 (the review's text,
   unchanged in meaning). Buttons: **Turn on NPU** (primary) · **Keep using CPU** · **Read Qualcomm's license** (opens the
@@ -308,7 +308,7 @@ switch shows "Stopped working".
 The "About the NPU edition" sheet doesn't say "faster on your phone" for non-tested phones (the button only exists on
 allow-listed chips), and it never names Qualcomm logos (review §3b): plain words "Snapdragon NPU".
 
-### 3.11 Copy (new, Opus; the consent text from the license review §6.3)
+### 3.11 Copy (new, Opus; the consent text from the license review)
 
 | Where | Text |
 |---|---|
@@ -363,7 +363,7 @@ allow-listed chips), and it never names Qualcomm logos (review §3b): plain word
   and 1.1 × the bucket's estimated size; an out-of-space write → that bucket is skipped until next time (`StorageFull`
   logged, not shown).
 - **Metered network:** the NPU files never download on mobile data unless the user taps "Download now on mobile data"
-  on the NPU page (the user is on a metered network themselves).
+  on the NPU page.
 - **Another app is using the NPU** (camera, an AI assistant): runs get slower (RTF in `speech_stats`) or fail; a failure
   is an NPU error (fallback). Slowness alone never falls back; the slow-phone tip of file 12 covers it as on the CPU.
 - **Export running when the NPU fails or is toggled:** the running part is redone on the new engine (exports continue by
@@ -449,7 +449,7 @@ buys nothing.
 
 ## 9. Done when
 
-- [ ] Licensing gates 1–3 are closed with a "yes", recorded in `CLAUDE.md`.
+- [ ] Licensing gates 1–3 are closed with a "yes" that is written down.
 - [ ] The normal edition builds with no Qualcomm or ORT file in the APK (`unzip -l` check in CI) and shows the
       NormalEdition row only when `NPU_EDITION_RELEASED` is true.
 - [ ] In the NPU edition on the S26 Ultra: consent screen → self-test passes → playback on the NPU; logs show the

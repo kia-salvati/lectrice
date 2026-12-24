@@ -1,5 +1,7 @@
 import type { AudioExport, ExportStatus } from '../../types/api';
 import { isStatusInProgress } from '../../utils/exportStatus.ts';
+import type { DocumentId } from '../../types/document';
+import type { ExportSaveState } from './exportPhase';
 
 export type ExportToastKind = 'ready' | 'stopped';
 
@@ -21,3 +23,13 @@ export const newlyEnded = (previous: ReadonlyMap<string, ExportStatus> | null, c
     return toastKindOf(job) !== null && (before === undefined || isStatusInProgress(before));
   });
 };
+
+/** The same exports with the names `jobs` has for them; the same array when none is different. */
+export const withTitlesOf = (jobs: readonly AudioExport[], shown: readonly AudioExport[]): readonly AudioExport[] => {
+  const titles = new Map(jobs.map((job) => [job.id, job.title]));
+  const isOld = (job: AudioExport) => titles.has(job.id) && titles.get(job.id) !== job.title;
+  return shown.some(isOld) ? shown.map((job) => ({ ...job, title: titles.get(job.id) ?? job.title })) : shown;
+};
+
+/** The open ⋯ panel of the export's book says the same as the toast, except that a file manager didn't start. */
+export const isToldInPanel = (job: AudioExport, bookInPanel: DocumentId | null, save: ExportSaveState): boolean => job.documentId === bookInPanel && save.kind !== 'revealFailed';

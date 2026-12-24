@@ -1,0 +1,38 @@
+.viewer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: .75rem .75rem 1.25rem;
+  border: 0;
+  background: var(--viewer-backdrop);
+  color: var(--viewer-fg);
+  font-family: var(--sans);
+}
+/* Not on .viewer itself: that would show a closed dialog. */
+.viewer[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: .75rem;
+}
+.viewer:focus-visible, .viewer :focus-visible { outline-color: var(--viewer-fg); }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; font-size: .875rem; }
+.heading { min-width: 0; line-height: 1.4; }
+.stage { display: grid; min-height: 0; min-width: 0; place-items: center; }
+.close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  padding: .4rem .75rem;
+  border: 1px solid var(--viewer-fg);
+  border-radius: 6px;
+  background: none;
+  color: var(--viewer-fg);
+  font-size: .875rem;
+  cursor: pointer;
+}

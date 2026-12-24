@@ -8,7 +8,7 @@ The feature itself is **blocked on licensing** (`docs/android-logic/22-npu-accel
 options now lets the user choose while the legal answers are pending; nothing here is a promise that it ships.
 
 Inputs: the logic spec `docs/android-logic/22-npu-acceleration.md` ("file 22": states §4, copy §3.11), the license
-review `research/2026-10-25-qnn-license-review.md` §6 (notices, first-use text), the mockup and its briefs
+review (notices, first-use text), the mockup and its briefs
 `docs/2026-10-23-android-quiet-v2-brief.md` and `docs/2026-10-24-android-new-screens-brief.md` (style, hooks, screenshot
 method), `docs/android-logic/11-settings.md` (T1/T2).
 
@@ -118,8 +118,8 @@ the user wants Settings to stay as short as possible.
 
 `<h3>NPU acceleration: three places for one switch</h3>`, then a `<ul>` with one `<li>` per option: the option's name in
 `<strong>` and the first sentence of its first bullet in §1, then "**Recommended: B.**" and the first sentence of §1's
-"My pick" paragraph. Then `<h3>Blocked on licensing</h3>` and one `<p>`: "The feature waits for three answers (your
-eligibility, Qualcomm in writing, a lawyer). The NPU would ship only in a separate opt-in NPU edition of the app; the
+"My pick" paragraph. Then `<h3>Blocked on licensing</h3>` and one `<p>`: "The feature waits for answers about
+Qualcomm's license. The NPU would ship only in a separate opt-in NPU edition of the app; the
 normal edition never contains Qualcomm code."
 
 ## 4. Tokens, CSS, icons, data, helpers
@@ -382,7 +382,7 @@ Chrome command as `docs/progress/android-quiet-v2.md`; 412 → window 432 × 935
 
 Progress note `docs/progress/android-npu-options.md`: what was built, the pixel comparison, anything ambiguous you
 resolved (most literal reading, listed), the screenshot list, and the line to open the section:
-`google-chrome "file:///home/kia/Desktop/learning/lectrice/design/2026-10-23-android-quiet-v2.html#theme=light&w=412"`
+`google-chrome "design/2026-10-23-android-quiet-v2.html#theme=light&w=412"`
 (then scroll to "NPU acceleration · options").
 
 ## 9. Questions for the user

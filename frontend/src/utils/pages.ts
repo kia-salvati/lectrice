@@ -12,7 +12,7 @@ export const formatPageMarker = (label: string): string => `p. ${label}`;
 export const formatPdfPage = (pageIndex: number): string => `PDF page ${pageIndex}`;
 
 /**
- * Where page markers go. Code and table blocks are drawn as one box, so their marker goes before the block;
+ * Where page markers go. Code, table and figure blocks are drawn as one box, so their marker goes before the block;
  * everything else is drawn sentence by sentence, so the marker goes before the sentence where the page changes.
  * The first content always gets one.
  */
@@ -22,7 +22,7 @@ export const planPageMarkers = (document: CleanDocument): PageMarkerPlan => {
   const plan: PageMarkerPlan = { beforeSentence: new Set(), beforeBlock: new Set() };
   let previousPage: number | null = null;
   for (const block of document.blocks) {
-    if (block.kind === 'code' || block.kind === 'table') {
+    if (block.kind === 'code' || block.kind === 'table' || block.kind === 'figure') {
       if (block.pageIndex !== previousPage) plan.beforeBlock.add(block.id);
       previousPage = block.pageIndex;
       continue;

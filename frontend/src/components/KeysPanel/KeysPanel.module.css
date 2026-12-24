@@ -1,0 +1,9 @@
+/* Two columns, filled one after the other, while there is room for them. */
+.keys { columns: 13.3rem 2; column-gap: 1.25rem; margin: 0; font-size: .875rem; }
+.row { display: flex; align-items: baseline; gap: .5rem; padding: .25rem 0; break-inside: avoid; }
+.names { flex: 0 0 6.8rem; display: flex; white-space: nowrap; gap: .25rem; }
+.keys dd { margin: 0; min-width: 0; }
+.keys kbd { padding: .1rem .4rem; border: 1px solid var(--line); border-radius: 4px; background: var(--bg2); font: .8125rem var(--mono); }
+.choice { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: .9rem; padding-top: .9rem; border-top: 1px solid var(--line); }
+.name { font-weight: 600; cursor: pointer; }
+.note { color: var(--fg2); font-size: .8125rem; }

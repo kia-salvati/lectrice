@@ -1,0 +1,113 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api } from '../api';
+import { isAbortError } from '../api/errors';
+import { PREFETCH_AHEAD } from '../config/constants';
+import type { DocumentId, ReadAloud } from '../types/document';
+import { prefetchWindow } from '../utils/playbackOrder';
+import type { PlaybackOrder } from '../utils/playbackOrder';
+import { createSentenceAudioBuffer, holdsSentence } from './sentenceAudioBuffer';
+import type { LoadedAudio } from './sentenceAudioBuffer';
+import type { ClipPlayer } from './clipPlayer';
+import { setPlaybackRate } from './useAudioElement';
+
+interface UseSentenceAudioArgs {
+  player: ClipPlayer;
+  documentId: DocumentId;
+  order: PlaybackOrder;
+  currentSentenceId: number | null;
+  voiceId: string | null;
+  rate: number;
+  readAloud: ReadAloud;
+  /** False: nothing is requested. */
+  isEnabled: boolean;
+  onFailed: (cause: unknown) => void;
+}
+
+export interface SentenceAudio {
+  /** The element holds the current sentence. */
+  isLoaded: boolean;
+  /** The same at this moment, for events of the element: they may be about a sentence that was left just now. */
+  holdsCurrent: () => boolean;
+  /** Asks for the current sentence again. */
+  reload: () => void;
+  /** What the element holds can't be played. */
+  drop: () => void;
+}
+
+/** Puts the current sentence's audio into the element and fetches the next ones ahead. */
+export const useSentenceAudio = ({ player, documentId, order, currentSentenceId, voiceId, rate, readAloud, isEnabled, onFailed }: UseSentenceAudioArgs): SentenceAudio => {
+  const [loaded, setLoaded] = useState<LoadedAudio | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
+  /** `loaded` without waiting for the next render. */
+  const loadedRef = useRef<LoadedAudio | null>(null);
+  const setInElement = useCallback((next: LoadedAudio | null) => {
+    loadedRef.current = next;
+    setLoaded(next);
+  }, []);
+  const rateRef = useRef(rate);
+  const onFailedRef = useRef(onFailed);
+  useEffect(() => {
+    rateRef.current = rate;
+    onFailedRef.current = onFailed;
+  });
+
+  const buffer = useMemo(() => (voiceId === null ? null : createSentenceAudioBuffer(api.getSentenceAudio, documentId, voiceId)), [documentId, voiceId]);
+  useEffect(() => () => buffer?.clear(), [buffer]);
+  const hasAskedRef = useRef(false);
+  // The server goes on making the next minutes of a book until it hears that nobody is in it any more, and an export would wait for them.
+  useEffect(() => () => {
+    if (!hasAskedRef.current) return;
+    hasAskedRef.current = false;
+    api.stopReadAhead(documentId).catch((cause: unknown) => console.warn('Read-ahead could not be stopped', cause));
+  }, [documentId]);
+  // Declared before the load effect so the first request already carries the right rate and switch.
+  useEffect(() => buffer?.setContext({ rate, readAloud }), [buffer, rate, readAloud]);
+
+  // Load the current sentence into the element and prefetch the next ones. Nothing is requested while the
+  // engine is down: health already says so, and every audio request would only fail the same way.
+  useEffect(() => {
+    if (buffer === null || currentSentenceId === null || !isEnabled) return;
+    let cancelled = false;
+    // A switch that changes the order but not the current sentence only moves the prefetch window: reloading the
+    // element would pause it with nothing left to start it again.
+    const alreadyLoaded = holdsSentence(loadedRef.current, documentId, currentSentenceId, reloadToken);
+    if (!alreadyLoaded) player.audio.pause();
+    hasAskedRef.current = true;
+    const wanted = prefetchWindow(order, currentSentenceId, PREFETCH_AHEAD);
+    buffer.keepOnly(wanted);
+    // After a voice change the element goes on with the sentence in the last voice: making it again in the new one
+    // would only keep the next sentences waiting.
+    const playsOn = alreadyLoaded && loadedRef.current?.buffer !== buffer;
+    const current = playsOn ? Promise.resolve(null) : buffer.get(currentSentenceId);
+    current.then((clip) => {
+      if (cancelled || alreadyLoaded || clip === null) return;
+      player.put(clip, () => {
+        setPlaybackRate(player.audio, rateRef.current);
+        setInElement({ documentId, buffer, sentenceId: currentSentenceId, reloadToken });
+      });
+    }).catch((error: unknown) => {
+      if (!cancelled && !alreadyLoaded && !isAbortError(error)) onFailedRef.current(error);
+    });
+    // The prefetches wait for the current sentence: the server makes one at a time, and requests sent together may
+    // reach it in any order, so the sentence the listener waits for could otherwise come last.
+    const prefetchRest = () => {
+      if (cancelled) return;
+      for (const sentenceId of wanted.slice(1)) {
+        buffer.get(sentenceId).catch((error: unknown) => {
+          if (!isAbortError(error)) console.warn('Prefetch failed; will retry when needed', error);
+        });
+      }
+    };
+    current.then(prefetchRest, prefetchRest);
+    return () => {
+      cancelled = true;
+      player.withdraw();
+    };
+  }, [player, buffer, documentId, order, currentSentenceId, reloadToken, isEnabled, setInElement]);
+
+  const reload = useCallback(() => setReloadToken((token) => token + 1), []);
+  const drop = useCallback(() => setInElement(null), [setInElement]);
+  const holdsCurrent = () => holdsSentence(loadedRef.current, documentId, currentSentenceId, reloadToken);
+
+  return { isLoaded: holdsSentence(loaded, documentId, currentSentenceId, reloadToken), holdsCurrent, reload, drop };
+};

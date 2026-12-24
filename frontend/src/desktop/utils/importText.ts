@@ -15,6 +15,10 @@ export const importFileLabel = (bundles: readonly ModelBundle[]): string => {
   return suffix === '' ? 'Model file…' : `Model file (${suffix})…`;
 };
 
+/** The shell recognised the file as a copy of `bundle` that isn't whole. */
+export const brokenCopyText = (bundle: Pick<ModelBundle, 'displayName'>): string =>
+  `This copy of the ${bundle.displayName} voice model is incomplete or damaged. Download or copy the file again, then import it.`;
+
 export interface ImportText {
   checking: string;
   /** The archive is unpacked; the folder's files are copied. */

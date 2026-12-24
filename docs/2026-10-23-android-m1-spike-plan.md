@@ -54,17 +54,16 @@ The only published Kokoro number on a phone is for the **Exynos** S10: RTF 1.13 
 
 ## 3. What to install on the laptop (Fedora 44)
 
-**Not now: the user is on a metered network (2026-10-23).** Nothing is downloaded or installed until the user runs the
-copy-paste block in §3a on an unmetered network. The table below is what that block installs.
+Nothing is downloaded or installed until the user runs the copy-paste block in §3a. The table below is what that block installs.
 
 **Recommendation: the command-line SDK only, no Android Studio for the spike.** Agents drive everything from the shell, and
-the user works through RustDesk, where a heavy IDE is slow. Android Studio is optional later (M2+) if the user wants its
+the user often works over a remote desktop, where a heavy IDE is slow. Android Studio is optional later (M2+) if the user wants its
 layout inspector and profiler. It installs without sudo too.
 
 **No sudo is needed for any of it.** Everything goes into the home folder. The one possible exception is USB permissions
 (§4.1); wireless adb avoids it.
 
-Already on the laptop: Rust 1.99.1 (rustup), 76 GB free on `/home`, 13 GB RAM, 16 threads, OpenJDK 25 **headless** (it has no
+Already on the laptop: Rust 1.99.1 (rustup), OpenJDK 25 **headless** (it has no
 `javac`, so Gradle can't use it as a JDK).
 
 | # | Item | Version (pin at install time) | Where | Download → on disk |
@@ -156,7 +155,8 @@ rustup target add aarch64-linux-android
 cargo install cargo-ndk --version 4.1.2 --locked
 
 # --- 5. Native archives for the spike, checked against the SHA-256 that GitHub publishes (~95 MB). ---
-NATIVE="$HOME/Desktop/learning/lectrice-android/native/downloads"; mkdir -p "$NATIVE"; cd "$NATIVE"
+NATIVE="$PWD/lectrice-android/native/downloads"   # from the folder that holds both repositories
+; mkdir -p "$NATIVE"; cd "$NATIVE"
 curl -fL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-android.tar.bz2       # 46.1 MB
 curl -fL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.0/sherpa-onnx-v2.0.0-android.tar.bz2         # 45.2 MB
 curl -fL -O https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/7881/pdfium-android-arm64.tgz      # 3.3 MB
@@ -167,7 +167,7 @@ sha256sum -c - <<'SUMS'
 SUMS
 
 # --- 6. The int8 Kokoro model for comparison (132.3 MB; unpacks to ~170 MB next to the fp32 one). ---
-cd "$HOME/Desktop/learning/lectrice/models"
+cd ../../../lectrice/models
 curl -fL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2
 echo "4c3052abaa60943a341f193888cf6abd68787dae6ab8ae5c925a706caa247e4e  kokoro-int8-multi-lang-v1_0.tar.bz2" | sha256sum -c -
 tar -xjf kokoro-int8-multi-lang-v1_0.tar.bz2 && rm kokoro-int8-multi-lang-v1_0.tar.bz2
@@ -193,9 +193,9 @@ it).
 |---|---|---|---|
 | **Wireless debugging** (Android 11+; both phones have it) | Phone and laptop on the **same Wi-Fi** | **Recommended for measuring:** the phone isn't charging, so temperature and battery numbers are honest; no USB permission issues | Pair once with a code; the port changes after a reboot |
 | USB cable to the laptop | The phone next to the laptop | First install, fast pushes (the 350 MB model) | It **charges the phone**, which warms it and skews the heat test. On Fedora, `adb devices` may say `no permissions`; then a udev rule is needed (sudo `dnf install android-tools`, which should bring one, UNVERIFIED) or use wireless |
-| **No adb** (the phone is with the user, away from the laptop) | Copying the APK to the phone (e.g. RustDesk file transfer to the user's own computer, then to the phone) | When the user is not at home | The spike app runs every test by itself and **shares the result file** (Android share sheet → e-mail/Drive to the user) |
+| **No adb** (the phone is with the user, away from the laptop) | Copying the APK to the phone (through any file transfer) | When the user is not at home | The spike app runs every test by itself and **shares the result file** (Android share sheet → e-mail/Drive to the user) |
 
-RustDesk controls the laptop only; it doesn't forward USB. So for adb the phone must be **physically at the laptop (USB)** or
+A remote desktop controls the laptop only; it doesn't forward USB. So for adb the phone must be **physically at the laptop (USB)** or
 **on the laptop's Wi-Fi (wireless)**. If the user is remote and the phones are at home with the laptop, wireless adb works
 as long as both are on the home Wi-Fi.
 
@@ -210,14 +210,13 @@ as long as both are on the home Wi-Fi.
 5. Optional, for the heat test: Developer options → **"Stay awake"** is only for charging, so instead the spike app keeps the
    screen on during a run (`FLAG_KEEP_SCREEN_ON`).
 6. Copy the test PDFs onto the phone yourself (they are your books and never go into git):
-   `adb push ~/Desktop/<book>.pdf /sdcard/Download/`, or any file transfer.
+   `adb push <book>.pdf /sdcard/Download/`, or any file transfer.
 
 ---
 
 ## 5. The spike app
 
-A separate, minimal project inside the `lectrice-android` repo (already created: `../lectrice-android`, public on GitHub,
-with its own `CLAUDE.md`), following spec §3.1: `rust/lectrice-ffi` (spike subset, feature `bench`) and one Gradle module
+A separate, minimal project inside the `lectrice-android` repo (already created: `../lectrice-android`, public on GitHub), following spec §3.1: `rust/lectrice-ffi` (spike subset, feature `bench`) and one Gradle module
 `spike/`. One Compose screen with plain buttons and a text log. **No design.**
 
 **Two builds of the same app**, one per sherpa-onnx version (Gradle product flavors `sherpa1` and `sherpa2`, with different
@@ -378,7 +377,7 @@ Rules for all of them: no commits, no published Artifacts, **no book text in any
 | **S3** | agent | **ffi in the existing repo** (`../lectrice-android`, no commit): the `.cargo/config.toml` path override, `rust/lectrice-ffi` (spike subset + `bench`), `native/fetch-libs.sh` + `SHA256SUMS` (the three archives from §3a; it unpacks from `native/downloads/` and downloads only what's missing), and `.gitignore` lines for `native/downloads/` and `**/jniLibs/`. Also the second core branch for the `sherpa2` build (§5). Host build + a host smoke test (import an invented PDF, speak a sentence, on the laptop). Then `cargo ndk -t arm64-v8a --platform 29 build -p lectrice-ffi --release`, then generate the Kotlin bindings | `liblectrice_ffi.so` for arm64 plus the Kotlin bindings exist; `readelf -d` shows only the expected `NEEDED` libs; alignment is `0x4000` |
 | **S4** | agent | **Spike app** (§5.2): Gradle project with the `sherpa1`/`sherpa2` flavors, JNA `@aar`, jniLibs, the buttons, the result JSON, `push-model.sh`, the invented bench text. Build both release APKs. Record the APK sizes (M-j). **The first Gradle build downloads 2–3 GB: unmetered network only.** | `./gradlew :spike:assembleSherpa1Release :spike:assembleSherpa2Release` works; both APKs install on one phone and the engine loads |
 | **S5** | agent + user | **Run on the S26 Ultra**: push both models, Import (largest + medium book), Run all on `sherpa1`, then the short run on `sherpa2`, Play 2 min (user listens: gaps? voice OK? and the saved accelerator sentences), Share/pull results. Unplugged for the soak and battery runs (wireless adb) | The result JSON is in `lectrice-android/docs/results/` |
-| **S6** | agent (laptop only, in parallel with S4/S5) | **OOV check**: a dev command (main repo, `lectrice-api` dev mode or a test binary) that cleans the 5 books from `~/Desktop/*.pdf` and counts, per book, the spoken words the sherpa 2.0 Kokoro lexicon front end would skip (same normalisation as `offline-tts-kokoro-impl.h`). Output **counts only**: words total, skipped, skipped share, and how many skipped words are all-caps / contain digits / camelCase; then the same counts **after** the simple fixes from spec §14.2 (acronyms spelled, camelCase and digits split). Also synthesize 3 invented sentences with tricky words on 1.13.8 and 2.0 for the user's ear test. Also the accelerator desk check (M-o) with the §3a venv | A table of counts in `research/2026-10-2x-sherpa2-oov.md` (no book words), with the verdict against spec §14.2 |
+| **S6** | agent (laptop only, in parallel with S4/S5) | **OOV check**: a dev command (main repo, `lectrice-api` dev mode or a test binary) that cleans the 5 test books and counts, per book, the spoken words the sherpa 2.0 Kokoro lexicon front end would skip (same normalisation as `offline-tts-kokoro-impl.h`). Output **counts only**: words total, skipped, skipped share, and how many skipped words are all-caps / contain digits / camelCase; then the same counts **after** the simple fixes from spec §14.2 (acronyms spelled, camelCase and digits split). Also synthesize 3 invented sentences with tricky words on 1.13.8 and 2.0 for the user's ear test. Also the accelerator desk check (M-o) with the §3a venv | A table of counts in `research/2026-10-2x-sherpa2-oov.md` (no book words), with the verdict against spec §14.2 |
 | **S7** | agent + user | **Run on the S10+**: same as S5 | Its result JSON is in |
 | **S8** | agent | **Report**: `research/2026-10-2x-android-m1-results.md`: tables per phone, the gate in §6 applied, threads per phone, the draft fp32/int8 notes for the first-run screen, the sherpa 2.0 verdict, the accelerator results (with battery per audio-minute), whether Prepare mode is needed, what changed vs the spec, and the decision for the user | The user reads it and decides GO / Prepare-first / fallback |
 

@@ -1,0 +1,38 @@
+.toast {
+  position: fixed;
+  left: 1rem;
+  bottom: 1rem;
+  width: 22rem;
+  max-width: calc(100% - 2rem);
+  /* Never taller than the room above the pill: a long card scrolls inside. */
+  max-height: calc(100dvh - 6rem - var(--strip-height) - var(--above-pill));
+  overflow-y: auto;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: .75rem 1rem;
+  display: grid;
+  gap: .5rem;
+  font-size: .875rem;
+  line-height: 1.5;
+  z-index: var(--z-overlay);
+  animation: slideIn .15s ease-out;
+}
+.toast p { margin: 0; }
+@keyframes slideIn {
+  from { opacity: 0; translate: 0 .5rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast { animation: none; }
+}
+/* Where the widest pill would reach the corner (in em, so larger text counts as a narrower window), sit centred above it instead. The open chapters rail asks for the same place. */
+@media (max-width: 90em) {
+  .toast { left: 50%; transform: translateX(-50%); bottom: calc(5rem + var(--above-pill)); }
+}
+.abovePill { left: 50%; transform: translateX(-50%); bottom: calc(5rem + var(--above-pill)); }
+/* The open "More controls" panel stands on the pill: the toast waits under the strip at the top and the panel ends below it. In a low window the two share the height. */
+.top { left: 50%; transform: translateX(-50%); top: calc(var(--strip-height) + .5rem); bottom: auto; max-height: calc((100dvh - var(--strip-height) - 7rem) / 2); }
+.head { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; }
+.title { font-weight: 600; display: inline-flex; gap: .35rem; align-items: center; min-width: 0; overflow-wrap: anywhere; }
+.error { color: var(--err-fg); }
+.dismiss { width: 28px; height: 28px; border: 0; background: none; }

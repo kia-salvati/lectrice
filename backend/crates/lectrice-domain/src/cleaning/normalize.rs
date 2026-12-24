@@ -1,4 +1,4 @@
-//! Rule 18: Unicode clean-up of run text (NFKC turns LinkedIn's styled letters and ligatures into plain text).
+//! Rule 18: Unicode clean-up of run text (NFKC turns book D's styled letters and ligatures into plain text).
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -24,7 +24,7 @@ mod tests {
 
     #[test]
     fn invisible_chars_go_and_smart_quotes_and_unicode_hyphens_stay() {
-        assert_eq!(normalize_text("▶\u{FE0F} What CSS does?"), "▶ What CSS does?");
+        assert_eq!(normalize_text("▶\u{FE0F} What fog does?"), "▶ What fog does?");
         assert_eq!(normalize_text("a\u{200B}b ∼10 years"), "ab ~10 years");
         assert_eq!(normalize_text("it’s “quoted” back‐"), "it’s “quoted” back‐");
     }

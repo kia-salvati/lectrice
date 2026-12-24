@@ -3,7 +3,7 @@
 
 mod cleaning_support;
 
-use cleaning_support::{Book, block, blocks_on, clean, has_text, is_silent, kinds_on, label, shown, spoken};
+use cleaning_support::{Book, block, blocks_on, clean, has_text, is_footnote_with_silent_mark, is_silent, kinds_on, label, shown, spoken};
 use lectrice_domain::BlockKind;
 
 fn book() -> Option<Book> {
@@ -16,8 +16,7 @@ fn fixture_22_marker_silent_footnote_shown_only_short_bare_domain_spoken() {
     let paragraph = block(&document, document.needle("marked_paragraph"));
     assert!(spoken(paragraph).contains(document.needle("marked_spoken")));
     let footnote = block(&document, document.needle("footnote"));
-    assert_eq!(footnote.kind, BlockKind::Note);
-    assert!(is_silent(footnote));
+    assert!(is_footnote_with_silent_mark(footnote));
     assert!(shown(footnote).ends_with(document.needle("footnote_end")));
     // Short bare domains are read out so the sentence stays whole.
     let register = block(&document, document.needle("bare_domain"));
@@ -77,7 +76,7 @@ fn fixture_28_caption_with_its_credit_line_is_shown_only() {
 #[test]
 fn fixture_29_footnote_with_urls_and_marker_after_a_word() {
     let Some(document) = book() else { return };
-    assert!(is_silent(block(&document, document.needle("url_footnote"))));
+    assert!(is_footnote_with_silent_mark(block(&document, document.needle("url_footnote"))));
     assert!(spoken(block(&document, document.needle("marked_word"))).contains(document.needle("marked_word_spoken")));
 }
 

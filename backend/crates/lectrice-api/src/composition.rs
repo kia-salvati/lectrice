@@ -3,27 +3,32 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use lectrice_app::exports::ExportSettings;
-use lectrice_app::services::{Adapters, Services, Settings, assemble, purge_removed_at_start};
+use lectrice_app::services::{Adapters, Services, Settings, assemble, delete_unfinished_at_start, purge_removed_at_start};
 use lectrice_app::speech::ReadAheadSettings;
 use lectrice_app::{RequestContext, STARTUP_REQUEST_ID, UseCase};
 use lectrice_domain::cleaning::RuleBasedCleaner;
-use lectrice_domain::{AppError, AppResult, AudioExporter, ErrorName, SpeechEngine, VoiceId};
+use lectrice_domain::{AppError, AppResult, AudioExporter, ErrorName, MemoryProbe, PdfPageSource, SpeechEngine, VoiceId};
+use lectrice_infra::pdf::worker::{PROGRAM_NAME, WorkerBudget, WorkerProgram};
 use lectrice_infra::{
-    CachedLibrary, FfmpegExporter, FsAudioCache, FsDocumentRepository, FsExportRecordStore, FsVoiceSampleCache, KokoroSettings, KokoroSpeechEngine,
-    KokoroVariant, PdfiumTextSource, SentencexSplitter, Sha256ContentHasher, SonicTimeStretch, SystemClock, WavDecoder, WavEncoder,
+    CachedLibrary, FfmpegExporter, FsAudioCache, FsDocumentRepository, FsExportRecordStore, FsVoiceSampleCache, FsWaitingPlaces, IsolatedPdfReader,
+    KokoroSettings, KokoroSpeechEngine, KokoroVariant, PdfLimits, PdfReader, PdfiumTextSource, SentencexSplitter, Sha256ContentHasher, SonicTimeStretch,
+    SystemClock, WavDecoder, WavEncoder,
 };
 use tracing::{info, warn};
 
-use crate::config::{Config, ExportConfig, SpeechConfig, SpeechEngineKind};
+use crate::config::{Config, ExportConfig, PdfConfig, PdfReaderKind, SpeechConfig, SpeechEngineKind};
+use crate::running::RunningRequests;
 use crate::state::AppState;
 
 const SERVICE: &str = "composition";
 const BYTES_PER_MB: u64 = 1024 * 1024;
 /// Parsed documents kept in memory (a book's `document.json` is a few hundred KB to a few MB).
 const DOCUMENT_CACHE_CAPACITY: usize = 4;
+/// Another server may use the same library, and none of its imports leaves its folder alone for this long.
+const UNFINISHED_IMPORT_AGE: Duration = Duration::from_secs(15 * 60);
 
 /// Builds the real app from the config and continues exports a stop interrupted. A speech engine that fails to load
 /// is logged and reported by `/api/health`; anything else that fails stops the start.
@@ -33,13 +38,18 @@ pub fn build_state(config: &Config) -> AppResult<AppState> {
     let library = Arc::new(CachedLibrary::new(Arc::new(FsDocumentRepository::new(&config.storage.data_dir)), DOCUMENT_CACHE_CAPACITY));
     let audio_cache = Arc::new(open_audio_cache(config)?);
     let (speech_engine, speech_engine_load_ms) = load_speech_engine(&config.speech);
+    let pdf = open_pdf_reader(&config.pdf)?;
     let adapters = Adapters {
         hasher: Arc::new(Sha256ContentHasher),
-        pdf_source: Arc::new(PdfiumTextSource::new(&config.pdf.pdfium_library)?),
+        figure_source: pdf.reader.clone(),
+        pdf_source: pdf.reader,
+        page_source: pdf.pages,
         cleaner: Arc::new(RuleBasedCleaner),
         splitter: Arc::new(SentencexSplitter),
         reader: library.clone(),
         writer: library,
+        openings: Arc::default(),
+        waiting_places: Arc::new(FsWaitingPlaces::new(&config.storage.data_dir)),
         clock: Arc::new(SystemClock),
         speech_engine,
         speech_engine_load_ms,
@@ -64,8 +74,58 @@ pub fn build_state(config: &Config) -> AppResult<AppState> {
     let settings = Settings { import_max_bytes: upload_max_bytes, default_voice: VoiceId::new(config.speech.default_voice.trim()), read_ahead, export };
     let services = assemble(adapters, settings)?;
     purge_removed_at_start(&services)?;
+    delete_unfinished_at_start(&services, UNFINISHED_IMPORT_AGE);
     resume_exports(&services)?;
-    Ok(AppState { services, upload_max_bytes })
+    Ok(AppState { services, upload_max_bytes, running: RunningRequests::default() })
+}
+
+/// What reads the PDFs, and what draws their pages.
+pub struct PdfAccess {
+    pub reader: Arc<dyn PdfReader>,
+    /// `None` when PDFs are read in this process: a page is only drawn in the worker.
+    pub pages: Option<Arc<dyn PdfPageSource>>,
+}
+
+/// The PDF reader the config picks. A missing worker program is logged here and named on the first import
+/// (`PdfReaderMissing`); the server still starts.
+pub fn open_pdf_reader(config: &PdfConfig) -> AppResult<PdfAccess> {
+    match config.reader {
+        PdfReaderKind::InProcess => {
+            info!(service = SERVICE, "PDFs are read in this process");
+            Ok(PdfAccess { reader: Arc::new(PdfiumTextSource::new(&config.pdfium_library)?), pages: None })
+        }
+        PdfReaderKind::Worker => {
+            let program = match &config.worker {
+                Some(program) => program.clone(),
+                None => WorkerProgram::beside_current_exe(PROGRAM_NAME)?,
+            };
+            if program.is_file() {
+                info!(service = SERVICE, worker = %program.display(), "PDFs are read in a worker program");
+            } else {
+                warn!(service = SERVICE, worker = %program.display(), "the PDF worker program is missing; imports will fail");
+            }
+            let launcher = WorkerProgram::new(&program, &config.pdfium_library, WorkerBudget::DESKTOP, memory_probe());
+            let reader = Arc::new(IsolatedPdfReader::new(Arc::new(launcher), PdfLimits::DEFAULT));
+            Ok(PdfAccess { reader: reader.clone(), pages: Some(reader) })
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn memory_probe() -> Arc<dyn MemoryProbe> {
+    Arc::new(lectrice_infra::LinuxMemory)
+}
+
+/// The free memory of other systems isn't known to the server: every PDF worker gets its whole budget.
+#[cfg(not(target_os = "linux"))]
+fn memory_probe() -> Arc<dyn MemoryProbe> {
+    struct Unknown;
+    impl MemoryProbe for Unknown {
+        fn free_memory(&self) -> Option<lectrice_domain::FreeMemory> {
+            None
+        }
+    }
+    Arc::new(Unknown)
 }
 
 /// Creates the folder and makes it the user's only (0700 on Unix, also when an older version made it): the books,

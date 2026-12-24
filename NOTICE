@@ -11,3 +11,13 @@ This product includes a Rust port of the speed-change path of Sonic
   as adapted in AndroidX Media3 (androidx.media3.common.audio.Sonic)
   Copyright 2017 The Android Open Source Project
   Licensed under the Apache License, Version 2.0
+
+This product includes the Adobe Glyph List
+(backend/crates/lectrice-infra/src/pdf/unicode_maps/glyphlist.txt):
+
+  Copyright 2002-2019 Adobe (http://www.adobe.com/)
+  Licensed under the BSD 3-Clause License; the full text is at the top of that file
+
+A program made of the core contains jpeg-encoder (MIT or Apache-2.0, and the IJG license for parts of it):
+
+  This software is based in part on the work of the Independent JPEG Group.

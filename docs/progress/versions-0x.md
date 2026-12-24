@@ -15,11 +15,10 @@ No tags created or moved, nothing committed or pushed, no branch switch or stash
 - Frontend desktop mock/About line and its test: `coreVersion` `1.2.0` → `0.3.0`.
 - Backend code comments that named our releases ("records saved before v1.1", "v1.0's id") → v0.2 / v0.1.
   The `kokoro-v1.0` engine id (Kokoro's model version) is unchanged.
-- Docs: `docs/HANDOFF.md` (pending item now done), `docs/2026-10-23-android-spec.md` (§3.2 pins, §3.4 semver rule,
+- Docs: `docs/2026-10-23-android-spec.md` (§3.2 pins, §3.4 semver rule,
   §3.5, M0), `docs/2026-10-21-design-spec.md` ("(v1.1)" markers → "(v0.2)"), `docs/android-logic/` (README, 10, 11,
   12, 18, 19), `docs/2026-10-23-android-design-brief.md` and the two Android mockups' About line
   ("Version 0.1.0 · core 0.2.0"). `README.md` and `backend/README.md` had no version mentions.
-- `CLAUDE.md`: only the "Versions are beta 0.x" pending item marked done.
 - Product-scope words ("not in v1", "Android v1", "web v1") and branch/file names (`feature/core-v1.1`,
   `core-v1.1.md`) are unchanged.
 
@@ -53,5 +52,5 @@ No tags created or moved, nothing committed or pushed, no branch switch or stash
   resolution for the current manifests; W2 may want to look at it.
 - Historical reports keep the old names on purpose (they describe what was true then): main
   `docs/progress/core-v1.1*.md`, desktop `docs/progress/D2.md`, `D3*.md`, `D6.md`, android `docs/results/*.json`
-  (`coreRevision: "v1.1.0"`), and the `CLAUDE.md` history entries.
+  (`coreRevision: "v1.1.0"`).
 - When `v0.3.0` is tagged: move the Android and desktop pins to `v0.3.0`.

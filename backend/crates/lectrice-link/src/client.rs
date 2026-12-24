@@ -18,7 +18,7 @@ use crate::error::{LinkError, LinkResult};
 use crate::flac::decode_clip;
 use crate::frame::FrameReader;
 use crate::identity::{KEY_BYTES, PeerId, StaticKeys};
-use crate::limits::{CLIP_CHUNK_BYTES, PROTOCOL_MINOR, SESSION_PROLOGUE, Timing, max_clip_samples};
+use crate::limits::{CLIP_CHUNK_BYTES, PROTOCOL_MINOR, SESSION_PROLOGUE, Timing, max_clip_samples, spoken_length};
 use crate::messages::{
     ByeReason, CancelScope, ClientMessage, ClipChunk, Hello, ItemError, Load, Make, Open, PairHello, Ready, Refusal, ServerMessage, Welcome,
 };
@@ -140,7 +140,8 @@ struct Pending {
 
 struct Wanted {
     batch_id: u32,
-    text_chars: usize,
+    /// For the clip bound ([`spoken_length`]).
+    text_length: usize,
 }
 
 /// One session with a paired computer.
@@ -248,7 +249,7 @@ impl Session {
         {
             let mut pending = lock(&self.pending);
             for item in &make.items {
-                pending.items.insert(item.item_id, Wanted { batch_id: make.batch_id, text_chars: item.text.chars().count() });
+                pending.items.insert(item.item_id, Wanted { batch_id: make.batch_id, text_length: spoken_length(&item.text) });
             }
         }
         self.send(&ClientMessage::Make(make))
@@ -438,9 +439,10 @@ impl ReaderLoop {
                 if pending.sample_rate != Some(chunk.sample_rate) {
                     return Err(LinkError::Protocol("clip sample rate"));
                 }
-                // An item cancelled meanwhile still gets its chunks read, then dropped.
-                let text_chars = pending.items.get(&chunk.item_id).map_or(0, |wanted| wanted.text_chars);
-                let max_samples = max_clip_samples(text_chars, chunk.sample_rate);
+                // An item cancelled meanwhile (a voice change cancels all) still gets its chunks read, then dropped. Its text is
+                // no longer known, so only the bound for any clip applies.
+                let text_length = pending.items.get(&chunk.item_id).map(|wanted| wanted.text_length);
+                let max_samples = max_clip_samples(text_length.unwrap_or(usize::MAX), chunk.sample_rate);
                 if u64::from(chunk.samples) > max_samples {
                     return Err(LinkError::LimitExceeded("clip length"));
                 }

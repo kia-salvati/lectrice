@@ -8,7 +8,7 @@ pub const CONFIG_PATH_ENV: &str = "LECTRICE_CONFIG";
 const OVERRIDE_PREFIX: &str = "LECTRICE_";
 const SECTION_SEPARATOR: char = '_';
 /// String keys the file may leave out (`config.toml` only shows them commented out), as `(section, key)`.
-const OPTIONAL_STRING_KEYS: [(&str, &str); 1] = [("storage", "cache_dir")];
+const OPTIONAL_STRING_KEYS: [(&str, &str); 2] = [("storage", "cache_dir"), ("pdf", "worker")];
 
 /// `LECTRICE_AUDIO_CACHE_MAX_MB=512` sets `[audio] cache_max_mb`, parsed as the type the file uses.
 pub fn apply_overrides(table: &mut Table, env: impl IntoIterator<Item = (String, String)>) -> Result<(), ConfigError> {

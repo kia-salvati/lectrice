@@ -5,19 +5,20 @@ import type { ExportFormat } from '../types/api';
 export const MAX_UPLOAD_MB = 200;
 export const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
 
-export const PLAYBACK_SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
-export type PlaybackSpeed = (typeof PLAYBACK_SPEEDS)[number];
-export const DEFAULT_SPEED: PlaybackSpeed = 1;
-
 /** Sentences fetched ahead of the one playing. */
 export const PREFETCH_AHEAD = 2;
 
 /** Measured Kokoro rate at 1× (spec §4: ≈ 18 characters per second). Used only for "time left". */
 export const SECONDS_PER_CHAR = 1 / 18;
 
-export const POSITION_SAVE_DELAY_MS = 1500;
+/** A place is saved as soon as the reader is there, but not more often than this. */
+export const POSITION_SAVE_INTERVAL_MS = 500;
 
 export const RECENT_PAGE_SIZE = 20;
+/** PDFs taken from one drop or one file dialog. */
+export const MAX_FILES_AT_ONCE = 50;
+/** The largest page the server gives (`ListOptions::MAX_LIMIT`). */
+export const MAX_PAGE_SIZE = 100;
 
 export const EXPORT_FORMATS: readonly ExportFormat[] = platform.exportFormats;
 
@@ -34,6 +35,8 @@ export const EXPORT_POLL_MAX_MS = 30_000;
 export const WIDE_SCREEN_QUERY = '(min-width: 1200px)';
 /** Phone layout: the chapters sheet becomes a full-width modal. */
 export const NARROW_SCREEN_QUERY = '(max-width: 720px)';
+/** A device without a mouse, and most likely without a keyboard. */
+export const TOUCH_ONLY_QUERY = '(hover: none) and (pointer: coarse)';
 
 /** Whether the reader closed the chapters rail; remembered across books. */
 export const RAIL_OPEN_STORAGE_KEY = 'lectrice.chaptersRailOpen';

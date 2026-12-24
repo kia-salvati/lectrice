@@ -1,23 +1,13 @@
 # Public cleanup: no book text in git (2026-10-23)
 
-Goal: the repo can be public. Nothing from the user's books (copyrighted) or the user's LinkedIn posts is in
-tracked files. Titles, chapter and section names, and generic patterns ("Click here to view code image",
+Goal: the repo can be public. No text of the five test books (copyrighted) is in
+tracked files. Generic patterns ("Click here to view code image",
 "Figure 2-1.", "Tweet This Book!") stay. Done in the `release/v1` worktree. Nothing committed.
 
 ## Remove from tracking (`git rm --cached`, the local copies stay)
-The files are already gitignored.
-- `docs/progress/B2-samples/clean-architecture-ch5-oo-programming.txt`
-- `docs/progress/B2-samples/design-patterns-abstract-factory.txt`
-- `docs/progress/B2-samples/designing-distributed-systems-ch2-sidecar.txt`
-- `docs/progress/B2-samples/kubernetes-book-ch14-api-security-rbac.txt`
-- `docs/progress/B2-samples/linkedin-posts-p8-30.txt`
-
-Moved, so they show as deleted (now local only in `backend/test-data/books/`):
-- `backend/crates/lectrice-domain/tests/fixtures/clean-architecture.jsonl`
-- `backend/crates/lectrice-domain/tests/fixtures/design-patterns.jsonl`
-- `backend/crates/lectrice-domain/tests/fixtures/designing-distributed-systems.jsonl`
-- `backend/crates/lectrice-domain/tests/fixtures/kubernetes-book.jsonl`
-- `backend/crates/lectrice-domain/tests/fixtures/linkedin-posts.jsonl`
+- `docs/progress/B2-samples/`: the review samples of the five books (already gitignored).
+- `backend/crates/lectrice-domain/tests/fixtures/*.jsonl`: the page fixtures of the five books, now local only in
+  `backend/test-data/books/`.
 
 ## Added
 - `backend/crates/lectrice-domain/tests/cleaning_invented.rs`: 25 tests on invented pages that copy the
@@ -37,7 +27,7 @@ Moved, so they show as deleted (now local only in `backend/test-data/books/`):
 - `backend/crates/lectrice-domain/tests/cleaning_support/mod.rs`: reads `backend/test-data/books/`; returns
   `None` and prints one "book tests skipped: … missing; rebuild it with …" line to the real stderr when a
   fixture is missing.
-- `backend/crates/lectrice-domain/tests/cleaning_{clean_architecture,design_patterns,distributed_systems,kubernetes,linkedin_posts,step_t_regressions}.rs`:
+- `backend/crates/lectrice-domain/tests/cleaning_{book_a,book_b,book_c,book_d,book_e,step_t_regressions}.rs`:
   return early when the fixture is missing; needles cut to a few words (or titles), full-sentence asserts
   replaced by short endings or shape checks (same blocks and rules checked).
 - `backend/crates/lectrice-infra/tests/pdf_fixtures.rs`, `pdf_support/mod.rs`: write and check the fixtures in

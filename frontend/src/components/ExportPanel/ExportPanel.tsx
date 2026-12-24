@@ -1,3 +1,5 @@
+import { readAloudText } from '../../utils/readAloud';
+import type { ReadAloud } from '../../types/document';
 import { EXPORT_FORMATS, EXPORT_FORMAT_EXTENSION, EXPORT_FORMAT_LABEL } from '../../config/constants';
 import controls from '../../styles/controls.module.css';
 import type { ExportFormat } from '../../types/api';
@@ -19,7 +21,7 @@ interface ExportPanelProps {
   timeLeftText: string | null;
   /** The voice the next export will use. */
   voiceName: string;
-  readSkipped: boolean;
+  readAloud: ReadAloud;
   fileUrl: string | null;
   downloadName: string;
   /** A request error (start, poll or cancel), separate from the job's own `failed` status. */
@@ -52,7 +54,7 @@ const StartControls = (props: ExportPanelProps) => (
     <div className={styles.row}>
       <button type="button" className={controls.button} disabled={!props.canStart} onClick={props.onStart}>{props.canStart ? 'Export whole book' : 'Needs the speech engine'}</button>
     </div>
-    <p className={styles.help}>{props.voiceName} voice · code and tables: {props.readSkipped ? 'read aloud' : 'cue only'} · runs in the background while you listen.</p>
+    <p className={styles.help}>{props.voiceName} voice · {readAloudText(props.readAloud)} · runs in the background while you listen.</p>
   </>
 );
 
@@ -70,7 +72,7 @@ const PHASE_VIEW: Record<ExportPhase, (props: ExportPanelProps) => React.ReactNo
   ),
   queued: (props) => (
     <>
-      <p className={styles.text}>Waiting to start…</p>
+      <p>Waiting to start…</p>
       <progress className={styles.progress} aria-label="Export progress" />
       <div className={styles.row}><CancelButton onCancel={props.onCancel} /></div>
     </>
@@ -78,7 +80,7 @@ const PHASE_VIEW: Record<ExportPhase, (props: ExportPanelProps) => React.ReactNo
   running: (props) => (
     <>
       <progress className={styles.progress} aria-label="Export progress" value={props.sentencesDone} max={props.sentencesTotal} />
-      <p className={styles.text}>{formatCount(props.sentencesDone)} of {formatCount(props.sentencesTotal)} sentences{props.timeLeftText ? ` · ${props.timeLeftText}` : ''}</p>
+      <p>{formatCount(props.sentencesDone)} of {formatCount(props.sentencesTotal)} sentences{props.timeLeftText ? ` · ${props.timeLeftText}` : ''}</p>
       <div className={styles.row}><CancelButton onCancel={props.onCancel} /></div>
     </>
   ),
@@ -99,17 +101,16 @@ const PHASE_VIEW: Record<ExportPhase, (props: ExportPanelProps) => React.ReactNo
   ),
   cancelled: (props) => (
     <>
-      <p className={styles.text}>Export cancelled.</p>
+      <p>Export cancelled.</p>
       <StartControls {...props} />
     </>
   ),
 };
 
 export const ExportPanel = (props: ExportPanelProps) => (
-  <section className={styles.panel} aria-label="Export audio">
-    <h2 className={styles.title}>Export audio</h2>
+  <>
     <FormatField format={props.format} onFormatChange={props.onFormatChange} disabled={FORMAT_LOCKED[props.phase]} />
     {PHASE_VIEW[props.phase](props)}
     {props.errorMessage && <p className={styles.error} role="alert">{props.errorMessage}</p>}
-  </section>
+  </>
 );

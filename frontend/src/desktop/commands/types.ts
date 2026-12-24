@@ -1,4 +1,7 @@
-import type { AudioExport } from '../../types/api';
+import type { BackupSettings } from '../../utils/backupSettings';
+import type { Theme } from '../../utils/theme';
+import type { AudioExport, ImportResult } from '../../types/api';
+import type { DocumentId } from '../../types/document';
 import type { DesktopErrorName } from '../../types/errors';
 
 /*
@@ -22,6 +25,10 @@ export interface ModelBundle {
   variant: ModelVariant;
   /** From the manifest: "Fast", "Full quality", "Small". */
   displayName: string;
+  /** From the manifest: the model itself, e.g. "Kokoro 82M v1.0". */
+  modelName: string;
+  /** From the manifest: which build of that model, e.g. "original, 32-bit". */
+  buildName: string;
   /** The download's file name, e.g. "….tar.bz2". */
   archiveName: string;
   /** The folder an unpacked bundle has. */
@@ -38,13 +45,28 @@ export interface ModelBundle {
 
 export type EngineStatus = 'missing' | 'loading' | 'ready' | 'failed';
 
+/** The voice engine wasn't loaded because this much memory wasn't free. */
+export interface MemoryShortage { neededBytes: number; availableBytes: number; }
+
+/** The last switch failed and the voice used before is back. */
+export interface FailedSwitch { bundleId: ModelBundleId; memory: MemoryShortage | null; }
+
 export type TransferSource = 'download' | 'import';
 
-export type TransferErrorName = Extract<DesktopErrorName, 'ModelDownloadFailed' | 'ModelChecksumMismatch' | 'StorageFull' | 'FileUnreadable'>;
+export type TransferErrorName = Extract<DesktopErrorName, 'ModelDownloadFailed' | 'ModelChecksumMismatch' | 'StorageFull' | 'StorageFailed' | 'FileUnreadable'>;
+
+/**
+ * The part of a download or import that failed. `request`: the server has no such file or refuses it; `connection`: the
+ * connection failed on every try, and what was loaded is kept.
+ */
+export type TransferStep = 'request' | 'connection' | 'download' | 'check' | 'unpack' | 'install';
+
+/** `unreachable`: no connection was made; `stalled`: it is open, but nothing comes; `cut`: it ended too early; `server`: an error that may pass. */
+export type WaitReason = 'unreachable' | 'stalled' | 'cut' | 'server';
 
 interface TransferProgress { bundleId: ModelBundleId; doneBytes: number; totalBytes: number; }
 
-/** The one download or file import that may be under way (spec §9.2). An import's bundle is known once its hash matched. */
+/** The one download or file import that may be under way (spec §9.2). An import's bundle is known once its hash matched, or (`failed` at `check`) when the file is an incomplete or damaged copy of it. */
 export type ModelTransfer =
   | { kind: 'none' }
   | { kind: 'starting'; bundleId: ModelBundleId }
@@ -52,13 +74,18 @@ export type ModelTransfer =
   /** The first damaged part is downloaded again; the second failure is `failed` with ModelChecksumMismatch. */
   | ({ kind: 'retrying' } & TransferProgress)
   | ({ kind: 'paused' } & TransferProgress)
-  | ({ kind: 'waitingForNetwork'; retryInSeconds: number } & TransferProgress)
+  | ({ kind: 'waitingForNetwork'; retryInSeconds: number; reason: WaitReason } & TransferProgress)
   | { kind: 'verifying'; bundleId: ModelBundleId | null; source: TransferSource; stage: 'checking' | 'unpacking' }
-  | { kind: 'failed'; bundleId: ModelBundleId | null; source: TransferSource; error: TransferErrorName };
+  | { kind: 'failed'; bundleId: ModelBundleId | null; source: TransferSource; step: TransferStep; error: TransferErrorName }
+  /** An imported file or folder is a model that is installed already: nothing was changed. Dismissed with cancel. */
+  | { kind: 'alreadyInstalled'; bundleId: ModelBundleId };
 
 export interface ModelStatus {
   bundles: readonly ModelBundle[];
   engine: EngineStatus;
+  /** With `engine: 'failed'`: too little memory was the reason. */
+  engineMemory: MemoryShortage | null;
+  failedSwitch: FailedSwitch | null;
   transfer: ModelTransfer;
   /** Free space on the drive that holds the models; null when the system can't tell. */
   freeBytes: number | null;
@@ -80,6 +107,16 @@ export interface AppInfo {
   os: DesktopOs;
   /** "x64" */
   arch: string;
+}
+
+export interface BookRemovalFacts {
+  /** The book's folder and its cached audio. */
+  freedBytes: number;
+  /** An export of it is waiting, running or paused; removing the book cancels it. */
+  hasUnfinishedExport: boolean;
+  /** Finished audiobooks still inside Lectrice. Files saved elsewhere are never touched and not counted. */
+  exportFiles: number;
+  exportBytes: number;
 }
 
 export type ExportUnavailableReason = 'ffmpegMissing' | 'ffmpegCannotMakeM4b' | 'bundledFfmpegMissing';
@@ -136,7 +173,7 @@ export type PhonePairing =
   | { kind: 'tooManyWrongCodes'; lastFrom: string | null }
   | { kind: 'coolingDown'; until: number };
 
-export interface PhoneModelRequest { bundleId: ModelBundleId; displayName: string; downloadBytes: number; phoneName: string; }
+export interface PhoneModelRequest { bundleId: ModelBundleId; displayName: string; modelName: string; downloadBytes: number; phoneName: string; }
 
 export interface PhoneHelperStatus {
   enabled: boolean;
@@ -155,6 +192,68 @@ export interface PhoneHelperStatus {
   port: number;
 }
 
+/**
+ * An export and the computer's own sleep: held off while it runs on mains power, let go on battery. `unavailable`: this
+ * system has no way to hold it.
+ */
+export type ExportAwake = 'notNeeded' | 'awake' | 'onBattery' | 'unavailable';
+
+/** A PDF opened with Lectrice from the file manager. The page never learns its path. */
+export interface OpenedFile { token: string; name: string; sizeBytes: number; }
+/** `leftOut`: how many more were opened than the shell keeps waiting. */
+export interface OpenedFiles { files: OpenedFile[]; leftOut: number; }
+
+/** What went into a new backup file. */
+export interface SavedBackup {
+  savedAt: string;
+  books: number;
+  /** Books in the library that are not in the file: they can't be read, or it had no room for them. */
+  booksLeftOut: number;
+  /** The same for books that wait for their PDF. */
+  waitingLeftOut: number;
+}
+
+/** What a backup file holds, before anything is restored. */
+export interface BackupSummary {
+  createdAt: string;
+  device: 'desktop' | 'android' | 'other';
+  booksHere: number;
+  /** They would wait for their PDF. */
+  booksMissing: number;
+  /** They aren't here, and the file has no place, bookmark or name for them. */
+  booksWithNothing: number;
+  /** Entries of the file that can't be believed. */
+  booksSkipped: number;
+  hasSettings: boolean;
+}
+
+/** What a restore came to. */
+export interface RestoreReport {
+  booksUpdated: number;
+  /** They had everything the backup knows. */
+  booksUnchanged: number;
+  /** They get their place, bookmarks and name when their PDF is added. */
+  booksWaiting: number;
+  /** They would wait, too, but there is only room for so many. */
+  booksLeftOut: number;
+  /** They aren't here, and the file has nothing for them. */
+  booksWithNothing: number;
+  booksSkipped: number;
+  /** They couldn't be read or written and are as they were. */
+  booksFailed: number;
+  /** No room in the book, or none among the books that wait. */
+  bookmarksLeftOut: number;
+  /** No room for them among the books that wait. Their bookmarks are kept. */
+  notesLeftOut: number;
+  /** Notes that were here and gave way to a different one in the backup, which was changed later. */
+  notesReplaced: number;
+  /** Notes in the backup that gave way to a different one here. */
+  notesNotUsed: number;
+  openBookKeptPlace: boolean;
+  /** Null when they weren't asked for. */
+  settings: BackupSettings | null;
+}
+
 export interface DesktopCommands {
   appInfo(): Promise<AppInfo>;
   licenses(): Promise<Licenses>;
@@ -164,7 +263,7 @@ export interface DesktopCommands {
   /** Starts, resumes or retries the download of one bundle. */
   modelDownloadStart(bundleId: ModelBundleId): Promise<void>;
   modelDownloadPause(): Promise<void>;
-  /** Also deletes the partial download. */
+  /** Also deletes the partial download. After a failed download or import it only clears the failure. */
   modelDownloadCancel(): Promise<void>;
   /**
    * Opens the native file (or folder) dialog on the Rust side; progress and failures come through `onModelStatus`.
@@ -177,6 +276,22 @@ export interface DesktopCommands {
   modelDelete(bundleId: ModelBundleId): Promise<ModelDeleteResult>;
   /** "Not now, just read". */
   modelSetupDismiss(): Promise<void>;
+  /** The files opened from outside that nobody took yet, each handed out once. */
+  takeOpenedFiles(): Promise<OpenedFiles>;
+  /** Files that were taken but won't be imported: the shell lets go of them. */
+  dropOpenedFiles(tokens: string[]): Promise<void>;
+  /** More files are waiting (the `opened-files` event). Returns the unsubscribe. */
+  onOpenedFiles(listener: () => void): () => void;
+  /** Adds an opened file; a token works once. Cancelled by `api.cancelRequest(requestId)`. */
+  importOpenedFile(token: string, requestId: string): Promise<ImportResult>;
+  /** What the question before a removal says. */
+  bookRemovalFacts(documentId: DocumentId): Promise<BookRemovalFacts>;
+  /** Hides the book and pauses its unfinished export. Several can wait together for `bookPurge`. */
+  bookRemove(documentId: DocumentId, deleteExports: boolean): Promise<void>;
+  /** "Undo": the book is back as it was. Rejects with `DocumentNotFound` once it was deleted. */
+  bookRestore(documentId: DocumentId): Promise<void>;
+  /** The undo time is over: every removed book is deleted. Quitting does the same. */
+  bookPurge(): Promise<void>;
   /** Every book's exports, newest first (the "ready" toast). */
   exportList(): Promise<AudioExport[]>;
   /** Moves the finished file where the user picks; rejects with `StorageFull` or `StorageFailed`. */
@@ -185,7 +300,32 @@ export interface DesktopCommands {
   exportReveal(exportId: string): Promise<void>;
   /** The ffmpeg check (spec §8.1); while it fails, every call looks again ("Check again"). */
   exportAvailability(): Promise<ExportAvailability>;
+  exportAwake(): Promise<ExportAwake>;
+  /** The `export-awake` event. Returns the unsubscribe. */
+  onExportAwake(listener: (awake: ExportAwake) => void): () => void;
+  /** `playing`: the reader wants to hear the book, also while its audio is prepared. Repeated while it plays. */
+  listeningState(state: { playing: boolean; stayAwake: boolean }): Promise<void>;
+  /** Opens the save dialog. Null when it was closed. */
+  backupSave(settings: BackupSettings): Promise<SavedBackup | null>;
+  /** Opens the file dialog and reads the file. Null when it was closed. Rejects with `BackupInvalid`, `BackupTooNew` or `FileUnreadable`. */
+  backupOpen(): Promise<{ token: string; summary: BackupSummary } | null>;
+  /** The place of `openBook` stays as it is. After a failure the token is still good. */
+  backupRestore(request: { token: string; withSettings: boolean; openBook: DocumentId | null }): Promise<RestoreReport>;
+  /** The question was cancelled. */
+  backupDiscard(token: string): Promise<void>;
+  /** How many books of restored backups wait for their PDF. */
+  backupWaiting(): Promise<number>;
+  /** Deletes their places, bookmarks and names for good, and says how many books that were. */
+  backupForgetWaiting(): Promise<number>;
   openLink(linkId: LinkId): Promise<void>;
+  /** The card of a note is open: before the window closes, the shell asks whether everything typed is saved. */
+  noteOpen(open: boolean): Promise<void>;
+  /** That question (the `window-closing` event); the window waits a moment for `windowCloseAnswer`. Returns the unsubscribe. */
+  onWindowClosing(listener: () => void): () => void;
+  /** Everything typed is saved, or (false) the window should stay open. */
+  windowCloseAnswer(mayClose: boolean): Promise<void>;
+  /** The theme picked in the page: the window's background and title bar follow it, also at the next start. */
+  windowTheme(theme: Theme): Promise<void>;
   phoneHelperStatus(): Promise<PhoneHelperStatus>;
   /** Status changes (the `phone-helper` event, at most 2 per second). Returns the unsubscribe. */
   onPhoneHelperStatus(listener: (status: PhoneHelperStatus) => void): () => void;

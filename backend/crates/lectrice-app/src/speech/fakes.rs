@@ -331,6 +331,7 @@ impl DocumentReader for ListedReader {
         Ok(Some(DocumentSummary {
             id: id.clone(),
             title: "T".into(),
+            pdf_title: "T".into(),
             source_file_name: "t.pdf".into(),
             page_count: 1,
             sentence_count: 0,
@@ -338,6 +339,7 @@ impl DocumentReader for ListedReader {
             added_at: at,
             last_opened_at: at,
             last_sentence_id: None,
+            listened_at: None,
         }))
     }
 

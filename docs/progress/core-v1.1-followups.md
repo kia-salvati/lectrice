@@ -61,8 +61,8 @@ build_args+=(--config "build.rustflags=[\"--remap-path-prefix=$HOME=/home\", \"-
 | `cargo fmt --check` | ok |
 | `cargo clippy --all-targets -- -D warnings` | ok |
 | `cargo test` | ok: 428 passed, 0 failed, 12 ignored |
-| `cargo build --release` | ok; `strings target/release/lectrice-api \| grep -c /home/kia` = **306** (all `~/.cargo/registry/src/...`) |
-| `./build-release.sh` | ok; `grep -c /home/kia` = **0** |
+| `cargo build --release` | ok; `strings target/release/lectrice-api \| grep -c "$HOME"` = **306** (all `~/.cargo/registry/src/...`) |
+| `./build-release.sh` | ok; `grep -c "$HOME"` = **0** |
 
 What remains in the remapped binary: 323 `/cargo/registry/src/...` paths (crate panic locations, now without the user)
 and 261 `/home/runner/work/...` paths. Those come from sherpa-onnx's prebuilt static libraries (built on GitHub's CI

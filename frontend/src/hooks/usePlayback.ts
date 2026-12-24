@@ -1,19 +1,25 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api } from '../api';
-import { ClientError, hasErrorName, isAbortError, toAppError } from '../api/errors';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { hasErrorName, toAppError } from '../api/errors';
 import type { AppError } from '../api/errors';
-import { DEFAULT_SPEED, POSITION_SAVE_DELAY_MS, PREFETCH_AHEAD, SECONDS_PER_CHAR } from '../config/constants';
-import type { PlaybackSpeed } from '../config/constants';
-import type { OpenedDocument } from '../types/document';
-import { buildPlaybackOrder, firstPlayableFromBlock, prefetchWindow, secondsLeft, startingSentenceId, stepFrom } from '../utils/playbackOrder';
+import { SECONDS_PER_CHAR } from '../config/constants';
+import type { OpenedDocument, ReadAloud } from '../types/document';
+import type { JumpHistory } from '../utils/jumpHistory';
+import type { Move } from '../utils/moves';
+import { buildPlaybackOrder, resolvePlayable, secondsLeft } from '../utils/playbackOrder';
 import type { PlaybackOrder } from '../utils/playbackOrder';
 import type { PlaybackStatus } from '../utils/playerStatus';
-import { createSentenceAudioBuffer } from './sentenceAudioBuffer';
-import type { SentenceAudioBuffer } from './sentenceAudioBuffer';
+import { speedRate } from '../utils/speed';
+import { readAloudSetting, speedSetting } from './settings';
+import { useStepBack } from './useStepBack';
+import { useStoredSetting } from './storedSetting';
+import { playbackFailure, useAudioElement, usePlayPause } from './useAudioElement';
 import { useMediaSession } from './useMediaSession';
-
-/** Which sentence the audio element holds, for which voice buffer and retry round. */
-interface LoadedAudio { buffer: SentenceAudioBuffer; sentenceId: number; reloadToken: number; }
+import { useReadingPlace } from './useReadingPlace';
+import { useSavedPosition } from './useSavedPosition';
+import { useSentenceAudio } from './useSentenceAudio';
+import { useSettling } from './useSettling';
+import { useSleepTimer } from './useSleepTimer';
+import type { SleepTimer } from './useSleepTimer';
 
 interface UsePlaybackArgs {
   document: OpenedDocument;
@@ -34,23 +40,31 @@ export interface Playback {
   position: number;
   playableCount: number;
   status: PlaybackStatus;
-  speed: PlaybackSpeed;
+  /** Whole percent, the same for every book. */
+  speedPercent: number;
   /** "Read code & tables aloud". */
-  readSkipped: boolean;
+  readAloud: ReadAloud;
   secondsLeft: number;
   /** What is read, in order: for time estimates between two sentences (the chapter's "min left"). */
   order: PlaybackOrder;
   /** Audio for the current sentence could not be made or played. Engine failures go to onEngineUnavailable instead. */
   audioError: AppError | null;
+  /** Why the place in the book can't be saved. */
+  placeProblem: string | null;
+  dismissPlaceProblem: () => void;
+  sleep: SleepTimer;
+  /** The way back after a jump, and the page it leads to. */
+  jumps: JumpHistory;
+  backPageIndex: number | null;
   togglePlay: () => void;
-  next: () => void;
-  previous: () => void;
-  /** Any sentence id, even a non-playable one (it resolves to the next playable sentence). */
-  jumpTo: (sentenceId: number) => void;
-  jumpToBlock: (blockIndex: number) => void;
-  seekToPosition: (position: number) => void;
-  setSpeed: (speed: PlaybackSpeed) => void;
-  setReadSkipped: (readSkipped: boolean) => void;
+  /** Pauses for a note that is being written, if it plays. */
+  waitForNote: () => void;
+  /** The note is written: it plays on if it had to wait, unless the reader pressed play or pause meanwhile or went somewhere else. */
+  goOnAfterNote: () => void;
+  /** Every step and jump the reader makes. It plays on from there, or stays paused. */
+  moveTo: (move: Move) => void;
+  setSpeedPercent: (percent: number) => void;
+  setReadAloud: (readAloud: ReadAloud) => void;
   retryAudio: () => void;
   skipFailedSentence: () => void;
 }
@@ -61,223 +75,127 @@ const playbackStatus = ({ ended, playing, isLoaded }: { ended: boolean; playing:
   return isLoaded ? 'playing' : 'preparing';
 };
 
+/** Reading a book aloud: joins the place in the book, its sound and the saved position, and holds whether the reader wants it to play. */
 export const usePlayback = ({ document, voiceId, canPlay: engineCanPlay, onEngineUnavailable }: UsePlaybackArgs): Playback => {
   const canPlay = engineCanPlay && voiceId !== null;
-  const [readSkipped, setReadSkipped] = useState(false);
-  const order = useMemo(() => buildPlaybackOrder(document, readSkipped), [document, readSkipped]);
-  // The user's last request, which may be any sentence id. The playable current sentence is derived from it,
-  // so flipping readSkipped mid-book needs no extra state: a cue becomes the block's first sentence and back.
-  const [requestedSentenceId, setRequestedSentenceId] = useState<number | null>(document.lastSentenceId);
-  const currentSentenceId = startingSentenceId(order, requestedSentenceId);
+  const [readAloud, setReadAloud] = useStoredSetting(readAloudSetting);
+  const [speedPercent, setSpeedPercent] = useStoredSetting(speedSetting);
+  const rate = speedRate(speedPercent);
   const [wantsToPlay, setWantsToPlay] = useState(false);
-  const [ended, setEnded] = useState(false);
-  const [loaded, setLoaded] = useState<LoadedAudio | null>(null);
-  const [speed, setSpeed] = useState<PlaybackSpeed>(DEFAULT_SPEED);
   const [audioError, setAudioError] = useState<AppError | null>(null);
-  const [reloadToken, setReloadToken] = useState(0);
 
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const currentRef = useRef(currentSentenceId);
-  const orderRef = useRef(order);
-  const speedRef = useRef(speed);
-  const engineUnavailableRef = useRef(onEngineUnavailable);
+  const order = useMemo(() => buildPlaybackOrder(document, readAloud), [document, readAloud]);
+  const place = useReadingPlace(order, document.lastSentenceId);
+  const { currentSentenceId, ended } = place;
 
-  useEffect(() => {
-    currentRef.current = currentSentenceId;
-    orderRef.current = order;
-    speedRef.current = speed;
-    engineUnavailableRef.current = onEngineUnavailable;
+  const player = useAudioElement({
+    rate,
+    onEnded: () => {
+      if (!holdsCurrent()) return;
+      // The sleep timer pauses at the next sentence, so Play goes on from there.
+      const isTimeToSleep = sleep.stopsNow();
+      if (!place.advance() || isTimeToSleep) setWantsToPlay(false);
+    },
+    onUnplayable: (failure) => {
+      const isCurrent = holdsCurrent();
+      drop();
+      if (!isCurrent) return;
+      setWantsToPlay(false);
+      setAudioError(failure);
+    },
   });
 
-  const buffer = useMemo(() => (voiceId === null ? null : createSentenceAudioBuffer(api.getSentenceAudio, document.id, voiceId)), [document.id, voiceId]);
-  useEffect(() => () => buffer?.clear(), [buffer]);
-  // Declared before the load effect so the first request already carries the right rate and switch.
-  useEffect(() => buffer?.setContext({ rate: speed, readSkipped }), [buffer, speed, readSkipped]);
-
-  // One audio element for the whole session: it keeps the playback rate and a single set of listeners.
-  useEffect(() => {
-    const audio = new Audio();
-    audio.preload = 'auto';
-    audioRef.current = audio;
-    const handleEnded = () => {
-      const current = currentRef.current;
-      const following = current === null ? null : stepFrom(orderRef.current, current, 1);
-      if (following === null) {
-        setWantsToPlay(false);
-        setEnded(true);
+  const { isLoaded, holdsCurrent, reload, drop } = useSentenceAudio({
+    player,
+    documentId: document.id,
+    order,
+    currentSentenceId,
+    voiceId,
+    rate,
+    readAloud,
+    isEnabled: canPlay,
+    onFailed: (cause) => {
+      setWantsToPlay(false);
+      if (hasErrorName(cause, 'SpeechEngineUnavailable')) {
+        onEngineUnavailable();
         return;
       }
-      setRequestedSentenceId(following);
-    };
-    const handleError = () => {
-      if (!audio.getAttribute('src')) return;
-      setWantsToPlay(false);
-      setAudioError(new ClientError('AudioPlaybackFailed'));
-    };
-    audio.addEventListener('ended', handleEnded);
-    audio.addEventListener('error', handleError);
-    return () => {
-      audio.removeEventListener('ended', handleEnded);
-      audio.removeEventListener('error', handleError);
-      audio.pause();
-      audio.removeAttribute('src');
-      audio.load();
-      audioRef.current = null;
-    };
-  }, []);
+      console.error('Sentence audio failed', cause);
+      setAudioError(toAppError(cause));
+    },
+  });
 
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    audio.defaultPlaybackRate = speed;
-    audio.playbackRate = speed;
-  }, [speed]);
-
-  // Load the current sentence into the element and prefetch the next ones. Nothing is requested while the
-  // engine is down: health already says so, and every audio request would only fail the same way.
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio || buffer === null || currentSentenceId === null || !canPlay) return;
-    let cancelled = false;
-    audio.pause();
-    const wanted = prefetchWindow(order, currentSentenceId, PREFETCH_AHEAD);
-    buffer.keepOnly(wanted);
-    const current = buffer.get(currentSentenceId);
-    current.then((url) => {
-      if (cancelled) return;
-      audio.src = url;
-      // Loading a new src resets playbackRate to defaultPlaybackRate, so set both.
-      audio.defaultPlaybackRate = speedRef.current;
-      audio.playbackRate = speedRef.current;
-      setLoaded({ buffer, sentenceId: currentSentenceId, reloadToken });
-    }).catch((error: unknown) => {
-      if (cancelled || isAbortError(error)) return;
-      setWantsToPlay(false);
-      if (hasErrorName(error, 'SpeechEngineUnavailable')) {
-        engineUnavailableRef.current();
-        return;
-      }
-      console.error('Sentence audio failed', error);
-      setAudioError(toAppError(error));
-    });
-    // The prefetches wait for the current sentence: the server makes one at a time, and requests sent together may
-    // reach it in any order, so the sentence the listener waits for could otherwise come last.
-    const prefetchRest = () => {
-      if (cancelled) return;
-      for (const sentenceId of wanted.slice(1)) {
-        buffer.get(sentenceId).catch((error: unknown) => {
-          if (!isAbortError(error)) console.warn('Prefetch failed; will retry when needed', error);
-        });
-      }
-    };
-    current.then(prefetchRest, prefetchRest);
-    return () => {
-      cancelled = true;
-    };
-  }, [buffer, order, currentSentenceId, reloadToken, canPlay]);
-
-  // Play or pause the element to match intent, once the current sentence is loaded.
-  const isLoaded = loaded !== null && loaded.buffer === buffer && loaded.sentenceId === currentSentenceId && loaded.reloadToken === reloadToken;
   // The engine failing (canPlay false) stops playback without extra state.
   const isPlaying = wantsToPlay && canPlay;
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    if (!isPlaying || !isLoaded) {
-      audio.pause();
-      return;
-    }
-    audio.play().catch((error: unknown) => {
-      // AbortError: play() was interrupted by pause() or a new src, which is expected when jumping.
-      if (isAbortError(error)) return;
-      console.error('Audio play() failed', error);
-      setWantsToPlay(false);
-      if (!(error instanceof DOMException && error.name === 'NotAllowedError')) setAudioError(new ClientError('AudioPlaybackFailed', { cause: error }));
-    });
-  }, [isPlaying, isLoaded]);
+  usePlayPause(player.audio, isPlaying && isLoaded, (cause) => {
+    console.error('Audio play() failed', cause);
+    setWantsToPlay(false);
+    if (!(cause instanceof DOMException && cause.name === 'NotAllowedError')) setAudioError(playbackFailure(player.audio, cause));
+  });
 
-  // Save the position a moment after it stops changing, on pause, and when leaving.
-  // Starts at the opening sentence, so just opening a book (or reopening it) doesn't save a position.
-  const lastSavedRef = useRef(currentSentenceId);
-  const savePosition = useCallback((sentenceId: number) => {
-    if (sentenceId === lastSavedRef.current) return;
-    lastSavedRef.current = sentenceId;
-    api.saveReadingPosition(document.id, sentenceId).catch((error: unknown) => console.warn('Could not save reading position', error));
-  }, [document.id]);
+  const status = playbackStatus({ ended, playing: isPlaying, isLoaded });
+  const sleep = useSleepTimer({ audio: player.audio, toc: document.toc, order, currentSentenceId, isSounding: status === 'playing' });
 
-  useEffect(() => {
-    if (currentSentenceId === null) return;
-    const timer = setTimeout(() => savePosition(currentSentenceId), POSITION_SAVE_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [currentSentenceId, savePosition]);
+  const { save: savePosition, heardAt, movedInSilence, problem: placeProblem, dismissProblem: dismissPlaceProblem } = useSavedPosition(document, currentSentenceId, status === 'playing');
+  const stepsBack = useStepBack({ order, toc: document.toc, currentSentenceId, heardAt, sound: { voiceId, speedPercent, readAloud } });
+  useSettling(place.jumps, status === 'playing', place.settleHere);
 
-  useEffect(() => {
-    const flush = () => {
-      if (currentRef.current !== null) savePosition(currentRef.current);
-    };
-    window.addEventListener('pagehide', flush);
-    return () => {
-      window.removeEventListener('pagehide', flush);
-      flush();
-    };
-  }, [savePosition]);
-
-  const jumpTo = useCallback((sentenceId: number) => {
-    setEnded(false);
-    setAudioError(null);
-    setRequestedSentenceId(sentenceId);
-  }, []);
-
-  const jumpToBlock = useCallback((blockIndex: number) => {
-    const target = firstPlayableFromBlock(order, blockIndex);
-    if (target !== null) jumpTo(target);
-  }, [order, jumpTo]);
+  /** Paused by `waitForNote`, and nobody has asked for anything else since. */
+  const isWaitingRef = useRef(false);
 
   const pause = useCallback(() => {
+    isWaitingRef.current = false;
     setWantsToPlay(false);
-    if (currentRef.current !== null) savePosition(currentRef.current);
+    savePosition();
   }, [savePosition]);
 
-  const play = useCallback(() => {
+  const play = () => {
+    isWaitingRef.current = false;
     if (!canPlay || currentSentenceId === null) return;
     setAudioError(null);
-    if (ended) {
-      setEnded(false);
-      setRequestedSentenceId(order.sentenceIds[0] ?? null);
-    }
+    const steps = stepsBack();
+    if (ended) place.startOver();
+    else if (steps > 0) place.stepBack(steps);
+    // After a failure nothing else asks for the audio again; a request that is still under way is shared.
+    if (!isLoaded) reload();
     setWantsToPlay(true);
-  }, [canPlay, currentSentenceId, ended, order]);
+  };
 
-  const togglePlay = useCallback(() => (isPlaying ? pause() : play()), [isPlaying, pause, play]);
+  const togglePlay = () => (isPlaying ? pause() : play());
 
-  const step = useCallback((offset: number) => {
-    if (currentSentenceId === null) return;
-    const target = stepFrom(order, currentSentenceId, offset);
-    if (target !== null) jumpTo(target);
-  }, [currentSentenceId, order, jumpTo]);
+  const waitForNote = () => {
+    if (!isPlaying) return;
+    pause();
+    isWaitingRef.current = true;
+  };
+  const goOnAfterNote = () => {
+    if (isWaitingRef.current) play();
+  };
 
-  const next = useCallback(() => step(1), [step]);
-  const previous = useCallback(() => step(-1), [step]);
-
-  const seekToPosition = useCallback((position: number) => {
-    const target = order.sentenceIds[position];
-    if (target !== undefined) jumpTo(target);
-  }, [order, jumpTo]);
+  const { moveTo: movePlace } = place;
+  const moveTo = useCallback((move: Move) => {
+    if (!movePlace(move)) return;
+    isWaitingRef.current = false;
+    setAudioError(null);
+    if (!isPlaying) movedInSilence();
+  }, [movePlace, isPlaying, movedInSilence]);
+  const next = useCallback(() => moveTo({ kind: 'step', by: 1 }), [moveTo]);
+  const previous = useCallback(() => moveTo({ kind: 'step', by: -1 }), [moveTo]);
 
   const retryAudio = useCallback(() => {
     setAudioError(null);
-    setReloadToken((token) => token + 1);
+    reload();
     setWantsToPlay(canPlay);
-  }, [canPlay]);
+  }, [canPlay, reload]);
 
   const skipFailedSentence = useCallback(() => {
     next();
     setWantsToPlay(canPlay);
   }, [next, canPlay]);
 
-  const status = playbackStatus({ ended, playing: isPlaying, isLoaded });
   useMediaSession({ title: document.title, status, play, pause, next, previous });
 
+  const backTo = place.jumps.backTo === null ? null : resolvePlayable(order, place.jumps.backTo);
   const position = currentSentenceId === null ? 0 : order.positionOf.get(currentSentenceId) ?? 0;
 
   return {
@@ -287,19 +205,22 @@ export const usePlayback = ({ document, voiceId, canPlay: engineCanPlay, onEngin
     position,
     playableCount: order.sentenceIds.length,
     status,
-    speed,
-    readSkipped,
-    secondsLeft: currentSentenceId === null ? 0 : secondsLeft(order, currentSentenceId, speed, SECONDS_PER_CHAR),
+    speedPercent,
+    readAloud,
+    secondsLeft: currentSentenceId === null ? 0 : secondsLeft(order, currentSentenceId, rate, SECONDS_PER_CHAR),
     order,
     audioError,
+    placeProblem,
+    dismissPlaceProblem,
+    sleep,
+    jumps: place.jumps,
+    backPageIndex: backTo === null ? null : order.pageIndexOf.get(backTo) ?? null,
     togglePlay,
-    next,
-    previous,
-    jumpTo,
-    jumpToBlock,
-    seekToPosition,
-    setSpeed,
-    setReadSkipped,
+    waitForNote,
+    goOnAfterNote,
+    moveTo,
+    setSpeedPercent,
+    setReadAloud,
     retryAudio,
     skipFailedSentence,
   };

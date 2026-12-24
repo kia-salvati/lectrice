@@ -6,6 +6,8 @@ const LANGUAGE: &str = "en";
 /// Abbreviations that sentencex may split after; a sentence ending in one of them is joined to the next.
 /// Compared case-insensitively against the sentence's last word.
 const EXTRA_ABBREVIATIONS: [&str; 14] = ["e.g.", "i.e.", "dr.", "fig.", "figs.", "al.", "eq.", "eqs.", "u.s.", "u.k.", "vs.", "cf.", "approx.", "ch."];
+/// `(12)`, `(b)` and `(viii)` mark items, `(words)` are text.
+const MAX_MARKER_CHARS: usize = 4;
 /// Footnote marks as the cleaner shows them.
 const SUPERSCRIPT_DIGITS: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
 
@@ -15,7 +17,10 @@ pub struct SentencexSplitter;
 
 impl SentenceSplitter for SentencexSplitter {
     fn split(&self, text: &str) -> Vec<Range<usize>> {
-        let raw = sentencex::get_sentence_boundaries(LANGUAGE, text).into_iter().map(|boundary| boundary.start_byte..boundary.end_byte);
+        // sentencex keeps an item with a number in brackets whole, however many sentences it has.
+        let marker = leading_marker(text);
+        let boundaries = sentencex::get_sentence_boundaries(LANGUAGE, &text[marker..]);
+        let raw = boundaries.into_iter().map(|boundary| marker + boundary.start_byte..marker + boundary.end_byte);
         let mut sentences: Vec<Range<usize>> = Vec::new();
         for range in raw {
             let Some(mut range) = trim(text, range) else { continue };
@@ -28,8 +33,26 @@ impl SentenceSplitter for SentencexSplitter {
                 _ => sentences.push(range),
             }
         }
+        // The marker belongs to the first sentence of its item.
+        if let Some(first) = sentences.first_mut().filter(|_| marker > 0) {
+            first.start = text.len() - text.trim_start().len();
+        }
         sentences
     }
+}
+
+/// The length of the numbers or letters in brackets that the text starts with (`(1) `, `(b) `, `(2) (iv) `).
+fn leading_marker(text: &str) -> usize {
+    let mut rest = text.trim_start();
+    while let Some((marker, after)) = rest.strip_prefix('(').and_then(|inside| inside.split_once(')')) {
+        let is_marker = (1..=MAX_MARKER_CHARS).contains(&marker.len()) && marker.bytes().all(|byte| byte.is_ascii_alphanumeric());
+        let text_after = after.trim_start();
+        if !is_marker || text_after.len() == after.len() || text_after.is_empty() {
+            break;
+        }
+        rest = text_after;
+    }
+    if rest.len() == text.trim_start().len() { 0 } else { text.len() - rest.len() }
 }
 
 fn trim(text: &str, range: Range<usize>) -> Option<Range<usize>> {
@@ -60,7 +83,11 @@ fn should_join(text: &str, previous: &Range<usize>, next: &Range<usize>) -> bool
         && before[..before.len() - 1].ends_with(|character: char| character.is_ascii_digit())
         && next.start == previous.end
         && after.starts_with(|character: char| character.is_ascii_digit());
-    ends_with_abbreviation || splits_a_decimal
+    // sentencex takes the end of `(kind 2)` for the number of a list item.
+    let is_in_brackets = |text: &str| text.rfind('(').is_some_and(|open| !text[open..].contains(')'));
+    let splits_a_bracket =
+        !before.ends_with(['.', '?', '!', ':']) && is_in_brackets(before) && after.contains(')') && !text[previous.end..next.start].contains('\n');
+    ends_with_abbreviation || splits_a_decimal || splits_a_bracket
 }
 
 #[cfg(test)]
@@ -89,6 +116,15 @@ mod tests {
     }
 
     #[test]
+    fn an_item_with_a_number_in_brackets_has_its_sentences() {
+        assert_eq!(sentences("(1) The lamp burns. Who fills it? The keeper."), ["(1) The lamp burns.", "Who fills it?", "The keeper."]);
+        assert_eq!(sentences(" (b) (iv) It rains. We wait."), ["(b) (iv) It rains.", "We wait."]);
+        assert_eq!(sentences("(2) One sentence."), ["(2) One sentence."]);
+        assert_eq!(sentences("(Tuesday) It rains. We wait."), ["(Tuesday) It rains.", "We wait."]);
+        assert_eq!(sentences("(1)"), ["(1)"]);
+    }
+
+    #[test]
     fn decimals_and_quotes_stay_whole() {
         assert_eq!(sentences("Pi is 3.14 roughly. Next."), ["Pi is 3.14 roughly.", "Next."]);
         assert_eq!(sentences("Version 1.29 shipped. Then 2.0 came."), ["Version 1.29 shipped.", "Then 2.0 came."]);
@@ -100,6 +136,12 @@ mod tests {
         assert_eq!(sentences("The note is below. ¹ Then a new one."), ["The note is below. ¹", "Then a new one."]);
         assert_eq!(sentences("Read on.² Next."), ["Read on.²", "Next."]);
         assert_eq!(sentences("Only this. ³"), ["Only this. ³"]);
+    }
+
+    #[test]
+    fn a_number_that_closes_a_bracket_starts_no_sentence() {
+        assert_eq!(sentences("Lamp (kind 0) | Burns oil. It is old."), ["Lamp (kind 0) | Burns oil.", "It is old."]);
+        assert_eq!(sentences("He has two (or 3) lamps. They burn."), ["He has two (or 3) lamps.", "They burn."]);
     }
 
     #[test]

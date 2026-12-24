@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use lectrice_domain::{
-    AppError, AppResult, AudioCache, AudioEncoder, AudioKey, AudioRetention, DocumentId, DocumentReader, ErrorName, SentenceId, SpeechEngine, SpeechRequest,
-    VoiceId,
+    AppError, AppResult, AudioCache, AudioEncoder, AudioKey, AudioRetention, DocumentId, DocumentReader, ErrorName, ReadAloud, SentenceId, SpeechEngine,
+    SpeechRequest, VoiceId,
 };
 use tracing::{info, warn};
 
@@ -28,7 +28,7 @@ const THREAD_NAME: &str = "prepare";
 pub struct PrepareArgs {
     pub document_id: DocumentId,
     pub voice_id: VoiceId,
-    pub read_skipped: bool,
+    pub read_aloud: ReadAloud,
     /// Inclusive sentence ids; only the playable sentences between them are made.
     pub from: SentenceId,
     pub to: SentenceId,
@@ -113,13 +113,13 @@ impl PrepareJobs {
 
     /// The playable sentences of the range, pinned so the cache window keeps them.
     fn range(&self, args: PrepareArgs) -> AppResult<(AudioKey, Vec<(SentenceId, String)>)> {
-        let PrepareArgs { document_id, voice_id, read_skipped, from, to } = args;
+        let PrepareArgs { document_id, voice_id, read_aloud, from, to } = args;
         if !self.deps.engine.voices().iter().any(|voice| voice.id == voice_id) {
             return Err(AppError::new(ErrorName::VoiceUnknown).with_detail(format!("voice {voice_id}")));
         }
         let document = self.deps.reader.find(&document_id)?.ok_or_else(|| AppError::new(ErrorName::DocumentNotFound))?;
         let (low, high) = (from.0.min(to.0), from.0.max(to.0));
-        let sentences: Vec<(SentenceId, String)> = playable_in_order(&document, read_skipped)
+        let sentences: Vec<(SentenceId, String)> = playable_in_order(&document, read_aloud)
             .into_iter()
             .filter(|(_, sentence)| (low..=high).contains(&sentence.id.0) && !sentence.spoken_text().trim().is_empty())
             .map(|(_, sentence)| (sentence.id, sentence.spoken_text().to_string()))
@@ -239,6 +239,7 @@ mod tests {
                 text: None,
                 sentences: vec![Sentence { id: SentenceId(id), text: format!("{id:04} words to say."), page_index: 1, speech_text: None }],
                 cue: None,
+                image: None,
             })
             .collect();
         Document {
@@ -276,8 +277,13 @@ mod tests {
         };
         cache.put(&cached, b"cached").unwrap();
 
-        let args =
-            PrepareArgs { document_id: document.id.clone(), voice_id: VoiceId::new("af_heart"), read_skipped: false, from: SentenceId(1), to: SentenceId(3) };
+        let args = PrepareArgs {
+            document_id: document.id.clone(),
+            voice_id: VoiceId::new("af_heart"),
+            read_aloud: ReadAloud::default(),
+            from: SentenceId(1),
+            to: SentenceId(3),
+        };
         assert_eq!(jobs.start(args).unwrap().total, 3);
 
         let started = Instant::now();

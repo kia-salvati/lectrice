@@ -282,15 +282,67 @@ mod tests {
     }
 
     #[test]
-    fn every_speed_divides_the_length() {
+    fn every_speed_divides_the_length_and_keeps_the_pitch() {
         let input = sine(1.0);
-        for percent in [75, 125, 175, 200] {
-            let factor = f32::from(percent) / 100.0;
+        for speed in ExportSpeed::all() {
+            let percent = speed.percent();
 
             let out = stretch(&input, percent, 1);
 
-            assert_close(out.len() as f32, input.len() as f32 / factor, 0.01, &format!("length at {percent} %"));
+            assert_close(out.len() as f32, input.len() as f32 / speed.as_factor(), 0.01, &format!("length at {percent} %"));
             assert_close(frequency(&out), TONE_HZ, 0.02, &format!("frequency at {percent} %"));
+        }
+    }
+
+    /// Like a voice: overtones on a gliding pitch, four syllables a second, and a pause after every two seconds.
+    fn voice(seconds: u32) -> Vec<f32> {
+        const PAUSE_FROM: f32 = 2.0;
+        const PHRASE: f32 = 2.4;
+        let mut phase = 0.0_f32;
+        (0..seconds * SAMPLE_RATE)
+            .map(|index| {
+                let time = index as f32 / SAMPLE_RATE as f32;
+                phase = (phase + (200.0 + 40.0 * (time * 3.0).sin()) / SAMPLE_RATE as f32).fract();
+                if time % PHRASE > PAUSE_FROM {
+                    return 0.0;
+                }
+                let syllable = 0.55 + 0.45 * (time * 8.0 * std::f32::consts::PI).sin();
+                let overtones: f32 = (1_u8..=6).map(f32::from).map(|overtone| (2.0 * std::f32::consts::PI * phase * overtone).sin() / overtone).sum();
+                overtones * syllable * 0.5
+            })
+            .collect()
+    }
+
+    fn peak(samples: &[f32]) -> f32 {
+        samples.iter().fold(0.0, |peak, sample| peak.max(sample.abs()))
+    }
+
+    fn loudness(samples: &[f32]) -> f32 {
+        (samples.iter().map(|sample| sample * sample).sum::<f32>() / samples.len() as f32).sqrt()
+    }
+
+    /// The share of 10 ms pieces with no sound in them.
+    fn silent_share(samples: &[f32]) -> f32 {
+        let pieces = samples.chunks(SAMPLE_RATE as usize / 100);
+        let count = pieces.len() as f32;
+        pieces.filter(|piece| peak(piece) < 0.001).count() as f32 / count
+    }
+
+    /// The steps between the six known speeds copy long stretches between two cross-fades; a mistake there would be heard
+    /// as a gap, a click past full scale or a voice that fades.
+    #[test]
+    fn a_voice_keeps_its_loudness_and_pauses_at_every_speed() {
+        let input = voice(24);
+        for speed in ExportSpeed::all() {
+            let percent = speed.percent();
+
+            let out = stretch(&input, percent, 240);
+
+            assert_close(out.len() as f32, input.len() as f32 / speed.as_factor(), 0.01, &format!("length at {percent} %"));
+            assert_close(loudness(&out), loudness(&input), 0.05, &format!("loudness at {percent} %"));
+            assert!(peak(&out) <= peak(&input) + f32::EPSILON, "peak at {percent} %: {} over {}", peak(&out), peak(&input));
+            let (silent, silent_before) = (silent_share(&out), silent_share(&input));
+            assert!((silent - silent_before).abs() < 0.02, "silence at {percent} %: {silent}, was {silent_before}");
         }
     }
 
@@ -317,7 +369,7 @@ mod tests {
     fn a_long_stream_keeps_its_exact_length() {
         let input = sine(60.0);
         let max_period = (SAMPLE_RATE / MIN_PITCH_HZ) as f32;
-        for percent in [75, 125, 150, 175, 200] {
+        for percent in [75, 80, 95, 105, 110, 125, 150, 175, 195, 200] {
             let expected = input.len() as f32 / (f32::from(percent) / 100.0);
 
             let out = stretch(&input, percent, 600);

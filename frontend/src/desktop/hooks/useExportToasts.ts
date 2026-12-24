@@ -3,14 +3,14 @@ import type { AudioExport, ExportStatus } from '../../types/api';
 import type { DesktopCommands } from '../commands/types';
 import { isInProgress } from '../../utils/exportStatus';
 import { pollDelay } from '../../utils/poll';
-import { newlyEnded } from '../utils/exportToasts';
+import { newlyEnded, withTitlesOf } from '../utils/exportToasts';
 
 /** How often every book's exports are looked at while one is in progress. Nothing is polled otherwise. */
 const POLL_INTERVAL_MS = 5000;
 const POLL_MAX_MS = 60_000;
 
 export interface ExportToasts {
-  /** The oldest export that ended and wasn't dismissed yet, as it was when it ended. */
+  /** The oldest export that ended and wasn't dismissed yet, as it was when it ended, but with its book's name of today. */
   current: AudioExport | null;
   dismiss: (exportId: string) => void;
   /** Look again now, and keep looking while something is in progress: an export was started or the engine changed. */
@@ -33,7 +33,12 @@ export const useExportToasts = (commands: DesktopCommands): ExportToasts => {
         failures = 0;
         const fresh = newlyEnded(known.current, jobs);
         known.current = new Map(jobs.map((job) => [job.id, job.status]));
-        if (fresh.length > 0) setEnded((current) => [...current, ...fresh.filter((job) => !current.some((shown) => shown.id === job.id))]);
+        setEnded((current) => {
+          // A book renamed meanwhile: its unfinished exports have the new name.
+          const shown = withTitlesOf(jobs, current);
+          const added = fresh.filter((job) => !current.some((known) => known.id === job.id));
+          return added.length === 0 ? shown : [...shown, ...added];
+        });
         if (jobs.some(isInProgress)) timer = setTimeout(look, POLL_INTERVAL_MS);
       }).catch((cause: unknown) => {
         // The engine is being swapped, for example: look again later, so an export that ends meanwhile still gets its toast.

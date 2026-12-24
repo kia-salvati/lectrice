@@ -6,7 +6,7 @@ use crate::speech::fakes::{CountingEncoder, ENGINE_ID, FakeHelper, GatedEngine, 
 use crate::speech::read_ahead::{ReadAheadDeps, ReadAheadSettings};
 use crate::speech::speak_sentence::{SpeakSentence, SpeakSentenceArgs, SpeakSentenceDeps};
 use crate::speech::worker::SpeechWorker;
-use lectrice_domain::{Block, BlockKind, Clock, Document, DocumentMeta, DocumentWriter, Sentence, VoiceId};
+use lectrice_domain::{Block, BlockKind, Clock, Document, DocumentMeta, DocumentWriter, ReadAloud, Sentence, VoiceId};
 
 const WAIT_LIMIT: Duration = Duration::from_secs(5);
 
@@ -78,6 +78,7 @@ fn book(setup: &Setup, number: u8, sentences: u32, seconds: usize) -> Document {
             text: None,
             sentences: vec![Sentence { id: SentenceId(id), text: format!("{id:04}{}.", "a".repeat(18 * seconds - 5)), page_index: 1, speech_text: None }],
             cue: None,
+            image: None,
         })
         .collect();
     let document = Document {
@@ -91,7 +92,7 @@ fn book(setup: &Setup, number: u8, sentences: u32, seconds: usize) -> Document {
         blocks,
     };
     let now = setup.library.clock.now();
-    setup.library.store.save(&document, b"%PDF-", &DocumentMeta { added_at: now, last_opened_at: now, last_sentence_id: None }).unwrap();
+    setup.library.store.save(&document, b"%PDF-", &DocumentMeta::added(now)).unwrap();
     document
 }
 
@@ -111,7 +112,7 @@ fn follow(setup: &Setup, document: &Document, sentence: u32) {
     if !setup.cache.contains(&key).unwrap() {
         setup.cache.put(&key, b"playing").unwrap();
     }
-    setup.fill.follow(ListenerPosition { document, key: &key, rate: 1.0, read_skipped: false });
+    setup.fill.follow(ListenerPosition { document, key: &key, rate: 1.0, read_aloud: ReadAloud::default() });
 }
 
 fn sentence_of(item: &HelperItem) -> u32 {
@@ -128,7 +129,7 @@ fn speak(setup: &Setup, document: &Document, sentence: u32) -> AppResult<Vec<u8>
         sentence_id: SentenceId(sentence),
         voice_id: VoiceId::new("af_heart"),
         rate: 1.0,
-        read_skipped: false,
+        read_aloud: ReadAloud::default(),
         plan_ahead: true,
     };
     setup.speak.run(&RequestContext::new("test"), args).map(|spoken| spoken.bytes)
@@ -455,7 +456,7 @@ fn the_listeners_sentence_goes_first_when_the_link_becomes_ready() {
     let setup = setup_with(GatedEngine::open(), WAIT_LIMIT);
     let document = book(&setup, 2, 100, 1);
     let waited_for = key(&document, 40);
-    setup.fill.follow(ListenerPosition { document: &document, key: &waited_for, rate: 1.0, read_skipped: false });
+    setup.fill.follow(ListenerPosition { document: &document, key: &waited_for, rate: 1.0, read_aloud: ReadAloud::default() });
 
     setup.helper.connect();
 
@@ -552,8 +553,13 @@ fn prepare_jobs_send_the_range_to_the_helper_and_pin_it() {
         encoder: Arc::new(CountingEncoder),
         helper: Some(setup.fill.clone()),
     });
-    let args =
-        || PrepareArgs { document_id: document.id.clone(), voice_id: VoiceId::new("af_heart"), read_skipped: false, from: SentenceId(5), to: SentenceId(7) };
+    let args = || PrepareArgs {
+        document_id: document.id.clone(),
+        voice_id: VoiceId::new("af_heart"),
+        read_aloud: ReadAloud::default(),
+        from: SentenceId(5),
+        to: SentenceId(7),
+    };
 
     let status = jobs.start_on_helper(args()).unwrap();
 

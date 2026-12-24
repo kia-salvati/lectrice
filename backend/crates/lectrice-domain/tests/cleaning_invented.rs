@@ -5,8 +5,8 @@
 mod cleaning_support;
 
 use cleaning_support::{block, blocks_on, has_text, is_silent, kinds_on, label, shown, spoken};
-use lectrice_domain::cleaning::clean_content;
-use lectrice_domain::{BlockKind, BoundingBox, CleanedDocument, OutlineItem, PdfContent, PdfPage, TextRun};
+use lectrice_domain::cleaning::{clean_content, say_powers};
+use lectrice_domain::{BlockKind, BoundingBox, CleanedDocument, GraphicKind, OutlineItem, PageGraphic, PdfContent, PdfPage, RemovalRule, TextRun};
 
 /// A rough glyph width as a share of the font size, enough to place the next run on a line.
 const GLYPH_WIDTH: f32 = 0.47;
@@ -25,16 +25,16 @@ struct Layout {
     paragraph_gap: f32,
 }
 
-/// The Kubernetes Book: XeTeX, 504 × 655 pt, Crimson body, Open Sans headings, Source Code Pro code.
+/// Book E: XeTeX, 504 × 655 pt, Crimson body, Open Sans headings, Source Code Pro code.
 const XETEX: Layout =
     Layout { width: 504.0, height: 655.2, left: 54.0, top: 572.08, body_font: "CrimsonText-Roman", body_size: 9.96, pitch: 11.95, paragraph_gap: 5.9 };
-/// Design Patterns: Letter pages, everything in Courier New, a bold page number in the footer.
+/// Book C: Letter pages, everything in Courier New, a bold page number in the footer.
 const COURIER: Layout =
     Layout { width: 612.0, height: 792.0, left: 111.48, top: 671.04, body_font: "CourierNew", body_size: 8.4, pitch: 14.64, paragraph_gap: 13.08 };
-/// Clean Architecture: a calibre e-book, Letter pages, Times body, no running headers.
+/// Book A: a calibre e-book, Letter pages, Times body, no running headers.
 const CALIBRE: Layout =
     Layout { width: 612.0, height: 792.0, left: 50.0, top: 727.5, body_font: "TimesNewRomanPSMT", body_size: 15.0, pitch: 17.25, paragraph_gap: 15.0 };
-/// LinkedIn Posts: Google Docs export, Letter pages, Arial.
+/// Book D: Google Docs export, Letter pages, Arial.
 const GOOGLE_DOCS: Layout =
     Layout { width: 612.0, height: 792.0, left: 72.0, top: 704.99, body_font: "ArialMT", body_size: 10.5, pitch: 12.07, paragraph_gap: 10.0 };
 /// HTML printed to PDF by headless Chrome: Letter pages, Liberation Serif, no running headers or page numbers.
@@ -47,7 +47,7 @@ struct Book {
 
 impl Book {
     fn new() -> Self {
-        Self { content: PdfContent { title: Some("An Invented Book".into()), pages: Vec::new(), runs: Vec::new(), outline: Vec::new() } }
+        Self { content: PdfContent { title: Some("An Invented Book".into()), pages: Vec::new(), runs: Vec::new(), graphics: Vec::new(), outline: Vec::new() } }
     }
 
     fn outline(mut self, items: &[(&str, u8, u32)]) -> Self {
@@ -57,7 +57,7 @@ impl Book {
 
     fn page<'a>(&'a mut self, layout: &'a Layout, label: Option<&str>) -> PageWriter<'a> {
         let index = u32::try_from(self.content.pages.len()).unwrap();
-        self.content.pages.push(PdfPage { index, width: layout.width, height: layout.height, label: label.map(str::to_string) });
+        self.content.pages.push(PdfPage { index, width: layout.width, height: layout.height, quarter_turns: 0, label: label.map(str::to_string) });
         PageWriter { book: self, layout, index, baseline: layout.top }
     }
 
@@ -88,6 +88,7 @@ impl PageWriter<'_> {
             bbox,
             baseline,
             line_end_hyphen: hyphen,
+            slanted: false,
         });
         right
     }
@@ -160,13 +161,13 @@ const XETEX_CODE_PITCH: f32 = 10.04;
 const XETEX_ITALIC: &str = "CrimsonText-Italic";
 const XETEX_BOLD: &str = "CrimsonText-Bold";
 
-/// A running header on the left and the page number on the right, on one baseline (K8s pages 12 and 60).
+/// A running header on the left and the page number on the right, on one baseline (book E pages 12 and 60).
 fn xetex_header(page: &mut PageWriter<'_>, chapter: &str, number: &str) {
     page.run_at(53.78, 603.63, 7.97, "CrimsonText-Roman", chapter, false);
     page.run_at(444.39, 603.63, 9.96, "CrimsonText-Roman", number, false);
 }
 
-/// Six pages in the Kubernetes Book layout: cover, contents, three chapter pages, index.
+/// Six pages in the layout of book E: cover, contents, three chapter pages, index.
 fn xetex_book() -> Book {
     let mut book = Book::new().outline(&[
         ("Contents", 1, 1),
@@ -313,10 +314,10 @@ fn xetex_footnote_marker_is_silent_and_the_footnote_is_shown_only() {
     let document = xetex_book().clean();
     let paragraph = block(&document, "Garden Water Alliance (GWA)");
     assert!(spoken(paragraph).contains("Alliance (GWA)."), "{:?}", spoken(paragraph));
-    assert!(shown(paragraph).contains("(GWA)¹."), "{:?}", shown(paragraph));
+    assert!(shown(paragraph).contains("(GWA)¹."), "the mark stays, so the reader finds the note: {:?}", shown(paragraph));
     let footnote = block(&document, "https://www.example.org/water");
-    assert_eq!(footnote.kind, BlockKind::Note);
-    assert!(is_silent(footnote));
+    assert_eq!(footnote.kind, BlockKind::Footnote);
+    assert!(!spoken(footnote).contains('¹') && !BlockKind::Footnote.is_spoken_by_default());
 }
 
 #[test]
@@ -393,7 +394,7 @@ fn xetex_short_bare_domains_are_spoken_so_the_sentence_stays_whole() {
     assert!(spoken(block(&document, "The last rule")).ends_with("arriving on shop.acme.com"));
 }
 
-/// Courier footer page number and a running header on every page (GoF pages 11, 12 and 100).
+/// Courier footer page number and a running header on every page (book C pages 11, 12 and 100).
 fn courier_page<'a>(book: &'a mut Book, number: &str) -> PageWriter<'a> {
     let mut page = book.page(&COURIER, None);
     page.run_at(187.44, 743.76, 8.4, "CourierNew,Bold", "An Invented Book: Patterns for Tidy Gardens", false);
@@ -401,7 +402,7 @@ fn courier_page<'a>(book: &'a mut Book, number: &str) -> PageWriter<'a> {
     page
 }
 
-/// Five pages in the Design Patterns layout: printed numbers 11–14 on PDF pages 11–14 (offset 0).
+/// Five pages in the layout of book C: printed numbers 11–14 on PDF pages 11–14 (offset 0).
 fn courier_book() -> Book {
     let mut book = Book::new().outline(&[("Contents", 1, 0), ("1. Introduction", 1, 11), ("What is a Garden Pattern?", 2, 12), ("Bibliography", 1, 14)]);
     let mut contents = book.page(&COURIER, None);
@@ -502,7 +503,7 @@ fn courier_toc_dropped_and_bibliography_silent() {
 const TIMES_BOLD: &str = "TimesNewRomanPS-BoldMT";
 const CALIBRE_CODE: &str = "CourierNewPSMT";
 
-/// Pages in the Clean Architecture layout: copyright, an ALL CAPS chapter opening, footnotes, a code listing.
+/// Pages in the layout of book A: copyright, an ALL CAPS chapter opening, footnotes, a code listing.
 fn calibre_book() -> Book {
     let mut book = Book::new().outline(&[("Copyright Page", 1, 1), ("Chapter 1 What Is a Garden?", 1, 2), ("The Plan", 2, 3)]);
     book.page(&CALIBRE, None);
@@ -536,7 +537,7 @@ fn calibre_book() -> Book {
     );
     plan.lines(&["Code that includes bed.h never sees the fields inside the struct."]);
     plan.lines(&["Sort the tasks into four groups:"]);
-    plan.lines(&["1. Urgent and important", "2. Important but not urgent"]);
+    plan.lines(&["1. Bright and near", "2. Near but not bright"]);
     book
 }
 
@@ -554,8 +555,8 @@ fn calibre_raised_marker_is_silent_and_the_footnote_is_shown_only() {
     let paragraph = block(&document, "a yard today");
     assert!(spoken(paragraph).contains("yard today and point at"), "{:?}", spoken(paragraph));
     let footnote = block(&document, "far older than");
-    assert_eq!(footnote.kind, BlockKind::Note);
-    assert!(is_silent(footnote));
+    assert_eq!(footnote.kind, BlockKind::Footnote);
+    assert!(!spoken(footnote).contains('¹') && !BlockKind::Footnote.is_spoken_by_default());
     assert!(shown(footnote).ends_with("gardeners."));
 }
 
@@ -575,7 +576,7 @@ fn calibre_copyright_page_is_silent_and_body_sized_numbered_list_is_not_a_footno
     assert!(blocks_on(&document, 0).is_empty());
     let copyright = blocks_on(&document, 1);
     assert!(!copyright.is_empty() && copyright.iter().all(|block| is_silent(block)));
-    let item = block(&document, "Urgent and important");
+    let item = block(&document, "Bright and near");
     assert_eq!(item.kind, BlockKind::ListItem);
     assert!(!is_silent(item));
 }
@@ -587,7 +588,7 @@ fn math_bold(text: &str) -> String {
         .collect()
 }
 
-/// Pages in the LinkedIn Posts layout: an image-only page, then posts with emoji and bold bullets.
+/// Pages in the layout of book D: an image-only page, then posts with emoji and bold bullets.
 fn google_docs_book() -> Book {
     let mut book = Book::new().outline(&[("Sorting Socks vs Folding Shirts", 2, 1), ("Ten Ways to Save Water", 2, 2)]);
     book.page(&GOOGLE_DOCS, None);
@@ -703,11 +704,96 @@ fn a_wrapped_chapter_title_is_not_joined_with_the_section_heading_under_it() {
 }
 
 #[test]
-fn a_numbered_reference_list_is_shown_but_not_spoken() {
+fn a_numbered_reference_list_is_taken_out_and_reported() {
     let document = chrome_book_with_references().clean();
-    let section = blocks_on(&document, 1);
-    assert_eq!((section[0].kind, shown(section[0]).as_str()), (BlockKind::Heading, "References"));
-    assert!(has_text(&document, "[2] Bo Fictio"));
-    assert!(section.iter().all(|block| is_silent(block)));
+    assert!(!has_text(&document, "References"));
+    assert!(document.removed.iter().any(|line| line.rule == RemovalRule::ReferenceList && line.text == "References"));
     assert!(!is_silent(block(&document, "The night baker sorted")));
+}
+
+/// An answers appendix from a word processor: small drawn tables of one width, each under its chapter's heading.
+#[test]
+fn chapter_headings_between_drawn_tables_of_one_width_stay_headings() {
+    let mut book = Book::new();
+    let mut page = book.page(&CHROME, None);
+    let mut boxes = Vec::new();
+    for (chapter, top) in [("Chapter Four: The Mill", 690.0), ("Chapter Five: The Weir", 560.0), ("Chapter Six: The Ferry", 430.0)] {
+        page.run_at(40.0, top, 18.0, "LiberationSans", chapter, false);
+        let table_top = top - 16.0;
+        for (row, (name, answer)) in [("Lamp", "Copper"), ("Boat", "Willow")].iter().enumerate() {
+            let baseline = table_top - 14.0 - row as f32 * 22.0;
+            page.run_at(46.0, baseline, 11.0, "LiberationSerif", name, false);
+            page.run_at(206.0, baseline, 11.0, "LiberationSerif", answer, false);
+        }
+        for (x, y) in
+            [(40.0, 200.0), (200.0, 400.0)].iter().flat_map(|x| [(table_top - 22.0, table_top), (table_top - 44.0, table_top - 22.0)].map(move |y| (*x, y)))
+        {
+            boxes.push(BoundingBox { left: x.0, bottom: y.0, right: x.1, top: y.1 });
+        }
+    }
+    let cell_edges = boxes.into_iter().flat_map(|cell| {
+        [
+            BoundingBox { top: cell.bottom + 0.5, ..cell },
+            BoundingBox { bottom: cell.top - 0.5, ..cell },
+            BoundingBox { right: cell.left + 0.5, ..cell },
+            BoundingBox { left: cell.right - 0.5, ..cell },
+        ]
+    });
+    book.content.graphics.extend(cell_edges.map(|bbox| PageGraphic { pdf_page: 0, bbox, kind: GraphicKind::Straight }));
+    let kinds: Vec<BlockKind> = book.clean().blocks.iter().map(|block| block.kind).collect();
+    use BlockKind::{Heading, Table};
+    assert_eq!(kinds, [Heading, Table, Heading, Table, Heading, Table]);
+}
+
+#[test]
+fn chrome_raised_minus_and_letters_are_shown_raised_and_footnote_marks_stay_marks() {
+    let mut book = Book::new();
+    let mut page = book.page(&CHROME, None);
+    let (body, size, raised) = (CHROME.body_font, CHROME.body_size, CHROME.body_size * 0.75);
+    let line = |page: &mut PageWriter<'_>, parts: &[(&str, bool)]| {
+        let mut x = CHROME.left;
+        let baseline = page.baseline;
+        for (text, up) in parts {
+            let (lift, height) = if *up { (size * 0.35, raised) } else { (0.0, size) };
+            x = page.run_at(x, baseline + lift, height, body, text, false);
+        }
+        page.baseline -= CHROME.pitch;
+    };
+    line(&mut page, &[("The lake loses about 5 × 10", false), ("-3", true), (" of its water each day in the dry months of summer.", false)]);
+    line(&mut page, &[("A tree of depth n has 2", false), ("n−1", true), (" leaves at the bottom, as the old keeper says", false), ("1", true), (".", false)]);
+    page.gap().line("1 The keeper wrote it down in the log of the lighthouse.");
+    let document = book.clean();
+    let powers = block(&document, "The lake loses");
+    assert!(shown(powers).contains("5 × 10⁻³ of its water"), "{:?}", shown(powers));
+    assert!(shown(powers).contains("has 2ⁿ⁻¹ leaves"), "{:?}", shown(powers));
+    assert!(spoken(powers).contains("10⁻³") && spoken(powers).contains("2ⁿ⁻¹"), "the powers are spoken: {:?}", spoken(powers));
+    assert!(!spoken(powers).contains("says1") && !spoken(powers).contains("says¹"), "the mark is not spoken: {:?}", spoken(powers));
+    assert!(shown(powers).contains("says¹") || !shown(powers).contains("says1"), "the mark stays a mark: {:?}", shown(powers));
+    assert_eq!(say_powers("5 × 10⁻³ of"), "5 × 10 to the power of minus 3 of");
+}
+
+/// A word processor's table whose last rows lost their borders, the first of them a cell's second lines: no word is lost.
+#[test]
+fn rows_without_lines_right_under_a_drawn_table_keep_their_words() {
+    const LEFTS: [f32; 4] = [60.0, 156.0, 256.0, 356.0];
+    let mut book = Book::new();
+    let mut page = book.page(&CALIBRE, None);
+    page.lines(&["The harbour keeps a list of its lamps and mends them", "before the first storm of the year."]);
+    let mut row = |baseline: f32, cells: &[(usize, &str)]| {
+        cells.iter().for_each(|(column, text)| {
+            page.run_at(LEFTS[*column], baseline, 12.0, "TimesNewRomanPSMT", text, false);
+        });
+    };
+    row(626.0, &[(0, "Lamp"), (1, "Metal"), (2, "Height"), (3, "Keeper")]);
+    row(606.0, &[(0, "Pier"), (1, "Copper"), (2, "Tall"), (3, "Marta")]);
+    row(586.0, &[(0, "Gate"), (1, "Silver"), (2, "Low"), (3, "Jonas")]);
+    row(568.0, &[(2, "over winter"), (3, "with Ada")]);
+    row(552.0, &[(0, "Mill"), (1, "Bronze"), (2, "Wide"), (3, "Pavel")]);
+    row(536.0, &[(0, "Dock"), (1, "Iron"), (2, "Short"), (3, "Greta")]);
+    let across = [640.0, 620.0, 600.0, 580.0].map(|y| BoundingBox { left: 54.0, bottom: y, right: 450.0, top: y + 0.5 });
+    let down = [54.0, 150.0, 250.0, 350.0, 450.0].map(|x| BoundingBox { left: x, bottom: 580.0, right: x + 0.5, top: 640.0 });
+    book.content.graphics.extend(across.into_iter().chain(down).map(|bbox| PageGraphic { pdf_page: 0, bbox, kind: GraphicKind::Straight }));
+    let table = shown(block(&book.clean(), "Copper"));
+    assert_eq!(table.lines().nth(2), Some("Gate | Silver | Low | Jonas"));
+    assert!(table.contains("over winter | with Ada") && table.contains("Dock | Iron | Short | Greta"), "{table}");
 }

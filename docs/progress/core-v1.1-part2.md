@@ -52,11 +52,11 @@ plus a new root `NOTICE` (for the Sonic port) and `backend/README.md` (feature t
 | `grep` for Kokoro/sherpa names in domain, app and infra outside `src/speech/` | only the old feature doc lines in `lectrice-infra/src/lib.rs` and a test id |
 | `frontend/`: `npx tsc -b`, `npx oxlint`, `npm test` | ok, ok, 21 passed |
 
-Ignored tests not run: the book tests (`~/Desktop` PDFs) and the three real-Kokoro tests.
+Ignored tests not run: the book tests (local PDFs) and the three real-Kokoro tests.
 
 **Smoke test** (port 7878 was the user's running server, left alone): the new release binary on **7879** with a temporary
 config (data and a separate `cache_dir` in my scratchpad):
-- `/api/health` ready; uploaded the smallest `~/Desktop` book (431 pages, 8031 sentences, `cleanerVersion` 3).
+- `/api/health` ready; uploaded the smallest test book (431 pages, 8031 sentences, `cleanerVersion` 3).
 - Sentence audio 200 `audio/wav`; clips appeared under `cache_dir/audio`, none under `data_dir`.
 - `GET /api/voices/bf_emma/sample`: 200 in 2.1 s, then 1 ms from `cache_dir/samples/kokoro-v1.0/bf_emma.v1.wav`.
 - M4B export (`max_sentences = 30`): new JSON fields present; `done` 30/30, 1 part, speed 100, engine `kokoro-v1.0`,

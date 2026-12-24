@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 
 use hound::WavWriter;
 use lectrice_domain::{
-    AppError, AppResult, Audio, AudioExporter, ChapterMark, ErrorName, ExportFormat, ExportId, ExportPart, ExportTarget, ExportWriter, ExportedFile,
+    AppError, AppResult, Audio, AudioExporter, ChapterMark, DiskSpace, ErrorName, ExportFormat, ExportId, ExportPart, ExportTarget, ExportWriter, ExportedFile,
     LectriceMap,
 };
 use tempfile::NamedTempFile;
@@ -28,6 +28,13 @@ const CONCAT_HEADER: &str = "ffconcat version 1.0\n";
 const BITRATE: &str = "64k";
 const MONO: &str = "1";
 const GENRE: &str = "Audiobook";
+/// What [`BITRATE`] writes.
+const FILE_BYTES_PER_SECOND: u64 = 64_000 / 8;
+const PCM16_BYTES: u64 = 2;
+/// Kept free on top of the estimate, as on Android: the length is guessed from the text (±10 %), and the drive must
+/// stay usable.
+const MIN_SPARE_BYTES: u64 = 100_000_000;
+const SPARE_DIVISOR: u64 = 10;
 /// How much of ffmpeg's error output goes into an error detail.
 const STDERR_TAIL_BYTES: u64 = 2000;
 /// `strerror(ENOSPC)`, as ffmpeg prints it.
@@ -93,6 +100,13 @@ impl AudioExporter for FfmpegExporter {
             Ok(status) => Err(AppError::new(ErrorName::ExporterUnavailable).with_detail(format!("{} -version exited with {status}", self.program.display()))),
             Err(error) => Err(spawn_failed(&self.program, error)),
         }
+    }
+
+    /// The peak is while joining: every WAV part and the finished file are on the drive together.
+    fn space_for(&self, output_ms: u64, sample_rate: u32) -> AppResult<Option<DiskSpace>> {
+        fs::create_dir_all(&self.exports_dir).map_err(|error| storage_failed("creating", &self.exports_dir, error))?;
+        let free_bytes = fs4::available_space(&self.exports_dir).map_err(|error| storage_failed("measuring the free space at", &self.exports_dir, error))?;
+        Ok(Some(DiskSpace { needed_bytes: needed_bytes(output_ms, sample_rate), free_bytes }))
     }
 
     fn begin_part(&self, target: &ExportTarget, part_index: u32, sample_rate: u32) -> AppResult<Box<dyn ExportWriter>> {
@@ -207,6 +221,12 @@ impl AudioExporter for FfmpegExporter {
         let size = fs::metadata(&file.path).map_err(|error| storage_failed("inspecting", &file.path, error))?.len();
         Ok(size.saturating_sub(file.size_bytes))
     }
+}
+
+fn needed_bytes(output_ms: u64, sample_rate: u32) -> u64 {
+    let bytes_per_second = u64::from(sample_rate) * PCM16_BYTES + FILE_BYTES_PER_SECOND;
+    let audio_bytes = output_ms * bytes_per_second / MILLIS_PER_SECOND;
+    audio_bytes + (audio_bytes / SPARE_DIVISOR).max(MIN_SPARE_BYTES)
 }
 
 /// Dropping it without `finish` deletes the partial file.

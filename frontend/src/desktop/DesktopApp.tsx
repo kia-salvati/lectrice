@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Route } from '../config/routes';
 import { useAfterFileDialog } from '../hooks/useAfterFileDialog';
 import { useHashRoute } from '../hooks/useHashRoute';
+import { useImportQueue } from '../hooks/useImportQueue';
 import { LibraryPage } from '../pages/LibraryPage/LibraryPage';
 import { ReaderPage } from '../pages/ReaderPage/ReaderPage';
 import type { ReaderShell } from '../pages/ReaderPage/readerShell';
-import controls from '../styles/controls.module.css';
 import type { DocumentId } from '../types/document';
 import type { AppInfo, DesktopCommands, Licenses, LinkId, ModelStatus } from './commands/types';
+import { RemoveBookDialog } from './components/BookRemoval/RemoveBookDialog';
 import { FirstRunPage } from './components/ModelSetup/ModelSetup';
 import { NoVoiceRow } from './components/NoVoiceRow/NoVoiceRow';
 import { PhoneChip, PhoneMakingLine } from './components/PhoneChip/PhoneChip';
@@ -18,15 +19,26 @@ import { VoiceStrip } from './components/VoiceStrip/VoiceStrip';
 import { DesktopCornerCard } from './DesktopCornerCard';
 import { DesktopReaderExport } from './DesktopReaderExport';
 import { DesktopSettings } from './DesktopSettings';
+import { useAppShortcuts } from './hooks/useAppShortcuts';
+import { useBackup } from './hooks/useBackup';
+import { useBookRemoval } from './hooks/useBookRemoval';
 import { useExportAvailability } from './hooks/useExportAvailability';
+import { useExportAwake } from './hooks/useExportAwake';
 import { useExportSaves } from './hooks/useExportSaves';
 import { useCommandErrors } from './hooks/useCommandErrors';
 import { useExportToasts } from './hooks/useExportToasts';
+import { useListeningState } from './hooks/useListeningState';
 import { useModelSetup } from './hooks/useModelSetup';
+import { useOpenedFiles } from './hooks/useOpenedFiles';
 import { usePhoneHelper } from './hooks/usePhoneHelper';
-import { useSettingsShortcut } from './hooks/useSettingsShortcut';
 import { useVoiceSample } from './hooks/useVoiceSample';
+import { useWaitingBooks } from './hooks/useWaitingBooks';
+import { useWindowClosing } from './hooks/useWindowClosing';
+import { useWindowTheme } from './hooks/useWindowTheme';
+import { openedFileSources } from './openedFileSource';
+import { modelTitle } from './utils/modelName';
 import { makingPhones } from './utils/phoneHelper';
+import { NO_OPEN_PANELS, toastPlacement } from '../utils/toastPlacement';
 import { hasNoVoice, voiceStatusText } from './utils/voiceStatus';
 
 /** UX1-A: the setup screen opens at start while there's no working voice, unless "Not now" was chosen with none installed. */
@@ -45,13 +57,18 @@ export const DesktopApp = ({ commands }: { commands: DesktopCommands }) => {
   const saves = useExportSaves(commands);
   const toasts = useExportToasts(commands);
   const exporter = useExportAvailability(commands);
+  const awake = useExportAwake(commands);
+  useWindowTheme(commands);
+  useWindowClosing(commands);
+  const [isListening, setIsListening] = useState(false);
+  useListeningState(commands, isListening);
   const phone = usePhoneHelper(commands, commandErrors.report);
+  const removal = useBookRemoval(commands, commandErrors.report);
   const [setupOpen, setSetupOpen] = useState<boolean | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [licenses, setLicenses] = useState<Licenses | null>(null);
-  const [fileToImport, setFileToImport] = useState<File | null>(null);
-  const [railShown, setRailShown] = useState(false);
+  const [openPanels, setOpenPanels] = useState(NO_OPEN_PANELS);
   /** The book whose reader should open with the popover on its export section. */
   const [openAtExportFor, setOpenAtExportFor] = useState<DocumentId | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -80,11 +97,55 @@ export const DesktopApp = ({ commands }: { commands: DesktopCommands }) => {
     if (settled) wake();
   }, [currentEngine, settled, wake]);
 
-  const openSettings = useCallback(() => setSettingsTab('model'), []);
+  const openSettings = useCallback(() => setSettingsTab('reading'), []);
   const openPhoneSettings = useCallback(() => setSettingsTab('phone'), []);
-  useSettingsShortcut(openSettings);
-  const clearFileToImport = useCallback(() => setFileToImport(null), []);
+  const openKeys = useCallback(() => setSettingsTab('keys'), []);
+  useAppShortcuts({ onOpenSettings: openSettings, onShowKeys: openKeys });
   const clearOpenAtExport = useCallback(() => setOpenAtExportFor(null), []);
+
+  const imports = useImportQueue({
+    isLibraryShown: setupOpen === false && route.name === 'library',
+    onOpenBook: (documentId) => navigate({ name: 'reader', documentId }),
+    onBookAdded: removal.cameBack,
+  });
+
+  /** Goes up when a backup was restored: the lists, names and bookmarks on the screen are read again. */
+  const [booksVersion, setBooksVersion] = useState(0);
+  const { retryLoad: readModelStatus } = setup;
+  const readNamesAgain = useCallback(() => {
+    // Both name books by what the shell last told: unfinished exports, and the model an export uses.
+    wake();
+    readModelStatus();
+  }, [wake, readModelStatus]);
+  const backup = useBackup({
+    commands,
+    openBook: setupOpen === false && route.name === 'reader' ? route.documentId : null,
+    report: commandErrors.report,
+    onBooksChanged: () => {
+      setBooksVersion((version) => version + 1);
+      readNamesAgain();
+    },
+  });
+
+  const waitingBooks = useWaitingBooks(commands, booksVersion + imports.libraryVersion);
+
+  useOpenedFiles(commands, ({ files, leftOut }) => {
+    const sources = openedFileSources(commands, files);
+    const isAlone = files.length === 1 && leftOut === 0 && imports.state.phase !== 'importing';
+    // Several don't take a reader out of the book; a card tells about them there. Nor do files that were all left out.
+    if (files.length === 0 || (!isAlone && setupOpen === false && route.name === 'reader')) {
+      imports.add(sources, undefined, leftOut);
+      return;
+    }
+    // Cancelled, everything is as it was: the book, the setup screen, or (null) whatever the start decides.
+    imports.add(sources, () => {
+      setSetupOpen(setupOpen);
+      navigate(route);
+    }, leftOut);
+    setSettingsTab(null);
+    setSetupOpen(false);
+    navigate({ name: 'library' });
+  });
 
   if (status === null || currentEngine === null) return <StartupState failed={setup.loadFailed} onRetry={setup.retryLoad} />;
 
@@ -101,16 +162,14 @@ export const DesktopApp = ({ commands }: { commands: DesktopCommands }) => {
   const making = makingPhones(phone.status);
 
   const readerShell: ReaderShell = {
-    renderExportPanel: (context) => <DesktopReaderExport context={context} status={status} saves={saves} exporter={exporter} onExportActive={wake} />,
+    renderExportPanel: (context) => <DesktopReaderExport context={context} status={status} saves={saves} exporter={exporter} awake={awake} onExportActive={wake} />,
     noVoiceNotice: hasNoVoice(status) ? <NoVoiceRow onGetVoice={openSetup} /> : null,
-    extraActions: (
-      <>
-        <button type="button" className={controls.button} onClick={openSettings}>Settings…</button>
-        <PhoneMakingLine making={making} onOpen={openPhoneSettings} />
-      </>
-    ),
+    voiceModelName: activeBundle && modelTitle(activeBundle),
+    openSettings,
+    panelNotice: making.length > 0 ? <PhoneMakingLine making={making} onOpen={openPhoneSettings} /> : null,
     voiceStatus: voiceStatusText(status),
-    onRailShownChange: setRailShown,
+    booksVersion,
+    onListeningChange: setIsListening,
     openAtExport: route.name === 'reader' && route.documentId === openAtExportFor,
     onOpenedAtExport: clearOpenAtExport,
   };
@@ -147,16 +206,18 @@ export const DesktopApp = ({ commands }: { commands: DesktopCommands }) => {
       return <ReaderPage key={`${route.documentId}/${currentEngine}`} documentId={route.documentId} onBack={() => {
         clearOpenAtExport();
         navigate({ name: 'library' });
-      }} shell={readerShell} />;
+      }} onOpenPanelsChange={setOpenPanels} shell={readerShell} />;
     }
     const transfer = status.transfer;
     return (
       <LibraryPage
-        onOpenDocument={(documentId) => navigate({ name: 'reader', documentId })}
+        imports={imports}
         headerActions={<><PhoneChip making={making} onOpen={openPhoneSettings} /><SettingsButton onOpen={openSettings} /></>}
-        notice={<VoiceStrip status={status} onGetVoice={openSetup} onResume={() => transfer.kind === 'paused' && setup.download(transfer.bundleId)} onDetails={openSetup} />}
-        fileToImport={fileToImport}
-        onFileTaken={clearFileToImport}
+        notice={<VoiceStrip status={status} onGetVoice={openSetup} onResume={() => transfer.kind === 'paused' && setup.download(transfer.bundleId)} onDetails={openSetup} onDismiss={setup.cancel} />}
+        onRemoveBook={removal.ask}
+        onBookRenamed={readNamesAgain}
+        listVersion={removal.listVersion + booksVersion}
+        waitingBooks={waitingBooks}
       />
     );
   };
@@ -164,29 +225,35 @@ export const DesktopApp = ({ commands }: { commands: DesktopCommands }) => {
   return (
     <>
       {page()}
-      {/* The setup screen's "Open a PDF…" opens the chooser right from the click; once the dialog has closed, the library imports the file. */}
+      {/* The setup screen's "Open a PDF…" opens the chooser right from the click; once the dialog has closed, the library adds the files. With every one of them cancelled, it is back here. */}
       <input
         ref={fileInputRef}
         type="file"
         accept="application/pdf,.pdf"
+        multiple
         hidden
         onChange={(event) => {
-          const file = event.target.files?.[0];
+          const files = Array.from(event.target.files ?? []);
           event.target.value = '';
-          if (!file) return;
+          if (files.length === 0) return;
           afterFileDialog(() => {
-            setFileToImport(file);
+            imports.addFiles(files, openSetup);
             goToLibrary();
           });
         }}
       />
-      {settingsTab !== null && <DesktopSettings initialTab={settingsTab} status={status} setup={setup} phone={phone} info={info} licenses={licenses} onOpenLink={openLink} onClose={() => setSettingsTab(null)} />}
+      {settingsTab !== null && <DesktopSettings initialTab={settingsTab} status={status} setup={setup} phone={phone} backup={backup} waitingBooks={waitingBooks} info={info} licenses={licenses} onOpenLink={openLink} onClose={() => setSettingsTab(null)} />}
+      {removal.asking && <RemoveBookDialog key={removal.asking.documentId} title={removal.asking.title} facts={removal.asking.facts} onKeep={removal.keep} onRemove={removal.remove} />}
       <DesktopCornerCard
         commandErrors={commandErrors}
+        removal={removal}
         toasts={toasts}
         saves={saves}
         phone={phone}
-        railOpen={railShown}
+        imports={imports}
+        placement={toastPlacement(openPanels)}
+        bookInPanel={openPanels.panelOpen && route.name === 'reader' ? route.documentId : null}
+        onShowLibrary={goToLibrary}
         onOpenBook={(documentId) => {
           setOpenAtExportFor(documentId);
           goTo({ name: 'reader', documentId });

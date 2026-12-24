@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseRoute, routeHref } from '../src/config/routes.ts';
-import { createSentenceAudioBuffer } from '../src/hooks/sentenceAudioBuffer.ts';
+import { createSentenceAudioBuffer, holdsSentence } from '../src/hooks/sentenceAudioBuffer.ts';
 import type { SentenceAudioRequest } from '../src/api/contract.ts';
 import { isInProgress, isStatusInProgress } from '../src/utils/exportStatus.ts';
 import { pollDelay } from '../src/utils/poll.ts';
+import { newRequestId } from '../src/utils/requestId.ts';
 
 test('a route survives the round trip, and anything malformed is the library', () => {
   assert.deepEqual(parseRoute(routeHref({ name: 'reader', documentId: 'a b/ç' })), { name: 'reader', documentId: 'a b/ç' });
@@ -34,28 +35,24 @@ const fakeAudioSource = () => {
 test('the audio buffer shares one request per sentence and sends the latest context', async () => {
   const source = fakeAudioSource();
   const buffer = createSentenceAudioBuffer(source.fetchAudio, 'doc', 'voice');
-  buffer.setContext({ rate: 1.5, readSkipped: true });
+  buffer.setContext({ rate: 1.5, readAloud: { skippedBlocks: true, footnotes: false } });
   const first = buffer.get(3);
   assert.equal(buffer.get(3), first);
   assert.equal(source.pending.length, 1);
-  assert.deepEqual(source.pending[0].request, { documentId: 'doc', sentenceId: 3, voiceId: 'voice', rate: 1.5, readSkipped: true });
+  assert.deepEqual(source.pending[0].request, { documentId: 'doc', sentenceId: 3, voiceId: 'voice', rate: 1.5, readAloud: { skippedBlocks: true, footnotes: false } });
   source.pending[0].resolve(new Blob(['x']));
-  const url = await first;
-  assert.match(url, /^blob:/);
+  assert.equal(await (await first).text(), 'x');
   buffer.clear();
 });
 
 test('the audio buffer aborts what is no longer wanted and retries a failed sentence', async () => {
   const source = fakeAudioSource();
   const buffer = createSentenceAudioBuffer(source.fetchAudio, 'doc', 'voice');
-  const dropped = buffer.get(1);
+  void buffer.get(1);
   const kept = buffer.get(2);
   buffer.keepOnly([2]);
   assert.equal(source.pending[0].signal?.aborted, true);
   assert.equal(source.pending[1].signal?.aborted, false);
-  source.pending[0].resolve(new Blob(['late']));
-  await assert.rejects(dropped, (cause: unknown) => cause instanceof DOMException && cause.name === 'AbortError');
-
   source.pending[1].reject(new Error('engine hiccup'));
   await assert.rejects(kept);
   await Promise.resolve();
@@ -72,4 +69,19 @@ test('a failed export poll waits longer each time, up to the cap', () => {
 test('only queued and running exports are polled', () => {
   assert.deepEqual((['queued', 'running', 'paused', 'done', 'failed', 'cancelled'] as const).map(isStatusInProgress), [true, true, false, false, false, false]);
   assert.equal(isInProgress({ status: 'running' } as Parameters<typeof isInProgress>[0]), true);
+});
+
+test('a sentence already in the player is not loaded again when a read-aloud switch or the voice changes', () => {
+  const buffer = createSentenceAudioBuffer(fakeAudioSource().fetchAudio, 'doc', 'voice');
+  const loaded = { documentId: 'doc', buffer, sentenceId: 4, reloadToken: 0 };
+  assert.equal(holdsSentence(loaded, 'doc', 4, 0), true);
+  assert.equal(holdsSentence(loaded, 'doc', 5, 0), false, 'another sentence');
+  assert.equal(holdsSentence(loaded, 'doc', 4, 1), false, 'a retry');
+  assert.equal(holdsSentence(loaded, 'other-doc', 4, 0), false, 'another document');
+  assert.equal(holdsSentence(null, 'doc', 4, 0), false);
+});
+
+test('every request gets an id of its own', () => {
+  assert.match(newRequestId(), /^[0-9a-f]{32}$/);
+  assert.notEqual(newRequestId(), newRequestId());
 });

@@ -1,0 +1,32 @@
+{
+  "about": "The sleep timer's rules. `playedMs` is time with sound: paused and preparing time is left out before it gets here. `sentenceLeft`: how long, in ms, the sentence that plays now is still heard at its speed (0 where it is left out). `stopsHere`: playback pauses when that sentence has ended, so its last `fadeMs` fade, or all of it when it is shorter.",
+  "minutes": [15, 30, 45, 60],
+  "fadeMs": 3000,
+  "cases": [
+    { "name": "off never stops", "choice": "off", "playedMs": 99999999, "next": 5, "chapterEnd": 5, "minutesLeft": null, "stopsHere": false },
+    { "name": "just set", "choice": 15, "playedMs": 0, "next": 5, "chapterEnd": 90, "minutesLeft": 15, "stopsHere": false },
+    { "name": "minutes are rounded up", "choice": 30, "playedMs": 60001, "next": 5, "chapterEnd": 90, "minutesLeft": 29, "stopsHere": false },
+    { "name": "a whole minute played", "choice": 30, "playedMs": 60000, "next": 5, "chapterEnd": 90, "minutesLeft": 29, "stopsHere": false },
+    { "name": "the last second", "choice": 15, "playedMs": 899999, "next": 5, "chapterEnd": 90, "minutesLeft": 1, "stopsHere": false },
+    { "name": "time is up", "choice": 15, "playedMs": 900000, "next": 5, "chapterEnd": 90, "minutesLeft": 0, "stopsHere": true },
+    { "name": "time was up a while ago", "choice": 15, "playedMs": 960000, "next": 5, "chapterEnd": 90, "minutesLeft": 0, "stopsHere": true },
+    { "name": "time will be up in this sentence, so it fades from its start or 3 s before its end", "choice": 15, "playedMs": 897000, "next": 5, "chapterEnd": 90, "minutesLeft": 1, "sentenceLeft": 4000, "stopsHere": true },
+    { "name": "time will be up just as this sentence ends", "choice": 15, "playedMs": 897000, "next": 5, "chapterEnd": 90, "minutesLeft": 1, "sentenceLeft": 3000, "stopsHere": true },
+    { "name": "time will be up in the next sentence", "choice": 15, "playedMs": 897000, "next": 5, "chapterEnd": 90, "minutesLeft": 1, "sentenceLeft": 2999, "stopsHere": false },
+    { "name": "a long sentence says nothing about the chapter", "choice": "chapter", "playedMs": 0, "next": 89, "chapterEnd": 90, "minutesLeft": null, "sentenceLeft": 60000, "stopsHere": false },
+    { "name": "an hour", "choice": 60, "playedMs": 1800000, "next": 5, "chapterEnd": 90, "minutesLeft": 30, "stopsHere": false },
+    { "name": "inside the chapter", "choice": "chapter", "playedMs": 99999999, "next": 89, "chapterEnd": 90, "minutesLeft": null, "stopsHere": false },
+    { "name": "the chapter's last sentence", "choice": "chapter", "playedMs": 0, "next": 90, "chapterEnd": 90, "minutesLeft": null, "stopsHere": true },
+    { "name": "the next sentence is past the end, which is not read aloud", "choice": "chapter", "playedMs": 0, "next": 92, "chapterEnd": 90, "minutesLeft": null, "stopsHere": true },
+    { "name": "the last chapter goes to the end of the book", "choice": "chapter", "playedMs": 0, "next": 500, "chapterEnd": null, "minutesLeft": null, "stopsHere": false },
+    { "name": "the last sentence of the book", "choice": "chapter", "playedMs": 0, "next": null, "chapterEnd": null, "minutesLeft": null, "stopsHere": true }
+  ],
+  "fade": [
+    { "name": "early in a long sentence", "leftMs": 8000, "spanMs": 3000, "volume": 1 },
+    { "name": "where the fade begins", "leftMs": 3000, "spanMs": 3000, "volume": 1 },
+    { "name": "half way", "leftMs": 1500, "spanMs": 3000, "volume": 0.5 },
+    { "name": "the end", "leftMs": 0, "spanMs": 3000, "volume": 0 },
+    { "name": "a short sentence fades from its start", "leftMs": 1000, "spanMs": 1000, "volume": 1 },
+    { "name": "past the end", "leftMs": -20, "spanMs": 3000, "volume": 0 }
+  ]
+}

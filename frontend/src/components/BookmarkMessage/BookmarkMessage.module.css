@@ -1,0 +1,15 @@
+.message {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .1rem .25rem;
+  padding: .1rem .4rem .1rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: 1.1rem;
+  background: var(--bg2);
+  font-size: .875rem;
+}
+.message svg { flex: none; color: var(--accent); }
+.text { margin: 0 .25rem; white-space: nowrap; }
+.action { padding: .25rem .5rem; border: 0; border-radius: 999px; background: none; color: var(--accent); font-weight: 600; white-space: nowrap; cursor: pointer; }
+.action:hover { text-decoration: underline; }

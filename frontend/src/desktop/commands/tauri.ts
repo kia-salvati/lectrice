@@ -1,12 +1,15 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { AudioExport } from '../../types/api';
-import type { AppInfo, DesktopCommands, DesktopOs, Licenses, ModelDeleteResult, ModelStatus, PhoneHelperStatus, SaveAsResult } from './types';
+import type { AudioExport, ImportResult } from '../../types/api';
+import type { AppInfo, BackupSummary, BookRemovalFacts, DesktopCommands, DesktopOs, ExportAwake, Licenses, ModelDeleteResult, ModelStatus, OpenedFiles, PhoneHelperStatus, RestoreReport, SaveAsResult, SavedBackup } from './types';
 import { toDesktopError, toExportAvailability, toModelStatus } from './wire';
 import type { ExportAvailabilityDto, ModelStatusDto } from './wire';
 
 const MODEL_STATUS_EVENT = 'model-status';
 const PHONE_HELPER_EVENT = 'phone-helper';
+const EXPORT_AWAKE_EVENT = 'export-awake';
+const OPENED_FILES_EVENT = 'opened-files';
+const WINDOW_CLOSING_EVENT = 'window-closing';
 
 interface AppInfoDto { version: string; coreVersion: string; os: DesktopOs; arch: string; }
 
@@ -36,6 +39,17 @@ export const createTauriDesktopCommands = (): DesktopCommands => {
   listen<PhoneHelperStatus>(PHONE_HELPER_EVENT, (event) => {
     phoneListeners.forEach((listener) => listener(event.payload));
   }).catch((cause: unknown) => console.error('Cannot listen for the phone helper status', cause));
+
+  const awakeListeners = new Set<(awake: ExportAwake) => void>();
+  listen<ExportAwake>(EXPORT_AWAKE_EVENT, (event) => {
+    awakeListeners.forEach((listener) => listener(event.payload));
+  }).catch((cause: unknown) => console.error('Cannot listen for the export awake state', cause));
+
+  const openedFilesListeners = new Set<() => void>();
+  const hearsOpenedFiles = listen(OPENED_FILES_EVENT, () => openedFilesListeners.forEach((listener) => listener())).catch((cause: unknown) => console.error('Cannot listen for opened files', cause));
+
+  const closingListeners = new Set<() => void>();
+  listen(WINDOW_CLOSING_EVENT, () => closingListeners.forEach((listener) => listener())).catch((cause: unknown) => console.error('Cannot listen for the closing window', cause));
 
   const statusCommand = async (command: string, args?: Record<string, unknown>): Promise<void> => {
     await call<unknown>(command, args);
@@ -69,6 +83,23 @@ export const createTauriDesktopCommands = (): DesktopCommands => {
     },
     modelSetupDismiss: () => statusCommand('model_setup_dismiss'),
 
+    async takeOpenedFiles() {
+      // Listening first: files that come between the answer and the first event would wait unseen.
+      await hearsOpenedFiles;
+      return call<OpenedFiles>('take_opened_files');
+    },
+    dropOpenedFiles: (tokens) => call<void>('drop_opened_files', { tokens }),
+    onOpenedFiles(listener) {
+      openedFilesListeners.add(listener);
+      return () => openedFilesListeners.delete(listener);
+    },
+    importOpenedFile: (token, requestId) => call<ImportResult>('import_opened_file', { token, requestId }),
+
+    bookRemovalFacts: (documentId) => call<BookRemovalFacts>('book_removal_facts', { documentId }),
+    bookRemove: (documentId, deleteExports) => call<void>('book_remove', { documentId, deleteExports }),
+    bookRestore: (documentId) => call<void>('book_restore', { documentId }),
+    bookPurge: () => call<void>('book_purge'),
+
     exportList: () => call<AudioExport[]>('export_list'),
     exportSaveAs: (exportId) => call<SaveAsResult>('export_save_as', { exportId }),
     exportReveal: (exportId) => call<void>('export_reveal', { exportId }),
@@ -77,6 +108,27 @@ export const createTauriDesktopCommands = (): DesktopCommands => {
       return toExportAvailability(dto, os);
     },
 
+    exportAwake: () => call<ExportAwake>('export_awake'),
+    onExportAwake(listener) {
+      awakeListeners.add(listener);
+      return () => awakeListeners.delete(listener);
+    },
+
+    listeningState: ({ playing, stayAwake }) => call<void>('listening_state', { playing, stayAwake }),
+    backupSave: (settings) => call<SavedBackup | null>('backup_save', { settings }),
+    backupOpen: () => call<{ token: string; summary: BackupSummary } | null>('backup_open'),
+    backupRestore: ({ token, withSettings, openBook }) => call<RestoreReport>('backup_restore', { token, withSettings, openBook }),
+    backupDiscard: (token) => call<void>('backup_discard', { token }),
+    backupWaiting: () => call<number>('backup_waiting'),
+    backupForgetWaiting: () => call<number>('backup_forget_waiting'),
+
+    windowTheme: (theme) => call<void>('window_theme', { theme }),
+    noteOpen: (open) => call<void>('note_open', { open }),
+    onWindowClosing(listener) {
+      closingListeners.add(listener);
+      return () => closingListeners.delete(listener);
+    },
+    windowCloseAnswer: (mayClose) => call<void>('window_close_answer', { mayClose }),
     openLink: (linkId) => call<void>('open_link', { linkId }),
 
     phoneHelperStatus: () => call<PhoneHelperStatus>('phone_helper_status'),

@@ -6,12 +6,12 @@ mod pdf_support;
 use std::time::Instant;
 
 use lectrice_domain::cleaning::RuleBasedCleaner;
-use lectrice_domain::{BlockKind, CleanedDocument, DocumentCleaner, PdfTextSource, SentenceSplitter};
+use lectrice_domain::{BlockKind, Cancellation, CleanedDocument, DocumentCleaner, PdfTextSource, SentenceSplitter};
 use lectrice_infra::SentencexSplitter;
 use pdf_support::{books, text_source};
 
 #[test]
-#[ignore = "reads the user's books from ~/Desktop"]
+#[ignore = "reads local books"]
 fn every_book_cleans_without_error() {
     let Some(books) = books() else { return };
     let source = text_source();
@@ -22,10 +22,10 @@ fn every_book_cleans_without_error() {
     for book in &books {
         let bytes = book.bytes();
         let started = Instant::now();
-        let content = source.read_runs(&bytes).unwrap();
+        let content = source.read_runs(&bytes, &Cancellation::default()).unwrap();
         let read_ms = started.elapsed().as_millis();
         let started = Instant::now();
-        let cleaned = RuleBasedCleaner.clean(content).unwrap();
+        let cleaned = RuleBasedCleaner.clean(content, &lectrice_domain::Deadline::never(), &Cancellation::default()).unwrap();
         let clean_ms = started.elapsed().as_millis();
 
         let count = |kind: BlockKind| cleaned.blocks.iter().filter(|block| block.kind == kind).count();

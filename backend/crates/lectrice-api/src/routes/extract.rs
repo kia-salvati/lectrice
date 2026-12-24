@@ -23,15 +23,25 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for ValidQuery<T> 
     }
 }
 
-/// `Json<T>` that rejects with `RequestInvalid`.
+/// `Json<T>` that rejects with `RequestInvalid`. The log only learns what kind of mistake it was: the parser quotes what it found, and
+/// that can be a name or the words of a search.
 pub struct ValidJson<T>(pub T);
 
 impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for ValidJson<T> {
     type Rejection = ApiError;
 
     async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
-        let Json(value) = Json::<T>::from_request(request, state).await.map_err(|rejection: JsonRejection| invalid(rejection.body_text()))?;
+        let Json(value) = Json::<T>::from_request(request, state).await.map_err(|rejection| invalid(json_mistake(&rejection)))?;
         Ok(Self(value))
+    }
+}
+
+fn json_mistake(rejection: &JsonRejection) -> &'static str {
+    match rejection {
+        JsonRejection::JsonDataError(_) => "the JSON body has a missing, unknown or wrong field",
+        JsonRejection::JsonSyntaxError(_) => "the body is not JSON",
+        JsonRejection::MissingJsonContentType(_) => "the body is not marked as JSON",
+        _ => "the body could not be read",
     }
 }
 
@@ -45,7 +55,7 @@ pub fn sentence_id(raw: &str) -> AppResult<SentenceId> {
 }
 
 /// Cancels a request's context when dropped. axum drops a handler's future when the client disconnects,
-/// but the blocking task it started keeps running; this tells that task to stop waiting. Dropping it
+/// but the blocking task it started keeps running; this tells that task to stop. Dropping it
 /// after the work is done is harmless, because nothing checks the flag any more.
 pub struct CancelOnDrop(pub Cancellation);
 
@@ -67,6 +77,19 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[tokio::test]
+    async fn what_a_wrong_body_holds_stays_out_of_the_log() {
+        #[derive(Debug, serde::Deserialize)]
+        struct Body {
+            _query: String,
+        }
+        for body in [r#""my words""#, r#"{ "_query": 1, "my words": 2 }"#, r#"{ "my words" "#] {
+            let request = Request::builder().header("content-type", "application/json").body(axum::body::Body::from(body)).unwrap();
+            let rejected = ValidJson::<Body>::from_request(request, &()).await.map(|ValidJson(body)| body).unwrap_err();
+            assert!(rejected.0.detail().is_some_and(|detail| !detail.contains("my words")), "{:?}", rejected.0);
+        }
+    }
 
     #[tokio::test]
     async fn dropping_the_handler_future_cancels_the_request() {

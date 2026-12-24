@@ -118,6 +118,30 @@ fn random_cuts_never_lose_corrupt_or_split_a_clip() {
     }
 }
 
+/// A voice change cancels every item, also one whose long clip is already on its way. Its chunks are read and dropped within
+/// the bound of any clip: the link stays up.
+#[test]
+fn a_long_clip_that_arrives_after_its_item_was_cancelled_keeps_the_link() {
+    let (_computer, phone, link) = paired_through_proxy(Duration::from_millis(40));
+    let session = phone.open_session(link.address());
+    let long = lectrice_link::Item { item_id: 7, voice_id: VOICE.into(), text: "word ".repeat(200), urgent: true };
+    session.make(Make { batch_id: 1, items: vec![long] }).unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    link.set(Faults { stall: true, ..Faults::default() });
+    std::thread::sleep(Duration::from_millis(200));
+    session.cancel(lectrice_link::CancelScope::Batch(1)).unwrap();
+    link.set(Faults::default());
+    session.make(Make { batch_id: 2, items: vec![item(8, true)] }).unwrap();
+    loop {
+        match session.next_event(Duration::from_secs(5)).expect("a clip or the end") {
+            ClientEvent::Clip { item_id: 8, .. } => break,
+            ClientEvent::Clip { item_id, .. } => panic!("cancelled item {item_id} was handed over"),
+            ClientEvent::Closed(reason) => panic!("the link closed: {reason:?}"),
+            _ => {}
+        }
+    }
+}
+
 #[test]
 fn a_cut_in_the_middle_of_a_clip_yields_no_partial_clip() {
     let (_computer, phone, link) = paired_through_proxy(Duration::ZERO);

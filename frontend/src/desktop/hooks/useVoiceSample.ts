@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api';
 import { isAbortError } from '../../api/errors';
+import { createClipPlayer } from '../../hooks/clipPlayer';
+import type { ClipPlayer } from '../../hooks/clipPlayer';
 import { groupVoices } from '../../utils/voices';
 import type { SampleState } from '../components/SampleCard/SampleCard';
 
@@ -13,12 +15,15 @@ export interface VoiceSample {
   toggle: () => void;
 }
 
+/** Not the one that reads books: a sample may still be heard while a book is opened. */
+let samplePlayer: ClipPlayer | null = null;
+
 /** The default voice reading its sample line, for the "voice is ready" card. Asks for the voices once the engine is ready. */
 export const useVoiceSample = (engineReady: boolean): VoiceSample => {
   const [voice, setVoice] = useState<{ id: string; label: string } | null>(null);
   const [state, setState] = useState<SampleState>('idle');
   const [failed, setFailed] = useState(false);
-  const audioRef = useRef<{ element: HTMLAudioElement; url: string } | null>(null);
+  const [player] = useState(() => (samplePlayer ??= createClipPlayer()));
 
   useEffect(() => {
     if (!engineReady) return;
@@ -33,42 +38,36 @@ export const useVoiceSample = (engineReady: boolean): VoiceSample => {
     return () => controller.abort();
   }, [engineReady]);
 
-  const stop = useCallback(() => {
-    const current = audioRef.current;
-    if (current === null) return;
-    current.element.pause();
-    URL.revokeObjectURL(current.url);
-    audioRef.current = null;
-  }, []);
-  useEffect(() => stop, [stop]);
+  const stop = useCallback((hasFailed: boolean) => {
+    player.empty();
+    setState('idle');
+    setFailed(hasFailed);
+  }, [player]);
+  useEffect(() => {
+    const stopListening = player.listen({ onEnded: () => stop(false), onFailed: () => stop(true) });
+    return () => {
+      stopListening();
+      player.empty();
+    };
+  }, [player, stop]);
 
   const toggle = useCallback(() => {
     if (state === 'playing') {
-      stop();
-      setState('idle');
+      stop(false);
       return;
     }
     if (voice === null || state === 'loading') return;
     setFailed(false);
     setState('loading');
     api.getVoiceSample(voice.id).then(async (blob) => {
-      stop();
-      const url = URL.createObjectURL(blob);
-      const element = new Audio(url);
-      audioRef.current = { element, url };
-      element.addEventListener('ended', () => {
-        stop();
-        setState('idle');
-      });
-      await element.play();
+      await new Promise<void>((resolve) => { player.put(blob, resolve); });
+      await player.audio.play();
       setState('playing');
     }).catch((cause: unknown) => {
       console.error('Voice sample failed', cause);
-      stop();
-      setState('idle');
-      setFailed(true);
+      stop(true);
     });
-  }, [state, voice, stop]);
+  }, [state, voice, player, stop]);
 
   return { voiceLabel: voice?.label ?? '', state: engineReady ? state : 'engineLoading', failed: engineReady && failed, toggle };
 };

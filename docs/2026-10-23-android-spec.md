@@ -82,7 +82,7 @@ implements them, and only `app` knows the concrete classes.
 ### 3.1 Layout
 
 ```
-~/Desktop/learning/
+(one folder)/
   lectrice/                       main repo (public): desktop app
     backend/crates/
       lectrice-domain/            shared core, no platform code
@@ -718,7 +718,7 @@ Drag to dismiss, back to close.
 | Performance | **Macrobenchmark** module: cold start, open a 400-page book, scroll the reader (`FrameTimingMetric`), open the chapters sheet. **Baseline profile** module (`androidx.baselineprofile` plugin) generated on the S26 Ultra (generation on a non-rooted phone needs Android 13+, UNVERIFIED) and shipped in the release build. JankStats in debug. | device |
 
 - Test data follows the public-repo rule: **no text from the user's books.** The 400-page benchmark book is generated
-  (invented text, built as a `document.json` loaded through a debug-only path). Real-book tests read `~/Desktop/*.pdf`
+  (invented text, built as a `document.json` loaded through a debug-only path). Real-book tests read PDFs of your own
   pushed to the phone and are skipped when the files are missing.
 - Targets for M2 (proposed): cold start < 500 ms to the library on the S26 Ultra and < 1 s on the S10+; reader scroll with
   < 1 % janky frames; opening a 400-page book < 1 s after the first time.

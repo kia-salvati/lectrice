@@ -1,0 +1,23 @@
+/* Over the whole window, in the colour of the page. It has its own room, so text only ever scrolls away under it. */
+.strip {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-strip);
+  display: flex;
+  align-items: center;
+  gap: .15rem;
+  height: var(--strip-height);
+  padding: 0 .5rem;
+  background: var(--bg);
+}
+/* The text fades out under it. */
+.strip::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 14px;
+  background: linear-gradient(var(--bg), transparent);
+  pointer-events: none;
+}
+.chapters { display: contents; }
+.settings { margin-left: auto; }

@@ -20,14 +20,32 @@ export interface ListItemBlock extends BlockBase { kind: 'listItem'; }
 export interface NoteBlock extends BlockBase { kind: 'note'; }
 
 /**
+ * A footnote, right after the block that carries its mark. Its text starts with the mark (`¹ The lamp…`), in raised characters
+ * that are never spoken. Playback reads it only while "Read footnotes aloud" is on.
+ */
+export interface FootnoteBlock extends BlockBase { kind: 'footnote'; spoken: false; }
+
+/** What playback reads besides the text: code, tables and captions instead of their cue, and footnotes. */
+export interface ReadAloud { skippedBlocks: boolean; footnotes: boolean; }
+
+/**
  * Shown, but skipped by playback unless "Read code & tables aloud" is on.
  * `text` keeps the original layout (line breaks) for display; `sentences` are what gets read when the switch is on.
  * `cue` (code and tables only) is a short spoken stand-in ("Code example."), never displayed.
  */
 export interface SkippedBlock extends BlockBase { kind: 'code' | 'table' | 'caption'; spoken: false; text: string; cue?: Sentence; }
 
+/** `width` and `height` are pixels; `columnShare` (0–1) is how much of the text column the figure filled in the PDF. */
+export interface FigureImage { id: string; width: number; height: number; columnShare: number; }
+
+/**
+ * A picture from the PDF, shown at its place and never spoken: no sentences, so playback passes over it.
+ * `image` is missing when the figure could not be rendered; a short note is shown instead.
+ */
+export interface FigureBlock extends BlockBase { kind: 'figure'; spoken: false; sentences: []; image?: FigureImage; }
+
 export type SpokenBlock = HeadingBlock | ParagraphBlock | ListItemBlock | NoteBlock;
-export type Block = SpokenBlock | SkippedBlock;
+export type Block = SpokenBlock | FootnoteBlock | SkippedBlock | FigureBlock;
 
 /** 1 = the book's top level (a part or a chapter), 2 = sub-chapter, 3 = below that. Never deeper. */
 export type TocLevel = 1 | 2 | 3;
@@ -53,11 +71,17 @@ export interface CleanDocument {
 }
 
 /** GET /api/documents/{id}: the §5 document plus where the reader stopped (spec §7), used for "Continue". */
-export interface OpenedDocument extends CleanDocument { lastSentenceId: number | null; }
+export interface OpenedDocument extends CleanDocument {
+  lastSentenceId: number | null;
+  /** When that place was last read aloud (ISO 8601, UTC); null when the reader only moved there. */
+  listenedAt: string | null;
+}
 
 export interface DocumentSummary {
   id: DocumentId;
+  /** The name the reader gave it, else the PDF's own. */
   title: string;
+  pdfTitle: string;
   sourceFileName: string;
   pageCount: number;
   sentenceCount: number;
@@ -66,5 +90,13 @@ export interface DocumentSummary {
   /** ISO 8601 timestamps in UTC: "2026-10-21T18:04:00Z". */
   addedAt: string;
   lastOpenedAt: string;
+  /** When its place was last read aloud; null when the reader only moved there. */
+  listenedAt: string | null;
   lastSentenceId: number | null;
 }
+
+/** GET /api/documents/damaged: a book the list leaves out because its saved data can't be read. What could still be found of its names. */
+export interface DamagedBook { id: DocumentId; title: string | null; sourceFileName: string | null; }
+
+/** GET /api/documents/{id}/summary. `isOutdated`: opening the document cleans it again first, which takes seconds. False, too, when that can't work for its PDF. */
+export interface DocumentOverview extends DocumentSummary { isOutdated: boolean; }

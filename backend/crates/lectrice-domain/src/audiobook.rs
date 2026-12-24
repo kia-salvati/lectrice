@@ -6,9 +6,10 @@ use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
-use crate::document::{Document, Sentence};
+use crate::document::{Document, ReadAloud, Sentence};
 use crate::export::{ChapterMark, ExportRange, ExportSpeed};
 use crate::ids::{DocumentId, SentenceId};
+use crate::text_hash::{is_text_hash, text_hash};
 
 pub const MAP_FORMAT: &str = "lectrice-audiobook";
 /// The map's major version; a file with a newer one is read as a foreign audiobook.
@@ -17,6 +18,9 @@ pub const MAP_VERSION: u32 = 1;
 const REMAP_MIN_PERCENT: u32 = 90;
 /// How far ahead in the book a map sentence is looked for (the walk is monotone, so insertions are skipped over).
 const REMAP_WINDOW: usize = 200;
+/// A file made from another PDF must share at least this many different sentences with the book: one or two (`Table.`, a
+/// heading every book has) are found in order in any book.
+const OTHER_FILE_MIN_SENTENCES: usize = 3;
 /// Chapter mode needs this share of the file's chapters to match TOC titles to call it a match.
 const CHAPTER_MIN_PERCENT: u32 = 50;
 const PERCENT: u64 = 100;
@@ -28,9 +32,6 @@ const MAP_SAMPLE_RATES: RangeInclusive<u32> = 8_000..=192_000;
 /// 1 000 hours.
 const MAX_MAP_DURATION_MS: u64 = 1_000 * 60 * 60 * 1_000;
 const MAX_MAP_ID_BYTES: usize = 128;
-const HASH_HEX_DIGITS: usize = 8;
-const FNV_OFFSET: u32 = 0x811c_9dc5;
-const FNV_PRIME: u32 = 0x0100_0193;
 
 /// One spoken sentence in the file: its id, the hash of what was said and where it starts (ms on the file's timeline).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,7 +66,8 @@ pub struct LectriceMap {
     pub engine_id: String,
     pub voice_id: String,
     pub speed_percent: u16,
-    pub read_skipped: bool,
+    #[serde(flatten)]
+    pub read_aloud: ReadAloud,
     #[serde(default)]
     pub range: Option<ExportRange>,
     pub sample_rate: u32,
@@ -101,7 +103,7 @@ impl LectriceMap {
         let mut seen = HashSet::with_capacity(self.sentences.len());
         let mut previous_start = 0;
         for mark in &self.sentences {
-            if mark.hash().len() != HASH_HEX_DIGITS || !mark.hash().bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            if !is_text_hash(mark.hash()) {
                 return Err("sentence hash");
             }
             if mark.start_ms() < previous_start || mark.start_ms() > self.duration_ms {
@@ -117,16 +119,8 @@ impl LectriceMap {
 }
 
 /// Engine and voice ids are short ASCII names; anything else in a file's map is refused before it reaches a log or a screen.
-fn is_plain_id(id: &str) -> bool {
+pub(crate) fn is_plain_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= MAX_MAP_ID_BYTES && id.bytes().all(|byte| byte.is_ascii_graphic())
-}
-
-/// FNV-1a 32 of the lowercased text with whitespace collapsed, as 8 hex digits: names a sentence across cleaner
-/// versions without storing its text.
-pub fn text_hash(text: &str) -> String {
-    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-    let hash = normalized.bytes().fold(FNV_OFFSET, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(FNV_PRIME));
-    format!("{hash:08x}")
 }
 
 /// What `read_audiobook` found in a file: its map (if Lectrice made it), length, chapter marks and title tag.
@@ -186,20 +180,23 @@ pub enum AudiobookMismatch {
 }
 
 /// A map of this book gives sentence follow-along (remapped across cleaner versions when ≥ 90 % is
-/// found); anything else falls back to chapter titles.
+/// found); anything else falls back to chapter titles. A map made from another file (a re-saved copy, another edition) is
+/// followed the same way when ≥ 90 % of its sentences are this book's, in order: then the file speaks this text.
 pub fn match_audiobook(document: &Document, info: &AudiobookInfo) -> Result<AudiobookTimeline, AudiobookMismatch> {
     let Some(map) = info.map.as_ref().filter(|map| map.is_supported() && map.check().is_ok()) else {
         return Ok(chapter_timeline(document, info, None));
     };
-    if map.document_id != document.id {
-        return Err(AudiobookMismatch::OtherBook(map.document_id.clone()));
-    }
+    let same_file = map.document_id == document.id;
     let duration_ms = if map.duration_ms > 0 { map.duration_ms } else { info.duration_ms };
     let book = sentences_in_order(document);
     let exact = map.cleaner_version == document.cleaner_version;
     let matched = if exact { exact_match(&book, map) } else { None }.unwrap_or_else(|| remap(&book, map));
     let percent = share(matched.len(), map.sentences.len());
-    if percent < REMAP_MIN_PERCENT || matched.is_empty() {
+    let speaks_this_text = same_file || different_sentences(&matched, map) >= OTHER_FILE_MIN_SENTENCES;
+    if percent < REMAP_MIN_PERCENT || matched.is_empty() || !speaks_this_text {
+        if !same_file {
+            return Err(AudiobookMismatch::OtherBook(map.document_id.clone()));
+        }
         return Ok(chapter_timeline(document, info, Some(map)));
     }
     let remapped = !(exact && matched.len() == map.sentences.len());
@@ -239,6 +236,11 @@ fn remap(book: &[&Sentence], map: &LectriceMap) -> Vec<(usize, SentenceId)> {
         }
     }
     matched
+}
+
+/// How many sentences with different words were matched: a cue or a heading repeated all through a file counts once.
+fn different_sentences(matched: &[(usize, SentenceId)], map: &LectriceMap) -> usize {
+    matched.iter().map(|&(index, _)| map.sentences[index].hash()).collect::<HashSet<_>>().len()
 }
 
 /// A matched sentence runs until the next map entry starts (matched or not), so a dropped sentence's audio isn't
@@ -323,7 +325,7 @@ mod tests {
                 TocEntry { id: 0, title: "1 The Harbour".into(), level: 1, sentence_id: SentenceId(0), page_index: 0 },
                 TocEntry { id: 1, title: "2 The Lamp".into(), level: 1, sentence_id: SentenceId(2), page_index: 0 },
             ],
-            blocks: vec![Block { id: 0, kind: BlockKind::Paragraph, level: None, page_index: 0, spoken: true, text: None, sentences, cue: None }],
+            blocks: vec![Block { id: 0, kind: BlockKind::Paragraph, level: None, page_index: 0, spoken: true, text: None, sentences, cue: None, image: None }],
         }
     }
 
@@ -337,7 +339,7 @@ mod tests {
             engine_id: "kokoro-test".into(),
             voice_id: "af_heart".into(),
             speed_percent: 150,
-            read_skipped: false,
+            read_aloud: ReadAloud::default(),
             range: None,
             sample_rate: 24_000,
             duration_ms: 4_500,
@@ -396,10 +398,49 @@ mod tests {
     #[test]
     fn a_map_of_another_book_is_refused() {
         let book = document(4, &TEXTS);
-        let mut map = map_of(&book);
+        let mut map = map_of(&document(4, &["A ship left.", "Rain fell on the quay.", "The bell rang.", "Morning came."]));
         map.document_id = DocumentId::parse(&"cd".repeat(32)).unwrap();
         let info = AudiobookInfo { map: Some(map.clone()), ..Default::default() };
         assert_eq!(match_audiobook(&book, &info), Err(AudiobookMismatch::OtherBook(map.document_id)));
+    }
+
+    #[test]
+    fn a_map_of_another_file_with_this_text_is_followed() {
+        let book = document(4, &TEXTS);
+        let mut map = map_of(&book);
+        map.document_id = DocumentId::parse(&"cd".repeat(32)).unwrap();
+        let info = AudiobookInfo { map: Some(map), ..Default::default() };
+        let timeline = match_audiobook(&book, &info).unwrap();
+        assert_eq!((timeline.mode, timeline.matched_percent, timeline.remapped), (AudiobookMode::Sentences, 100, false));
+    }
+
+    #[test]
+    fn a_map_of_another_file_that_shares_only_a_cue_and_a_heading_is_refused() {
+        let book = document(4, &["Summary", "The boat came in.", "Table.", "Night fell.", "Table.", "Table."]);
+        let mut map = map_of(&document(4, &["Summary", "Table.", "Table.", "Table."]));
+        map.document_id = DocumentId::parse(&"cd".repeat(32)).unwrap();
+        let info = AudiobookInfo { map: Some(map.clone()), ..Default::default() };
+        assert_eq!(match_audiobook(&book, &info), Err(AudiobookMismatch::OtherBook(map.document_id.clone())), "every sentence is found, in order");
+        map.document_id = book.id.clone();
+        let own = match_audiobook(&book, &AudiobookInfo { map: Some(map), ..Default::default() }).unwrap();
+        assert_eq!(own.mode, AudiobookMode::Sentences, "the book's own short file is followed");
+    }
+
+    /// The largest map a file may carry against a book of the same size, with no sentence in common: the most there is to compare.
+    #[test]
+    fn the_largest_map_is_compared_with_the_largest_book_in_a_moment() {
+        let texts: Vec<String> = (0..MAX_MAP_SENTENCES).map(|index| format!("Lamp {index}.")).collect();
+        let book = document(4, &texts.iter().map(String::as_str).collect::<Vec<_>>());
+        let mut map = map_of(&book);
+        map.cleaner_version = 3;
+        map.duration_ms = MAX_MAP_SENTENCES as u64 * 1000;
+        map.document_id = DocumentId::parse(&"cd".repeat(32)).unwrap();
+        map.sentences.iter_mut().for_each(|mark| mark.1 = "00000000".into());
+        assert_eq!(map.check(), Ok(()));
+        let started = std::time::Instant::now();
+        let info = AudiobookInfo { map: Some(map.clone()), ..Default::default() };
+        assert_eq!(match_audiobook(&book, &info), Err(AudiobookMismatch::OtherBook(map.document_id)));
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
     }
 
     #[test]

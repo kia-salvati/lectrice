@@ -1,19 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { startedInside } from '../utils/events';
+import { bringIntoClear, isInClear } from './clearView';
 
-/** Keeps the active sentence clear of the fixed pill at the bottom. */
-const FOLLOW_BOTTOM_CLEARANCE_PX = 120;
-/** Share of the window height above which the active sentence counts as scrolled out of view. */
-const TOP_CLEARANCE_SHARE = 0.15;
 /**
  * Smooth scrolling is for the sentence-by-sentence creep. A jump further than this many window heights (a chapter
  * click, a seek) is instant: a long smooth scroll through `content-visibility: auto` blocks drifts off its target as
  * their estimated heights are replaced by real ones along the way.
  */
 const SMOOTH_SCROLL_MAX_SCREENS = 2;
+/** A smooth scroll is over by then. */
+const SMOOTH_SCROLL_MS = 1000;
 const SCROLL_KEYS: ReadonlySet<string> = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown']);
 
-export interface FollowScroll { isFollowing: boolean; resumeFollowing: () => void; }
+export interface FollowScroll {
+  isFollowing: boolean;
+  resumeFollowing: () => void;
+  /** Shows another place than the one that is read, until the reader comes back. */
+  lookAt: (sentenceId: number, blockIndex: number | null) => void;
+}
 
 const isFormField = (target: EventTarget | null): boolean => target instanceof Element && target.matches('input, select, textarea');
 
@@ -21,31 +25,55 @@ const isFormField = (target: EventTarget | null): boolean => target instanceof E
 const isOwnScroll = (event: Event): boolean => startedInside(event, '[data-own-scroll]');
 
 /** Cues and code lines have no element of their own, so the block is the fallback target. */
-const findActiveElement = (sentenceId: number | null, blockIndex: number | null): Element | null => {
+export const findElement = (sentenceId: number | null, blockIndex: number | null): Element | null => {
   const sentence = sentenceId === null ? null : document.querySelector(`[data-sentence-id="${sentenceId}"]`);
   if (sentence) return sentence;
   return blockIndex === null ? null : document.querySelector(`[data-block-index="${blockIndex}"]`);
 };
 
-/** View state: scrolls to the active sentence until the reader scrolls by hand. */
-export const useFollowScroll = (activeSentenceId: number | null, activeBlockIndex: number | null): FollowScroll => {
+/** View state: scrolls to the active sentence until the reader scrolls by hand. `isHeld`: the view stays where it is for now (a note is open), and goes on afterwards. */
+export const useFollowScroll = (activeSentenceId: number | null, activeBlockIndex: number | null, isHeld = false): FollowScroll => {
   const [isFollowing, setIsFollowing] = useState(true);
+  const scrolls = isFollowing && !isHeld;
   const hasScrolledRef = useRef(false);
+  const smoothUntilRef = useRef(0);
 
   useEffect(() => {
-    if (!isFollowing) return;
-    const element = findActiveElement(activeSentenceId, activeBlockIndex);
+    if (!scrolls) return;
+    const element = findElement(activeSentenceId, activeBlockIndex);
     if (!element) return;
     const rect = element.getBoundingClientRect();
-    const isAbove = rect.top < window.innerHeight * TOP_CLEARANCE_SHARE;
-    const isBelow = rect.bottom > window.innerHeight - FOLLOW_BOTTOM_CLEARANCE_PX;
-    if (isAbove || isBelow) {
+    if (!isInClear(rect)) {
       const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const isNear = Math.abs(rect.top - window.innerHeight / 2) < window.innerHeight * SMOOTH_SCROLL_MAX_SCREENS;
-      element.scrollIntoView({ block: 'center', behavior: hasScrolledRef.current && !reducedMotion && isNear ? 'smooth' : 'auto' });
+      const isSmooth = hasScrolledRef.current && !reducedMotion && isNear;
+      smoothUntilRef.current = isSmooth ? performance.now() + SMOOTH_SCROLL_MS : 0;
+      bringIntoClear(element, isSmooth ? 'smooth' : 'instant');
     }
     hasScrolledRef.current = true;
-  }, [activeSentenceId, activeBlockIndex, isFollowing]);
+  }, [activeSentenceId, activeBlockIndex, scrolls]);
+
+  // The sentence also leaves the view without a scroll: the window gets another size, or text above it takes its real height. It is brought back then.
+  useEffect(() => {
+    const element = scrolls ? findElement(activeSentenceId, activeBlockIndex) : null;
+    const text = element?.closest('article');
+    if (!element || !text) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const keepInClear = () => {
+      clearTimeout(timer);
+      const smoothMsLeft = smoothUntilRef.current - performance.now();
+      if (smoothMsLeft > 0) timer = setTimeout(keepInClear, smoothMsLeft);
+      else if (!isInClear(element.getBoundingClientRect())) bringIntoClear(element, 'instant');
+    };
+    const sizes = new ResizeObserver(keepInClear);
+    sizes.observe(text);
+    window.addEventListener('resize', keepInClear);
+    return () => {
+      clearTimeout(timer);
+      sizes.disconnect();
+      window.removeEventListener('resize', keepInClear);
+    };
+  }, [activeSentenceId, activeBlockIndex, scrolls]);
 
   useEffect(() => {
     const stopFollowing = () => setIsFollowing(false);
@@ -72,5 +100,10 @@ export const useFollowScroll = (activeSentenceId: number | null, activeBlockInde
 
   const resumeFollowing = useCallback(() => setIsFollowing(true), []);
 
-  return { isFollowing, resumeFollowing };
+  const lookAt = useCallback((sentenceId: number, blockIndex: number | null) => {
+    setIsFollowing(false);
+    findElement(sentenceId, blockIndex)?.scrollIntoView({ block: 'center' });
+  }, []);
+
+  return { isFollowing, resumeFollowing, lookAt };
 };

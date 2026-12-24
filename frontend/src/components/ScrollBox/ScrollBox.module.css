@@ -1,0 +1,14 @@
+.frame { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+/* What gets the focus stops above the sign. */
+.box { flex: 1; min-height: 0; overflow-y: auto; scroll-padding-bottom: 2.25rem; }
+.more {
+  position: absolute;
+  inset: auto 0 0;
+  height: min(2.25rem, 50%);
+  display: grid;
+  place-items: end center;
+  color: var(--fg2);
+  background: linear-gradient(transparent, var(--scroll-box-bg, var(--bg)) 65%);
+  pointer-events: none;
+}
+.more svg { transform: rotate(90deg); }

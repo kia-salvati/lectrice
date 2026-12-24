@@ -24,11 +24,11 @@ use std::time::{Duration, Instant};
 
 use lectrice_domain::{
     AppError, AppResult, Audio, AudioCache, AudioEncoder, AudioKey, AudioRetention, DocumentId, DocumentReader, ErrorName, HelperEngine, HelperEvent,
-    HelperEvents, HelperItem, HelperState, SentenceId, SpeechEngine, SpeechHelper,
+    HelperEvents, HelperItem, HelperState, ReadAloud, SentenceId, SpeechEngine, SpeechHelper,
 };
 use tracing::{debug, info, warn};
 
-use super::read_ahead::{ListenerPosition, ReadAhead};
+use super::read_ahead::{ListenerPosition, ReadAhead, same_scope};
 use super::read_ahead_plan::{ReadAheadInput, chars_to_ms, plan_read_ahead};
 use crate::sync::lock;
 
@@ -99,17 +99,13 @@ pub struct HelperFill {
 struct Anchor {
     key: AudioKey,
     rate: f32,
-    read_skipped: bool,
+    read_aloud: ReadAloud,
 }
 
 impl Anchor {
     fn same_scope(&self, key: &AudioKey) -> bool {
         same_scope(&self.key, key)
     }
-}
-
-fn same_scope(own: &AudioKey, key: &AudioKey) -> bool {
-    own.document_id == key.document_id && own.cleaner_version == key.cleaner_version && own.engine_id == key.engine_id && own.voice_id == key.voice_id
 }
 
 struct Planned {
@@ -242,7 +238,7 @@ impl HelperFill {
     /// Re-plans from the listener's position (every audio request calls it) and asks for what is missing. Items the
     /// new plan doesn't want any more are cancelled on the helper (a jump wastes at most the item being made).
     pub fn follow(&self, position: ListenerPosition<'_>) {
-        let anchor = Anchor { key: position.key.clone(), rate: position.rate, read_skipped: position.read_skipped };
+        let anchor = Anchor { key: position.key.clone(), rate: position.rate, read_aloud: position.read_aloud };
         let mut state = self.lock();
         if state.target.as_ref().is_none_or(|target| target.anchor != anchor) {
             self.replan(&mut state, position, anchor);
@@ -274,7 +270,7 @@ impl HelperFill {
             document: position.document,
             from: anchor.key.sentence_id,
             rate: anchor.rate,
-            read_skipped: anchor.read_skipped,
+            read_aloud: anchor.read_aloud,
             minutes: HELPER_AHEAD_MINUTES,
         };
         let plan: Vec<Planned> = plan_read_ahead(input)

@@ -5,8 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-lectrice-domain = { path = "/home/kia/Desktop/learning/lectrice/backend/crates/lectrice-domain" }
-lectrice-infra = { path = "/home/kia/Desktop/learning/lectrice/backend/crates/lectrice-infra", default-features = false, features = ["kokoro", "sherpa-static"] }
+lectrice-domain = { path = "../../../backend/crates/lectrice-domain" }
+lectrice-infra = { path = "../../../backend/crates/lectrice-infra", default-features = false, features = ["kokoro", "sherpa-static"] }
 hound = "=3.5.1"
 
 [workspace]

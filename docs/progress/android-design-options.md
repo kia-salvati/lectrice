@@ -6,7 +6,7 @@ file was touched; no git commands, no Artifact.
 ## Open it
 
 ```
-xdg-open /home/kia/Desktop/learning/lectrice/design/2026-10-23-android-options.html
+xdg-open design/2026-10-23-android-options.html
 ```
 
 - Toolbar: option tabs (1 Pill · 2 Material · 3 Quiet · 4 Stage), Theme (Light/Dark), Width
@@ -136,5 +136,5 @@ How they were made (one frame; 412 → window 432×935, 360 → 380×820):
 ```
 google-chrome --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=2 \
   --window-size=432,935 --virtual-time-budget=2500 --screenshot=design/screens/android-1-R1-light.png \
-  'file:///home/kia/Desktop/learning/lectrice/design/2026-10-23-android-options.html?opt=1&theme=light&w=412&screen=R1'
+  "file://$PWD/design/2026-10-23-android-options.html?opt=1&theme=light&w=412&screen=R1"
 ```

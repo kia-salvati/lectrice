@@ -1,21 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { NARROW_SCREEN_QUERY, RAIL_OPEN_STORAGE_KEY, WIDE_SCREEN_QUERY } from '../config/constants';
+import { readStored, writeStored } from '../utils/storage';
 import { useMediaQuery } from './useMediaQuery';
 
+/** A wish to have the focus, new with every `count` (0: none yet): in the field, or on the current chapter. */
+export interface PanelFocusRequest { count: number; target: 'chapter' | 'field'; }
+
 export interface ChaptersPanel {
-  /** The rail is on screen: wide window, the book has chapters, and the reader has not closed it. */
+  /** The rail is on screen: wide window, and the reader has not closed it, or has opened it in a book without chapters. */
   railShown: boolean;
-  /** The rail could show (wide window, chapters) but is closed: offer the reopen handle. */
+  /** The rail could show (wide window, a book with chapters) but is closed: "Chapters" stands in the strip. */
   railClosed: boolean;
   isSheetOpen: boolean;
   /** Phones: the sheet is a modal. */
   isSheetModal: boolean;
-  /** Bumped each time the rail should scroll to the current chapter and take focus. */
-  railFocusRequest: number;
+  focusRequest: PanelFocusRequest;
   openRail: () => void;
   closeRail: () => void;
   /** The popover's "Chapters…": the rail when it shows, the sheet otherwise. */
   openChapters: () => void;
+  /** Ctrl+F and the ⋯ panel's "Find": whichever panel fits the window, with the focus in its field. */
+  openFind: () => void;
   /** The pill's chapters button. */
   toggleSheet: () => void;
   closeSheet: () => void;
@@ -25,35 +30,29 @@ export interface ChaptersPanel {
   returnFocus: () => void;
 }
 
-const readRailOpen = (): boolean => {
-  try {
-    return localStorage.getItem(RAIL_OPEN_STORAGE_KEY) !== '0';
-  } catch {
-    return true; // storage blocked (private mode, file://): the rail simply starts open
-  }
-};
+const readRailOpen = (): boolean => readStored(RAIL_OPEN_STORAGE_KEY) !== '0';
 
-const writeRailOpen = (open: boolean): void => {
-  try {
-    localStorage.setItem(RAIL_OPEN_STORAGE_KEY, open ? '1' : '0');
-  } catch {
-    // storage blocked: the choice lasts for this page only
-  }
-};
+const writeRailOpen = (open: boolean): void => writeStored(RAIL_OPEN_STORAGE_KEY, open ? '1' : '0');
 
-/** View state of the chapters rail and sheet: which one is open, where focus came from, and what the C key does. */
-export const useChaptersPanel = (hasToc: boolean): ChaptersPanel => {
+/** View state of the chapters rail and sheet: which one is open, where focus came from, and what the C key does. `onShowChapters`: opened for the chapters, so words that were looked for before must not stand in their place. */
+export const useChaptersPanel = (hasToc: boolean, onShowChapters: () => void): ChaptersPanel => {
   const isWide = useMediaQuery(WIDE_SCREEN_QUERY);
   const isSheetModal = useMediaQuery(NARROW_SCREEN_QUERY);
   const [isRailOpen, setIsRailOpen] = useState(readRailOpen);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
-  const [railFocusRequest, setRailFocusRequest] = useState(0);
+  /** Without chapters the rail is empty but for the field and bookmarks: it opens on request, and only for this visit. */
+  const [isBareRailOpen, setIsBareRailOpen] = useState(false);
+  const [focusRequest, setFocusRequest] = useState<PanelFocusRequest>({ count: 0, target: 'chapter' });
   const openerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => writeRailOpen(isRailOpen), [isRailOpen]);
 
-  const railAvailable = isWide && hasToc;
-  const railShown = railAvailable && isRailOpen;
+  const setRail = hasToc ? setIsRailOpen : setIsBareRailOpen;
+  const railShown = isWide && (hasToc ? isRailOpen : isBareRailOpen);
+  const requestFocus = (target: PanelFocusRequest['target']) => {
+    if (target === 'chapter') onShowChapters();
+    setFocusRequest(({ count }) => ({ count: count + 1, target }));
+  };
 
   const rememberOpener = () => {
     const active = document.activeElement;
@@ -69,18 +68,29 @@ export const useChaptersPanel = (hasToc: boolean): ChaptersPanel => {
 
   const openRail = () => {
     rememberOpener();
-    setIsRailOpen(true);
-    setRailFocusRequest((count) => count + 1);
+    setRail(true);
+    requestFocus('chapter');
   };
 
   const closeRail = () => {
-    setIsRailOpen(false);
+    setRail(false);
     returnFocus();
   };
 
-  const openSheet = () => {
-    rememberOpener();
+  const openSheet = (target: PanelFocusRequest['target'] = 'chapter') => {
+    if (!isSheetOpen) rememberOpener();
     setIsSheetOpen(true);
+    requestFocus(target);
+  };
+
+  const openFind = () => {
+    if (!isWide || isSheetOpen) {
+      openSheet('field');
+      return;
+    }
+    rememberOpener();
+    setRail(true);
+    requestFocus('field');
   };
 
   const closeSheet = useCallback(() => {
@@ -94,17 +104,17 @@ export const useChaptersPanel = (hasToc: boolean): ChaptersPanel => {
       return;
     }
     rememberOpener();
-    setRailFocusRequest((count) => count + 1);
+    requestFocus('chapter');
   };
 
   const toggleSheet = () => (isSheetOpen ? closeSheet() : openSheet());
 
   const toggleWithKey = () => {
     if (isSheetOpen) closeSheet();
-    else if (!railAvailable) openSheet();
-    else if (isRailOpen) closeRail();
+    else if (!isWide) openSheet();
+    else if (railShown) closeRail();
     else openRail();
   };
 
-  return { railShown, railClosed: railAvailable && !isRailOpen, isSheetOpen, isSheetModal, railFocusRequest, openRail, closeRail, openChapters, toggleSheet, closeSheet, toggleWithKey, returnFocus };
+  return { railShown, railClosed: isWide && hasToc && !isRailOpen, isSheetOpen, isSheetModal, focusRequest, openRail, closeRail, openChapters, openFind, toggleSheet, closeSheet, toggleWithKey, returnFocus };
 };

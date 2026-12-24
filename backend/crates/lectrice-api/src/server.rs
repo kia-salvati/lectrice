@@ -18,8 +18,16 @@ pub async fn serve(config: &Config, state: AppState) -> std::io::Result<()> {
     tracing::info!(service = SERVICE, address = %BIND_ADDRESS, port = config.server.port, "Server listening");
 
     let access = LocalAccess::new(config.server.port, &config.server.allowed_origin);
+    let documents = state.services.documents.clone();
+    let shutdown = async move {
+        signal_received().await;
+        // Off the runtime: it waits until they have cleaned up.
+        if let Err(error) = tokio::task::spawn_blocking(move || documents.stop_openings()).await {
+            tracing::warn!(service = SERVICE, error = %error, "Cannot cancel the running imports");
+        }
+    };
     let app = build_local_app(state, config.server.allowed_origin.clone(), access);
-    axum::serve(listener, app).with_graceful_shutdown(signal_received()).await?;
+    axum::serve(listener, app).with_graceful_shutdown(shutdown).await?;
     tracing::info!(service = SERVICE, "Server stopped");
     Ok(())
 }

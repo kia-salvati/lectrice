@@ -14,8 +14,8 @@ use lectrice_app::speech::{
 use lectrice_app::{RequestContext, UseCase};
 use lectrice_domain::{
     AppResult, Audio, AudioCache, AudioDecoder, AudioKey, AudioRetention, Block, BlockKind, Document, DocumentBytes, DocumentId, DocumentReader,
-    DocumentSummary, ErrorName, HelperState, ListOptions, Page, Sentence, SentenceId, SpeechEngine, SpeechRequest, Timestamp, Voice, VoiceGender, VoiceId,
-    VoiceLanguage,
+    DocumentSummary, ErrorName, HelperState, ListOptions, Page, ReadAloud, Sentence, SentenceId, SpeechEngine, SpeechRequest, Timestamp, Voice, VoiceGender,
+    VoiceId, VoiceLanguage,
 };
 use lectrice_infra::helper::{LinkHelperConfig, LinkSpeechHelper};
 use lectrice_infra::{FsAudioCache, WavDecoder, WavEncoder};
@@ -188,6 +188,7 @@ impl DocumentReader for OneBook {
         Ok((*id == self.0.id).then(|| DocumentSummary {
             id: id.clone(),
             title: "T".into(),
+            pdf_title: "T".into(),
             source_file_name: "t.pdf".into(),
             page_count: 1,
             sentence_count: 0,
@@ -195,6 +196,7 @@ impl DocumentReader for OneBook {
             added_at: at,
             last_opened_at: at,
             last_sentence_id: None,
+            listened_at: None,
         }))
     }
     fn find_original_pdf(&self, _id: &DocumentId) -> AppResult<Option<Vec<u8>>> {
@@ -222,6 +224,7 @@ fn book() -> Document {
             text: None,
             sentences: vec![Sentence { id: SentenceId(id), text: sentence_text(id), page_index: 1, speech_text: None }],
             cue: None,
+            image: None,
         })
         .collect();
     Document {
@@ -322,7 +325,7 @@ impl Phone {
 
     fn follow(&self, sentence: u32) {
         let key = self.key(sentence);
-        self.fill.follow(ListenerPosition { document: &self.document, key: &key, rate: 1.0, read_skipped: false });
+        self.fill.follow(ListenerPosition { document: &self.document, key: &key, rate: 1.0, read_aloud: ReadAloud::default() });
     }
 
     fn cached(&self, sentence: u32) -> bool {
@@ -381,7 +384,7 @@ fn a_sentence_the_player_needs_now_comes_from_the_computer() {
         sentence_id: SentenceId(200),
         voice_id: VoiceId::new(VOICE),
         rate: 1.0,
-        read_skipped: false,
+        read_aloud: ReadAloud::default(),
         plan_ahead: true,
     };
     let spoken = phone.speak.run(&RequestContext::new("test"), args).unwrap();

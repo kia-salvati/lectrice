@@ -1,9 +1,10 @@
 use axum::extract::{Path, State};
+use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use lectrice_app::UseCase;
 use lectrice_app::speech::{SpeakSentenceArgs, SpokenSentence};
-use lectrice_domain::{DocumentId, VoiceId};
+use lectrice_domain::{DocumentId, ReadAloud, VoiceId};
 use serde::Deserialize;
 
 use super::extract::{CancelOnDrop, ValidQuery, invalid, run_blocking, sentence_id};
@@ -22,12 +23,13 @@ pub struct AudioQuery {
     voice: String,
     rate: Option<f32>,
     read_skipped: Option<bool>,
+    read_footnotes: Option<bool>,
 }
 
 struct ValidAudioQuery {
     voice_id: VoiceId,
     rate: f32,
-    read_skipped: bool,
+    read_aloud: ReadAloud,
 }
 
 impl AudioQuery {
@@ -40,7 +42,8 @@ impl AudioQuery {
         if !(MIN_RATE..=MAX_RATE).contains(&rate) {
             return Err(invalid(format!("rate must be between {MIN_RATE} and {MAX_RATE}")));
         }
-        Ok(ValidAudioQuery { voice_id: VoiceId::new(voice), rate, read_skipped: self.read_skipped.unwrap_or(false) })
+        let read_aloud = ReadAloud { skipped_blocks: self.read_skipped.unwrap_or(false), footnotes: self.read_footnotes.unwrap_or(false) };
+        Ok(ValidAudioQuery { voice_id: VoiceId::new(voice), rate, read_aloud })
     }
 }
 
@@ -48,7 +51,7 @@ fn present(spoken: SpokenSentence) -> Response {
     ([(CONTENT_TYPE, spoken.mime_type)], spoken.bytes).into_response()
 }
 
-/// `GET /api/documents/{id}/sentences/{sentenceId}/audio?voice=af_heart&rate=1.5&readSkipped=false`
+/// `GET /api/documents/{id}/sentences/{sentenceId}/audio?voice=af_heart&rate=1.5&readSkipped=false&readFootnotes=false`
 pub async fn get_sentence_audio(
     State(state): State<AppState>,
     Ctx(ctx): Ctx,
@@ -61,7 +64,7 @@ pub async fn get_sentence_audio(
         sentence_id: sentence_id(&sentence)?,
         voice_id: query.voice_id,
         rate: query.rate,
-        read_skipped: query.read_skipped,
+        read_aloud: query.read_aloud,
         plan_ahead: true,
     };
     let speech = state.services.speech()?;
@@ -70,12 +73,22 @@ pub async fn get_sentence_audio(
     Ok(present(spoken))
 }
 
+/// `DELETE /api/documents/{id}/read-ahead` → 204, also when there is none. For a reader that leaves the book: exports needn't wait for sentences
+/// that nobody is about to hear. The next sentence asked for starts it again.
+pub async fn stop_read_ahead(State(state): State<AppState>, Ctx(ctx): Ctx, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    let id = DocumentId::parse(&id)?;
+    let speech = state.services.speech()?;
+    run_blocking(move || speech.stop_read_ahead.run(&ctx, id)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use axum::http::StatusCode;
+    use axum::body::Body;
     use axum::http::header::CONTENT_TYPE;
+    use axum::http::{Request, StatusCode};
 
     use crate::composition::build_speech_engine;
     use crate::config::{SpeechConfig, SpeechEngineKind};
@@ -129,6 +142,19 @@ mod tests {
         }
         assert_eq!(app.engine.calls(), 3);
         assert!(!voice_dir.join("3.wav").exists() && !voice_dir.join("4.wav").exists());
+    }
+
+    #[tokio::test]
+    async fn leaving_a_book_stops_its_read_ahead_whether_there_is_one_or_not() {
+        let app = TestApp::with_read_ahead(SPEC_READ_AHEAD);
+        let id = app.import_book().await;
+        let stop = |id: &str| Request::builder().method("DELETE").uri(format!("{DOCUMENTS_PATH}/{id}/read-ahead")).body(Body::empty()).unwrap();
+        app.send(get(&audio_path(&id, sentences::FIRST, "voice=af_heart"))).await;
+
+        for _ in 0..2 {
+            assert_eq!(app.send(stop(&id)).await.0, StatusCode::NO_CONTENT);
+        }
+        assert_eq!(app.send(stop("nope")).await.0, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

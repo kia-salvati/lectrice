@@ -1,25 +1,38 @@
+/* Everything here is in em, so it grows with the reading text (`--text-size`). A line is 32em wide: 65 to 70 characters at every size. */
 .article {
+  --sign-room: max(var(--gutter), 44px);   /* free at the right of the text, for the bookmark signs */
   position: relative;
-  max-width: calc(40rem + 2 * var(--gutter));
+  max-width: calc(32em + 2rem + 2 * var(--gutter));
   margin: 0 auto;
   padding: 2rem 1rem 9rem;   /* the bottom padding keeps the last lines clear of the pill */
   font-family: var(--serif);
-  font-size: 1.1875rem;
+  font-size: var(--text-size);
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
 .block {
   position: relative;
-  padding-inline: var(--gutter);
-  content-visibility: auto;
-  contain-intrinsic-size: auto 7rem;
+  padding-inline: var(--gutter) var(--sign-room);   /* on the block: it clips what leaves its box */
 }
-.heading1 { font-size: 1.65rem; line-height: 1.25; margin: 0 0 1rem; }
-.heading2 { font-size: 1.25rem; margin: 1.6em 0 .5em; }
-.headingSmall { font-size: 1.1rem; margin: 1.3em 0 .4em; }
+/*
+ * Blocks far from the view are not laid out, so a long book opens sooner. Not in WebKit (the desktop app on Linux; only it knows
+ * `-webkit-nbsp-mode`): there every letter typed into a field and every change of focus laid all of them out again, half a second in a book of 1,000 pages.
+ */
+@supports not (-webkit-nbsp-mode: space) {
+  .block { content-visibility: auto; contain-intrinsic-size: auto 5.9em; }
+}
+/* Always laid out: a figure's real height is known up front, and its picture loads by nearness to the view. */
+.figureBlock { content-visibility: visible; }
+/* Pulls a caption up to its figure or listing. On the block, not the text inside: a block clips what leaves its box. */
+.captionBlock { margin-top: -.3684em; }
+.heading1 { font-size: 1.3895em; line-height: 1.25; margin: 0 0 .606em; }
+.heading2 { font-size: 1.0526em; margin: 1.6em 0 .5em; }
+.headingSmall { font-size: .9263em; margin: 1.3em 0 .4em; }
 .paragraph { margin: 0 0 1em; }
 .listItem { margin: 0 0 1em; padding-left: 1.25em; }
 .listItem::before { content: "•"; position: absolute; margin-left: -1.1em; }
+/* An item that prints its own number: the number hangs where the bullet of other items is. */
+.numberedItem { margin: 0 0 1em; padding-left: 1.25em; text-indent: -1.1em; }
 .note {
   margin: 0 0 1em;
   font: .95em/1.6 var(--sans);
@@ -27,3 +40,23 @@
   border-left: 3px solid var(--line);
   background: var(--bg2);
 }
+/* A footnote sits with the paragraph above it: smaller and quieter, no box. */
+.footnote {
+  margin: -.35em 0 1em;
+  padding-left: 1.25em;
+  font: .8125em/1.55 var(--serif);
+  color: var(--fg2);
+}
+/*
+ * A page number stands level with the line its sentence starts in. Where that is a new line it would stay at the end of the one before: word
+ * joiners keep it with the sentence.
+ */
+.margin { white-space: nowrap; }
+.margin::before, .margin::after { content: "\2060"; }
+@media (max-width: 720px) {
+  .article { padding-inline: 1rem 0; }
+  /* A picture has no sign beside it. */
+  .figureBlock { padding-inline-end: 1rem; }
+}
+/* The words that are searched for (`useFoundMarks`). */
+::highlight(found) { text-decoration: underline 2px var(--accent); text-underline-offset: .15em; }

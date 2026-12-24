@@ -23,7 +23,7 @@ at once (no Save button).
 
 | Section | Row | Control | Values / default | Effect |
 |---|---|---|---|---|
-| Listening | Default voice / "Heart · US · female" | › opens the voice sheet (file 16) | `af_heart` | voice for books opened from now on (each book remembers its own) |
+| Listening | Default voice / "Heart · US · female" | › opens the voice sheet (file 16) | `af_heart` | the voice for every book; the same setting as the player's Voice (file 16) |
 | | Default speed / "1×" | › opens a sheet with the 6-segment control | 1× | speed for books opened from now on |
 | | Read code & tables aloud | switch | off | global; same value as the player sheet's switch |
 | | Read ahead / "10 min of listening" | › opens a sheet: 5 / 10 / 20 min | 10 | `set_read_ahead_minutes` (core C14), file 08 |
@@ -106,7 +106,7 @@ at once (no Save button).
 DataStore (`settings.preferences_pb`), versioned with a `schemaVersion` key:
 `defaultVoice`, `defaultSpeedPercent`, `readSkipped`, `readAheadMinutes`, `lockScreenSentence`, `listenOverLockScreen`,
 `textSize` (S|M|L|XL|XXL), `theme` (system|light|dark|black), `activeBundle`, plus the hint flags and per-book values of
-other files. Backed up by Auto Backup (small); models, library, cache and exports are not.
+other files. Never backed up as a file; what goes to a new phone is in file 17 §3.7.
 
 ## 8. Decisions and open questions
 

@@ -9,10 +9,11 @@ export const RECOMMENDED_VARIANT: ModelVariant = 'fast';
 /** The official int8 model is no longer offered: listed only while installed or partly downloaded. */
 export const RETIRED_VARIANT: ModelVariant = 'int8';
 
+/** What a card says about speed and size; which build it is stands in its own line above (`modelBuildLine`). Kept short: the first-run cards must leave room for the buttons under them. */
 export const VARIANT_NOTE: Record<ModelVariant, string> = {
-  fast: 'Our own build of the same voice. Sounds the same as Full quality in our tests, and makes speech fastest.',
-  fp32: 'The original voice model, the same as the Android app. The largest download.',
-  small: "Our own build with smaller weights. Sounds like Full quality, at Full quality's speed.",
+  fast: 'Fastest. Sounds the same as Full quality in our tests.',
+  fp32: 'The largest download.',
+  small: "Sounds like Full quality, at Full quality's speed.",
   int8: 'No longer offered: slower and a little less natural. Fast is better.',
 };
 
@@ -29,7 +30,8 @@ export const LINK_LABEL: Record<Extract<LinkId, 'releases' | 'source'>, string> 
 /** Characters of a path kept whole at its end when it is shortened in the middle. */
 export const PATH_TAIL_LENGTH = 16;
 
-export const SETTINGS_SHORTCUT_KEY = ',';
+/** How long a removed book can be brought back, as on the phone. */
+export const UNDO_REMOVE_MS = 8000;
 
 /** The pairing countdown's bar and "left" text are redrawn this often. */
 export const PAIRING_TICK_MS = 250;

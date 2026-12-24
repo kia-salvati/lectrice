@@ -1,16 +1,17 @@
 import { useAnnounced } from '../../../components/Announcer/useAnnounce';
-import { CheckIcon, CloseIcon } from '../../../components/icons/icons';
+import { CheckIcon, CloseIcon, WarningIcon } from '../../../components/icons/icons';
 import controls from '../../../styles/controls.module.css';
 import desktop from '../../styles/controls.module.css';
 import { folderNameOf } from '../../utils/format';
-import { WarningIcon } from '../icons';
+import type { ToastPlacement } from '../../../utils/toastPlacement';
 import { ProgressBar } from '../ProgressBar/ProgressBar';
-import styles from './ExportToast.module.css';
+import { ToastCard } from '../../../components/ToastCard/ToastCard';
+import styles from '../../../components/ToastCard/ToastCard.module.css';
 
 interface ToastBase {
   bookTitle: string;
-  /** The reader's chapters rail is open: the toast sits centred above the pill instead of bottom-left (S3-A). */
-  railOpen: boolean;
+  /** Bottom-left, or out of the way of the reader's chapters rail (S3-A) or its "More controls" panel. */
+  placement: ToastPlacement;
   onDismiss: () => void;
 }
 
@@ -132,5 +133,5 @@ const Body = ({ title, ...props }: ExportToastProps & { title: string }): React.
 export const ExportToast = (props: ExportToastProps) => {
   const title = toastTitle(props);
   useAnnounced(title, IS_URGENT[props.kind]);
-  return <div className={`${styles.toast} ${props.railOpen ? styles.railOpen : ''}`}><Body {...props} title={title} /></div>;
+  return <ToastCard placement={props.placement}><Body {...props} title={title} /></ToastCard>;
 };

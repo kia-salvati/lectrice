@@ -10,7 +10,7 @@ mod pdf_support;
 
 use std::fmt::Write as _;
 
-use lectrice_domain::{PdfContent, PdfTextSource};
+use lectrice_domain::{Cancellation, PdfContent, PdfTextSource};
 use pdf_support::{book, book_fixture_dir, text_source};
 use serde_json::json;
 
@@ -27,14 +27,14 @@ const FIXTURE_PAGES: [(&str, &[u32]); 5] = [
 const REGEN_ENV: &str = "LECTRICE_REGEN_FIXTURES";
 
 #[test]
-#[ignore = "reads the user's books from ~/Desktop"]
+#[ignore = "reads local books"]
 fn cleaner_fixtures_match_the_books() {
     let regenerate = std::env::var(REGEN_ENV).is_ok_and(|value| value == "1");
     let source = text_source();
     let mut stale = Vec::new();
     for (key, pages) in FIXTURE_PAGES {
         let Some(book) = book(key) else { return };
-        let content = source.read_runs(&book.bytes()).unwrap();
+        let content = source.read_runs(&book.bytes(), &Cancellation::default()).unwrap();
         let path = book_fixture_dir().join(format!("{key}.jsonl"));
         let expected = fixture_text(&content, pages);
         if regenerate {
@@ -49,7 +49,12 @@ fn cleaner_fixtures_match_the_books() {
 }
 
 fn fixture_text(content: &PdfContent, pages: &[u32]) -> String {
-    let kept_pages: Vec<_> = content.pages.iter().filter(|page| pages.contains(&page.index)).collect();
+    let kept_pages: Vec<_> = content
+        .pages
+        .iter()
+        .filter(|page| pages.contains(&page.index))
+        .map(|page| json!({ "index": page.index, "width": page.width, "height": page.height, "label": page.label }))
+        .collect();
     let header = json!({ "title": content.title, "pages": kept_pages, "outline": content.outline });
     let mut text = format!("{header}\n");
     for run in content.runs.iter().filter(|run| pages.contains(&run.pdf_page)) {
@@ -64,7 +69,7 @@ fn fixture_text(content: &PdfContent, pages: &[u32]) -> String {
             round(run.font_size),
             run.line_end_hyphen,
             run.font_name,
-            run.text
+            run.text.trim_end()
         ]);
         writeln!(text, "{row}").unwrap();
     }

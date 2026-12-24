@@ -1,9 +1,10 @@
 # Lectrice backend
 
-Rust workspace: `lectrice-domain` ← `lectrice-infra`, `lectrice-app` ← `lectrice-api` (the binary).
+Rust workspace: `lectrice-domain` ← `lectrice-infra`, `lectrice-app` ← `lectrice-api` (the binary). `lectrice-pdf-worker` is the program that reads PDFs, and
+`lectrice-link` the connection between a phone and a computer.
 Contract: `../docs/2026-10-21-design-spec.md`. Changes per release: `../CHANGELOG.md`.
 
-The core (`lectrice-domain`, `-app`, `-infra`) is shared with the Android app, which pulls it by release tag.
+The core is shared with the Android and desktop apps, which pull it by release tag (`lectrice-api` only the desktop).
 `lectrice_app::services::assemble` wires adapters into services for every shell; `lectrice-api` only picks the
 adapters from its config. `lectrice-infra` features, all on by default:
 
@@ -14,11 +15,12 @@ adapters from its config. `lectrice-infra` features, all on by default:
 | `sherpa-static` | links sherpa-onnx statically (implies `kokoro`) | on |
 | `ffmpeg-export` | `FfmpegExporter` (the system ffmpeg) | on |
 | `time-stretch` | `SonicTimeStretch` (exports with a baked-in speed; pure Rust) | on |
+| `helper-client` | `LinkSpeechHelper` (a phone that has its computer make the speech) | off |
 
-Android builds with `default-features = false, features = ["pdfium", "kokoro", "time-stretch"]`.
+Android builds with `default-features = false, features = ["pdfium", "kokoro", "time-stretch", "helper-client"]`.
 
 ## Needs
-- Rust ≥ 1.91 (rustup stable), `g++` (sherpa-onnx links libstdc++).
+- Rust ≥ 1.92 (rustup stable), `g++` (sherpa-onnx links libstdc++).
 - Network on the first build: sherpa-onnx downloads its prebuilt static libs (21 MB) into `target/`.
   Offline: set `SHERPA_ONNX_ARCHIVE_DIR` to a folder holding the archive.
 - `vendor/pdfium/lib/libpdfium.so` (pdfium-binaries `chromium/7881`, BSD-3, licenses next to it).
@@ -33,7 +35,7 @@ Android builds with `default-features = false, features = ["pdfium", "kokoro", "
 ## Build, run, test
 ```bash
 . "$HOME/.cargo/env"
-cargo build
+cargo build                          # also lectrice-pdf-worker, which the server looks for beside itself
 cargo run -p lectrice-api            # reads ./config.toml, listens on 127.0.0.1:7878
 curl localhost:7878/api/health       # {"status":"ok","speechEngine":"..."}
 cargo test
@@ -44,7 +46,7 @@ cargo fmt --check
 The server only answers requests that name it (`Host: localhost:7878`, `127.0.0.1:7878` or `[::1]:7878`) and, when
 they change something, come from the configured page: a web page on another site can't read the library or upload
 into it. To upload or delete with `curl`, add `-H 'Origin: http://localhost:5173'` (`server.allowed_origin`).
-`cargo test -- --ignored` also runs tests that read the user's books in `~/Desktop`. They never write
+`cargo test -- --ignored` also runs tests that read the user's books in the folder `Desktop` of the home folder. They never write
 into the repo: `pdf_fixtures` only checks that `test-data/books/*.jsonl` still match the books.
 
 ### Book test data (local only, never committed)
@@ -53,7 +55,7 @@ The books are copyrighted, so nothing taken from them is in git. `test-data/` an
 - **Cleaner fixtures:** a few pages of each book as `TextRun`s in `test-data/books/*.jsonl`, used by
   `lectrice-domain/tests/cleaning_<book>.rs` and `cleaning_step_t_regressions.rs`. Without them (a fresh
   clone) those tests skip and print where the data should be; `cleaning_invented.rs` checks the same rules on
-  invented text and always runs. To build them (the books must be in `~/Desktop`), or to rewrite them after
+  invented text and always runs. To build them (the books must be in the folder `Desktop` of the home folder), or to rewrite them after
   changing `FIXTURE_PAGES` or the PDF reader:
   `LECTRICE_REGEN_FIXTURES=1 cargo test -p lectrice-infra --test pdf_fixtures -- --ignored`.
 - **Expected book data:** `test-data/books/expected.json` holds the books' file names, their expected
@@ -63,9 +65,9 @@ The books are copyrighted, so nothing taken from them is in git. `test-data/` an
   main checkout's data (tests run from their crate folder, so the path must be absolute).
 - **Review samples** (`docs/progress/B2-samples/*.txt`): the cleaned text of a few chapters, written by the
   dev command `cargo run -p lectrice-api -- clean <book.pdf> --out <dir> --pages <first>-<last>` (it writes
-  `<name>.txt` and `<name>.document.json`). The pages used: Clean Architecture 52-64, Designing Distributed
-  Systems 25-34, Design Patterns 99-109, The Kubernetes Book 222-235, LinkedIn Posts 8-30. For example:
-  `cargo run -p lectrice-api -- clean ~/Desktop/<book>.pdf --out ../docs/progress/B2-samples --pages 8-30`.
+  `<name>.txt` and `<name>.document.json`). The pages used: book A 52-64, book B 25-34,
+  book C 99-109, book E 222-235, book D 8-30. For example:
+  `cargo run -p lectrice-api -- clean <book>.pdf --out ../docs/progress/B2-samples --pages 8-30`.
 Stop the server with Ctrl+C or SIGTERM; it drains open requests first.
 
 ## Config

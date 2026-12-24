@@ -1,0 +1,10 @@
+{
+  "about": "One rule for every control of a bookmark: the sign beside the sentence and the key B on the computer, the Bookmark button of the ⋯ panel, of the phone's Listen view and of its sheet. `sentence`: empty (not saved), saved, noted (saved, with a note). `card`: whether its card is open. `does`: save (reading goes on, a message offers 'Add a note' and 'Undo'), write (the card opens with the cursor in the empty field), read (the card opens with the note), close (the card closes and what was typed is saved). A press never deletes anything.",
+  "cases": [
+    { "name": "not saved yet", "sentence": "empty", "card": "closed", "does": "save" },
+    { "name": "saved, without a note", "sentence": "saved", "card": "closed", "does": "write" },
+    { "name": "saved, with a note", "sentence": "noted", "card": "closed", "does": "read" },
+    { "name": "the card is open, nothing written yet", "sentence": "saved", "card": "open", "does": "close" },
+    { "name": "the card with a note is open", "sentence": "noted", "card": "open", "does": "close" }
+  ]
+}

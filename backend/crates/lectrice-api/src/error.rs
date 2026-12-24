@@ -3,7 +3,7 @@ use std::error::Error as StdError;
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use lectrice_domain::{AppError, ErrorSpec};
+use lectrice_domain::{AppError, DiskSpace, ErrorName, ErrorSpec};
 use serde::Serialize;
 
 const SERVICE: &str = "http";
@@ -30,6 +30,9 @@ struct ErrorPayload {
     name: &'static str,
     code: u32,
     message: &'static str,
+    /// `neededBytes` and `freeBytes`, when the work was refused for lack of room.
+    #[serde(flatten)]
+    disk_space: Option<DiskSpace>,
 }
 
 impl IntoResponse for ApiError {
@@ -38,7 +41,7 @@ impl IntoResponse for ApiError {
         let spec = name.spec();
         log_error(&self.0, spec);
         let status = StatusCode::from_u16(spec.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        let body = ErrorBody { error: ErrorPayload { name: name.as_str(), code: spec.code, message: spec.description } };
+        let body = ErrorBody { error: ErrorPayload { name: name.as_str(), code: spec.code, message: spec.description, disk_space: self.0.disk_space() } };
         (status, Json(body)).into_response()
     }
 }
@@ -48,7 +51,9 @@ fn log_error(error: &AppError, spec: ErrorSpec) {
     let names = names.join(",");
     let detail = error.detail().unwrap_or_default();
     let cause = cause_chain(error);
-    if spec.operational {
+    if error.is(ErrorName::RequestCancelled) {
+        tracing::info!(service = SERVICE, detail, "Request cancelled");
+    } else if spec.operational {
         tracing::warn!(service = SERVICE, error.names = names, error.code = spec.code, detail, cause, "Request failed");
     } else {
         tracing::error!(service = SERVICE, error.names = names, error.code = spec.code, detail, cause, "Request failed unexpectedly");
@@ -94,6 +99,14 @@ mod tests {
         let (status, body) = render(error).await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(body, json!({ "error": { "name": "StorageFailed", "code": 9001, "message": "Something went wrong saving data." } }));
+    }
+
+    #[tokio::test]
+    async fn a_refusal_for_lack_of_room_says_how_much_is_needed_and_free() {
+        let (status, body) = render(AppError::no_room(DiskSpace { needed_bytes: 200, free_bytes: 30 })).await;
+        assert_eq!(status, StatusCode::INSUFFICIENT_STORAGE);
+        let expected = json!({ "name": "StorageFull", "code": 4004, "message": "There isn't enough free space.", "neededBytes": 200, "freeBytes": 30 });
+        assert_eq!(body["error"], expected);
     }
 
     #[tokio::test]

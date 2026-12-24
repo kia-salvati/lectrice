@@ -8,7 +8,7 @@ licensing (file 22); these are options for the user to pick.
 ## Open it
 
 ```
-google-chrome "file:///home/kia/Desktop/learning/lectrice/design/2026-10-23-android-quiet-v2.html#theme=light&w=412"
+google-chrome "file://$PWD/design/2026-10-23-android-quiet-v2.html#theme=light&w=412"
 ```
 
 Then scroll to **"NPU acceleration · options (25 October)"** (after the Settings gallery, before the questions). Solo
@@ -121,5 +121,5 @@ Command (one frame; 412 → window 432 × 935, 360 → 380 × 820):
 google-chrome --headless=new --disable-gpu --host-resolver-rules="MAP * ~NOTFOUND" \
   --force-device-scale-factor=2 --window-size=432,935 --virtual-time-budget=3000 \
   --screenshot=design/screens/android-npu-NB2-light.png \
-  'file:///home/kia/Desktop/learning/lectrice/design/2026-10-23-android-quiet-v2.html?opt=3&theme=light&w=412&screen=NB2'
+  "file://$PWD/design/2026-10-23-android-quiet-v2.html?opt=3&theme=light&w=412&screen=NB2"
 ```

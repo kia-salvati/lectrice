@@ -41,7 +41,7 @@ export const createMockPhoneHelper = ({ os, pairedEarlier = true, simulatePhone 
   let status: PhoneHelperStatus = {
     enabled: false,
     listening: 'off',
-    computerName: "Kia's laptop",
+    computerName: "Sam's laptop",
     addresses: [],
     notice: os === 'windows' ? { kind: 'windowsFirstListen' } : null,
     network: { kind: 'allowed', name: 'Home Wi-Fi' },

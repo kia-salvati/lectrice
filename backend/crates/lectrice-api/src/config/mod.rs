@@ -77,6 +77,19 @@ pub struct UploadConfig {
 #[serde(deny_unknown_fields)]
 pub struct PdfConfig {
     pub pdfium_library: PathBuf,
+    pub reader: PdfReaderKind,
+    /// The worker program; `None` is `lectrice-pdf-worker` in this program's own folder.
+    #[serde(default)]
+    pub worker: Option<PathBuf>,
+}
+
+/// Where PDFs are read (`docs/2026-12-21-pdf-process-spec.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PdfReaderKind {
+    /// In a separate program with memory and time limits: a PDF that exhausts PDFium can't take the server down.
+    Worker,
+    InProcess,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -128,6 +141,9 @@ pub fn load(path: &Path, env: impl IntoIterator<Item = (String, String)>, home: 
         config.storage.cache_dir = Some(paths::resolve(cache_dir, base_dir, home)?);
     }
     config.pdf.pdfium_library = paths::resolve(&config.pdf.pdfium_library, base_dir, home)?;
+    if let Some(worker) = &config.pdf.worker {
+        config.pdf.worker = Some(paths::resolve(worker, base_dir, home)?);
+    }
     config.speech.model_dir = paths::resolve(&config.speech.model_dir, base_dir, home)?;
 
     validate(&config)?;
@@ -186,6 +202,7 @@ mod tests {
         assert_eq!(config.upload.max_mb, 200);
         assert!(config.pdf.pdfium_library.ends_with("vendor/pdfium/lib/libpdfium.so"));
         assert!(config.pdf.pdfium_library.is_absolute());
+        assert_eq!((config.pdf.reader, config.pdf.worker.as_deref()), (PdfReaderKind::Worker, None));
         assert_eq!(config.speech.engine, SpeechEngineKind::Kokoro);
         assert!(config.speech.model_dir.ends_with("../models/kokoro-multi-lang-v1_0"));
         assert_eq!(config.speech.default_voice, "af_heart");
@@ -229,6 +246,14 @@ mod tests {
     fn a_cache_dir_left_out_of_the_file_can_be_set_by_env() {
         let config = load_shipped(&[("LECTRICE_STORAGE_CACHE_DIR", "~/.cache/lectrice")]).unwrap();
         assert_eq!(config.storage.cache_dir(), Path::new("/home/reader/.cache/lectrice"));
+    }
+
+    #[test]
+    fn the_pdf_reader_and_its_worker_can_be_chosen_by_env() {
+        let config = load_shipped(&[("LECTRICE_PDF_READER", "in-process"), ("LECTRICE_PDF_WORKER", "~/bin/lectrice-pdf-worker")]).unwrap();
+        assert_eq!(config.pdf.reader, PdfReaderKind::InProcess);
+        assert_eq!(config.pdf.worker.as_deref(), Some(Path::new("/home/reader/bin/lectrice-pdf-worker")));
+        assert!(matches!(load_shipped(&[("LECTRICE_PDF_READER", "elsewhere")]), Err(ConfigError::Shape(_))));
     }
 
     #[test]

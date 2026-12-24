@@ -1,0 +1,18 @@
+{
+  "about": "Reading waits while a note is written. `before`: what the book did when the cursor came into the field. `meanwhile`: what the reader did before the card closed, one after the other. `after`: what the book does once the card is closed. It goes on in the middle of the sentence. `only`: a case of one app.",
+  "cases": [
+    { "name": "it played", "before": "playing", "meanwhile": [], "after": "playing" },
+    { "name": "its audio was being prepared", "before": "preparing", "meanwhile": [], "after": "playing" },
+    { "name": "it was paused", "before": "paused", "meanwhile": [], "after": "paused" },
+    { "name": "another speed is no answer to the question", "before": "playing", "meanwhile": ["speed"], "after": "playing" },
+    { "name": "play was pressed: it plays already", "before": "playing", "meanwhile": ["play"], "after": "playing" },
+    { "name": "play, then pause: paused on purpose", "before": "playing", "meanwhile": ["play", "pause"], "after": "paused" },
+    { "name": "play, and the cursor goes back into the field", "before": "playing", "meanwhile": ["play", "write"], "after": "playing" },
+    { "name": "the pause key of the keyboard or a headset", "before": "playing", "meanwhile": ["pause"], "after": "paused" },
+    { "name": "the next sentence", "before": "playing", "meanwhile": ["step"], "after": "paused" },
+    { "name": "a jump in the book", "before": "playing", "meanwhile": ["jump"], "after": "paused" },
+    { "name": "paused before, then play", "before": "paused", "meanwhile": ["play"], "after": "playing" },
+    { "name": "another app took the sound", "only": "phone", "before": "playing", "meanwhile": ["soundLost"], "after": "paused" },
+    { "name": "the app went to the background", "only": "phone", "before": "playing", "meanwhile": ["background"], "after": "paused" }
+  ]
+}

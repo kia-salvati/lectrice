@@ -11,7 +11,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use lectrice_link::client::{ClientEvent, ClosedReason, Session};
-use lectrice_link::limits::{MAX_HALF_OPEN_PER_ADDRESS, MAX_ITEMS_PER_BATCH, MAX_TEXT_BYTES, PHONE_ITEMS_PER_MINUTE, SESSION_PROLOGUE, Timing};
+use lectrice_link::limits::{
+    CLIP_CHUNK_BYTES, MAX_CLIP_SECONDS, MAX_HALF_OPEN_PER_ADDRESS, MAX_ITEMS_PER_BATCH, MAX_TEXT_BYTES, PHONE_ITEMS_PER_MINUTE, SESSION_PROLOGUE, Timing,
+};
 use lectrice_link::server::{PairingStatus, ServerEvent};
 use lectrice_link::testing::{RawComputer, RawPhone};
 use lectrice_link::{
@@ -349,6 +351,38 @@ fn a_clip_longer_than_its_text_allows_is_refused() {
     assert!(matches!(closed_reason(&session), ClosedReason::Broken(_)));
     drop(session);
     driver.join().unwrap();
+}
+
+/// A clip of an item the phone never asked for (or has cancelled) is read and dropped, but only up to the longest clip
+/// there is: a longer one, or more bytes than that clip can need, ends the session.
+#[test]
+fn a_clip_nobody_asked_for_is_held_to_the_longest_clip() {
+    for attack in 0..2 {
+        let (session, driver) = against_raw_computer(move |mut computer| {
+            let _ = computer.receive(WAIT);
+            computer.send(&ready(SAMPLE_RATE)).unwrap();
+            let chunk = |seq: u16, samples: u32, flac: Vec<u8>| {
+                ServerMessage::Clip(ClipChunk { item_id: 99, sample_rate: SAMPLE_RATE, samples, make_ms: 1, seq, last: false, flac })
+            };
+            let longest = MAX_CLIP_SECONDS * SAMPLE_RATE;
+            match attack {
+                0 => drop(computer.send(&chunk(0, longest + 1, vec![0u8; 16]))),
+                _ => {
+                    let most_bytes = longest as usize * 2 + 8 * 1024;
+                    for seq in 0..=(most_bytes / CLIP_CHUNK_BYTES) as u16 {
+                        if computer.send(&chunk(seq, longest, vec![0u8; CLIP_CHUNK_BYTES])).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+            while computer.receive(WAIT).is_ok() {}
+        });
+        session.open(open_request(), WAIT).unwrap();
+        assert!(matches!(closed_reason(&session), ClosedReason::Broken(_)), "attack {attack}");
+        drop(session);
+        driver.join().unwrap();
+    }
 }
 
 #[test]

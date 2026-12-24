@@ -47,9 +47,9 @@ Everything else in the diff was checked and kept as is:
 - Popover open state lifted to `ReaderScreen` (controlled): **yes** — "Chapters…" must close it; a controlled
   `isPopoverOpen` / `onPopoverOpenChange` pair is the rules' `value` + `onChange` shape.
 - `tocLocation` instead of the brief's `currentChapter` (indexes, not entries): **yes** — one computation feeds the
-  pill, the popover and both panels; the tests cover the CA / K8s / DDS / LinkedIn / Long Book shapes from brief §3.
+  pill, the popover and both panels; the tests cover the book A / book E / book B / book D / Long Book shapes from brief §3.
 - `C` as a simple toggle (closes the rail from the text too): the design scrolled the rail to the current chapter
-  instead; the user chose the toggle (CLAUDE.md "My defaults: `C` = simple toggle"). Kept.
+  instead; the user chose the toggle ("`C` = simple toggle"). Kept.
 - Pill chapters button hidden while the rail shows; button / "Chapters…" / `C` present for a book without chapters:
   as in the design and brief §5 "Empty state". Kept.
 - Focus return after "Chapters…" from the popover falls back to "more" or the body: same as the design. Kept.

@@ -16,7 +16,8 @@ use std::thread::JoinHandle;
 
 use lectrice_domain::{
     AppError, AppResult, AudioCache, AudioDecoder, AudioExport, AudioExporter, Clock, DocumentId, DocumentReader, ErrorName, ExportFormat, ExportId,
-    ExportLocation, ExportRange, ExportRecord, ExportRecordStore, ExportSpeed, ExportStage, ExportStatus, PauseReason, SpeechEngine, TimeStretch, VoiceId,
+    ExportLocation, ExportRange, ExportRecord, ExportRecordStore, ExportSpeed, ExportStage, ExportStatus, ExportedText, PauseReason, ReadAloud, SpeechEngine,
+    TimeStretch, VoiceId,
 };
 use tracing::{error, info, warn};
 
@@ -72,10 +73,10 @@ pub struct NewExport {
     pub speed: ExportSpeed,
     pub range: Option<ExportRange>,
     pub range_label: Option<String>,
-    pub title: String,
-    pub read_skipped: bool,
+    pub read_aloud: ReadAloud,
     pub sentences_total: u32,
     pub parts_total: u32,
+    pub text: ExportedText,
 }
 
 /// What makes two exports write the same file.
@@ -124,6 +125,7 @@ struct Shared {
     wake: Condvar,
     store: Arc<dyn ExportRecordStore>,
     exporter: Arc<dyn AudioExporter>,
+    reader: Arc<dyn DocumentReader>,
     clock: Arc<dyn Clock>,
     /// The loaded engine's id; `None` without one.
     engine_id: Option<String>,
@@ -176,7 +178,15 @@ impl ExportJobs {
         }
         info!(service = NAME, jobs = registry.jobs.len(), interrupted, engine_id = engine_id.as_deref(), "export jobs loaded");
 
-        let shared = Arc::new(Shared { registry: Mutex::new(registry), wake: Condvar::new(), store, exporter: exporter.clone(), clock, engine_id });
+        let shared = Arc::new(Shared {
+            registry: Mutex::new(registry),
+            wake: Condvar::new(),
+            store,
+            exporter: exporter.clone(),
+            reader: reader.clone(),
+            clock,
+            engine_id,
+        });
         let Some(ExportSpeech { worker, engine }) = speech else {
             return Ok(Self { shared, thread: None });
         };
@@ -189,19 +199,23 @@ impl ExportJobs {
         Ok(Self { shared, thread: Some(thread) })
     }
 
+    /// Whether [`ExportJobs::enqueue`] would go on with an unfinished job instead of making a new one.
+    pub fn continues(&self, new: &NewExport) -> bool {
+        self.shared.lock().unfinished_like(new).is_some()
+    }
+
     /// Queues a new job, or returns the unfinished job for the same file (document, voice, format, engine, speed and
     /// range); a paused one is queued again. The flag is true when the job is new.
     pub fn enqueue(&self, new: NewExport) -> AppResult<(AudioExport, bool)> {
         let mut registry = self.shared.lock();
-        let wanted = TargetKey::of_new(&new);
-        let existing = registry.jobs.values().find(|job| job.record.export.status.is_unfinished() && TargetKey::of(&job.record.export) == wanted);
-        if let Some(existing) = existing.map(|job| job.record.export.id.clone()) {
+        if let Some(existing) = registry.unfinished_like(&new) {
             let export = self.shared.requeue(&mut registry, &existing)?;
             drop(registry);
             self.shared.wake.notify_all();
             return Ok((self.shared.view(export), false));
         }
 
+        let title = self.shared.book_title(&new.document_id)?;
         let created_at = self.shared.clock.now();
         let id = registry.new_id(created_at.timestamp());
         let export = AudioExport {
@@ -213,7 +227,7 @@ impl ExportJobs {
             engine_id: new.engine_id,
             range: new.range,
             range_label: new.range_label,
-            title: new.title,
+            title,
             status: ExportStatus::Queued,
             paused_by: None,
             stage: ExportStage::Parts,
@@ -227,10 +241,11 @@ impl ExportJobs {
             duration_seconds: None,
             location: None,
             waiting_for_engine: false,
+            waiting_for_other_speech: false,
         };
         let record = ExportRecord {
             export: export.clone(),
-            read_skipped: new.read_skipped,
+            read_aloud: new.read_aloud,
             created_at,
             file: None,
             parts: Vec::new(),
@@ -238,6 +253,7 @@ impl ExportJobs {
             source_samples: 0,
             sentences: Vec::new(),
             marked_parts: 0,
+            text: Some(new.text),
         };
         self.shared.store.save(&record)?;
         info!(service = NAME, export_id = %id, doc_id = %export.document_id, voice_id = %export.voice_id, format = export.format.extension(), engine_id = %export.engine_id, speed_percent = export.speed.percent(), ranged = export.range.is_some(), sentences_total = export.sentences_total, parts_total = export.parts_total, "export job saved and queued");
@@ -396,6 +412,26 @@ impl ExportJobs {
         Ok(self.shared.view(job.record.export.clone()))
     }
 
+    /// Gives the unfinished exports of a book that was renamed its new name, which their files get when they are put together. A file that is finished,
+    /// or being put together now, keeps the old one. Returns how many were renamed.
+    pub fn rename_document(&self, document_id: &DocumentId) -> AppResult<usize> {
+        let mut registry = self.shared.lock();
+        let title = self.shared.book_title(document_id)?;
+        let mut renamed = 0;
+        for job in registry.jobs.values_mut().filter(|job| job.record.export.document_id == *document_id) {
+            let export = &mut job.record.export;
+            let is_being_joined = export.status == ExportStatus::Running && export.stage == ExportStage::Assemble;
+            if !export.status.is_unfinished() || is_being_joined {
+                continue;
+            }
+            export.title.clone_from(&title);
+            self.shared.save(&job.record);
+            renamed += 1;
+        }
+        info!(service = NAME, doc_id = %document_id, renamed, "exports of a renamed document updated");
+        Ok(renamed)
+    }
+
     /// For a document being deleted: cancels and drops its unfinished jobs (parts deleted), and deletes its finished
     /// ones (record and file) only when `delete_finished`; else they stay listed under their title.
     pub fn purge_document(&self, document_id: &DocumentId, delete_finished: bool) -> AppResult<PurgedExports> {
@@ -503,6 +539,13 @@ impl Registry {
         ExportId::new(format!("{created_seconds:010x}{:06x}{random:08x}", self.next_number))
     }
 
+    /// The unfinished job that writes the same file.
+    fn unfinished_like(&self, new: &NewExport) -> Option<ExportId> {
+        let wanted = TargetKey::of_new(new);
+        let same_file = |job: &&Job| job.record.export.status.is_unfinished() && TargetKey::of(&job.record.export) == wanted;
+        self.jobs.values().find(same_file).map(|job| job.record.export.id.clone())
+    }
+
     fn find_mut(&mut self, id: &ExportId) -> AppResult<&mut Job> {
         self.jobs.get_mut(id).ok_or_else(|| AppError::new(ErrorName::ExportNotFound).with_detail(format!("export {id}")))
     }
@@ -513,8 +556,15 @@ impl Shared {
         lock(&self.registry)
     }
 
-    /// The export as callers see it: whether it waits for another engine is worked out here.
+    /// The book's name now. Read with the registry locked, so that no export starts with a name that a rename has just replaced: either
+    /// the rename has written the name before this, or it finds the export after it.
+    fn book_title(&self, id: &DocumentId) -> AppResult<String> {
+        self.reader.find_summary(id)?.map(|summary| summary.title).ok_or_else(|| AppError::new(ErrorName::DocumentNotFound))
+    }
+
+    /// The export as callers see it: whether it waits, and what for, is worked out here.
     fn view(&self, mut export: AudioExport) -> AudioExport {
+        export.waiting_for_other_speech &= export.status == ExportStatus::Running;
         export.waiting_for_engine = export.status == ExportStatus::Queued && self.engine_id.as_deref() != Some(export.engine_id.as_str());
         export
     }
@@ -566,6 +616,7 @@ impl Shared {
             let Some(id) = queue.remove(position) else { continue };
             let Some(job) = jobs.get_mut(&id) else { continue };
             job.record.export.status = ExportStatus::Running;
+            job.record.export.waiting_for_other_speech = false;
             self.save(&job.record);
             return Some(Claimed { record: job.record.clone(), stop: job.stop.clone() });
         }
@@ -579,9 +630,36 @@ impl Shared {
         }
         job.record.export.sentences_done = progress.sentences_done;
         job.record.export.estimated_seconds_left = progress.estimated_seconds_left;
+        job.record.export.waiting_for_other_speech = false;
         if progress.checkpoint {
             self.save_or_stop(job);
         }
+    }
+
+    fn mark_waiting(&self, id: &ExportId) {
+        let mut registry = self.lock();
+        let Some(job) = registry.jobs.get_mut(id) else { return };
+        if !std::mem::replace(&mut job.record.export.waiting_for_other_speech, true) {
+            info!(service = NAME, export_id = %id, sentences_done = job.record.export.sentences_done, "export waits, other speech goes first");
+        }
+    }
+
+    /// The book was cleaned again, and `carried` is the export for its new text. What the person did to the job meanwhile stays.
+    fn carry_over(&self, id: &ExportId, carried: &ExportRecord) {
+        let mut registry = self.lock();
+        let Some(job) = registry.jobs.get_mut(id) else { return };
+        let starts_again = carried.parts.is_empty() && !job.record.parts.is_empty();
+        if starts_again {
+            self.discard_parts(&mut job.record);
+        }
+        let AudioExport { range, stage, sentences_done, sentences_total, parts_done, parts_total, .. } = carried.export;
+        let export = &mut job.record.export;
+        (export.range, export.stage) = (range, stage);
+        (export.sentences_done, export.sentences_total, export.parts_done, export.parts_total) = (sentences_done, sentences_total, parts_done, parts_total);
+        job.record.sentences.clone_from(&carried.sentences);
+        job.record.text.clone_from(&carried.text);
+        self.save_or_stop(job);
+        info!(service = NAME, export_id = %id, starts_again, sentences_total, parts_done, parts_total, "export goes on with the book's new text");
     }
 
     /// Kept even when the job was paused meanwhile: the part is complete, so a resume can skip it.
@@ -597,11 +675,12 @@ impl Shared {
         self.save_or_stop(job);
     }
 
-    fn mark_assembling(&self, id: &ExportId) {
+    fn mark_assembling(&self, id: &ExportId) -> Option<String> {
         let mut registry = self.lock();
-        let Some(job) = registry.jobs.get_mut(id) else { return };
+        let job = registry.jobs.get_mut(id)?;
         job.record.export.stage = ExportStage::Assemble;
         self.save_or_stop(job);
+        Some(job.record.export.title.clone())
     }
 
     /// A full disk while saving the record stops the run, which then pauses for space.
@@ -695,11 +774,7 @@ impl Shared {
     /// Parts are only needed to resume. A failed delete is logged; the files are found and removed by the next discard.
     fn discard_parts(&self, record: &mut ExportRecord) {
         let parts = record.parts.len();
-        record.parts.clear();
-        record.chapters.clear();
-        record.sentences.clear();
-        record.marked_parts = 0;
-        record.source_samples = 0;
+        record.discard_parts();
         match self.exporter.discard_parts(&record.export.id) {
             Ok(()) => info!(service = NAME, export_id = %record.export.id, parts, "export parts deleted"),
             Err(failure) => warn!(service = NAME, export_id = %record.export.id, error = %failure, "export parts could not be deleted"),
@@ -735,7 +810,7 @@ impl Shared {
         }
     }
 
-    /// Saves from the runner thread can't fail a request; a failed save is logged (and retried at the next change).
+    /// For saves that can't fail a request: a failed one is logged (and retried at the next change).
     /// Returns the failure's primary name.
     fn save(&self, record: &ExportRecord) -> Option<ErrorName> {
         let failure = self.store.save(record).err()?;
@@ -793,12 +868,20 @@ impl RunReport for JobReport<'_> {
         self.shared.update_progress(self.id, progress);
     }
 
+    fn waiting(&mut self) {
+        self.shared.mark_waiting(self.id);
+    }
+
+    fn text_changed(&mut self, carried: &ExportRecord) {
+        self.shared.carry_over(self.id, carried);
+    }
+
     fn part_finished(&mut self, finished: FinishedPart) {
         self.shared.record_part(self.id, finished);
     }
 
-    fn assembling(&mut self) {
-        self.shared.mark_assembling(self.id);
+    fn assembling(&mut self) -> Option<String> {
+        self.shared.mark_assembling(self.id)
     }
 }
 

@@ -11,6 +11,8 @@ pub mod clock;
 pub mod export;
 #[cfg(feature = "helper-client")]
 pub mod helper;
+#[cfg(target_os = "linux")]
+pub mod memory;
 #[cfg(feature = "pdfium")]
 pub mod pdf;
 pub mod speech;
@@ -24,10 +26,12 @@ pub use audio::SonicTimeStretch;
 pub use clock::SystemClock;
 #[cfg(feature = "ffmpeg-export")]
 pub use export::FfmpegExporter;
+#[cfg(target_os = "linux")]
+pub use memory::LinuxMemory;
 #[cfg(feature = "pdfium")]
-pub use pdf::{PdfLimits, PdfiumTextSource};
+pub use pdf::{IsolatedPdfReader, PdfLimits, PdfReader, PdfiumTextSource};
 pub use speech::{DeferredEngineInfo, DeferredSpeechEngine, WavDecoder, WavEncoder};
 #[cfg(feature = "kokoro")]
 pub use speech::{KokoroSettings, KokoroSpeechEngine, KokoroVariant};
-pub use storage::{CachedLibrary, FsAudioCache, FsDocumentRepository, FsExportRecordStore, FsVoiceSampleCache};
+pub use storage::{CachedLibrary, FsAudioCache, FsDocumentRepository, FsExportRecordStore, FsVoiceSampleCache, FsWaitingPlaces};
 pub use text::{SentencexSplitter, Sha256ContentHasher};

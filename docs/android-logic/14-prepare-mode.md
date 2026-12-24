@@ -50,8 +50,8 @@ normal audio cache, so later listening plays straight from it with no "Catching 
 | Waiting for the charger | row "Waits for the charger" (**new**) |
 | Running | "Preparing · 40 %" + notification |
 | Ready | "Ready up to Ch. 9" |
-| Cache full | stops; "Ready up to Ch. 9" (no error) |
-| Error | as exports: StorageFull pauses; others stop with a log |
+| No voice installed, or it can't be loaded | "Waits for the voice"; no work runs. Goes on by itself when the voice is there |
+| Nothing new after 30 starts in a row (cache or phone full, damaged book) | "Stopped. Lectrice tries again later."; tried again when the app is opened, the charger or the computer comes, or the voice changes |
 
 ## 5. Edge cases
 

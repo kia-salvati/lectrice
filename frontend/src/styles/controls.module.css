@@ -23,6 +23,7 @@
   background: var(--bg);
   cursor: pointer;
 }
+.button[aria-disabled="true"], .iconButton[aria-disabled="true"] { opacity: .45; cursor: default; }
 .iconButton:disabled { opacity: .45; cursor: default; }
 .iconButton[aria-busy="true"] { background: var(--bg2); color: var(--fg2); border-color: var(--line); }
 .play { width: 48px; height: 48px; background: var(--accent); color: var(--on-accent); border-color: transparent; }

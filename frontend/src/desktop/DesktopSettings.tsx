@@ -1,9 +1,13 @@
+import { KeysPanel } from '../components/KeysPanel/KeysPanel';
 import type { AppInfo, Licenses, LinkId, ModelStatus } from './commands/types';
 import { AboutTab } from './components/SettingsDialog/AboutTab';
+import { BackupTab } from './components/SettingsDialog/BackupTab';
 import { PhoneTabState } from './components/SettingsDialog/PhoneTabState';
+import { ReadingTab } from './components/SettingsDialog/ReadingTab';
 import { SettingsDialog } from './components/SettingsDialog/SettingsDialog';
 import type { SettingsTab } from './components/SettingsDialog/SettingsDialog';
 import { VoiceModelTab } from './components/SettingsDialog/VoiceModelTab';
+import type { Backup } from './hooks/useBackup';
 import type { ModelSetup } from './hooks/useModelSetup';
 import type { PhoneHelper } from './hooks/usePhoneHelper';
 
@@ -12,6 +16,9 @@ interface DesktopSettingsProps {
   status: ModelStatus;
   setup: ModelSetup;
   phone: PhoneHelper;
+  backup: Backup;
+  /** Books of restored backups whose PDF isn't here yet. */
+  waitingBooks: number;
   /** Null until the shell has answered; the tab stays empty until then. */
   info: AppInfo | null;
   licenses: Licenses | null;
@@ -19,13 +26,14 @@ interface DesktopSettingsProps {
   onClose: () => void;
 }
 
-/** The settings dialog with its three tabs wired to the shell's state. */
-export const DesktopSettings = ({ initialTab, status, setup, phone, info, licenses, onOpenLink, onClose }: DesktopSettingsProps) => {
+/** The settings dialog with its tabs wired to the shell's state. */
+export const DesktopSettings = ({ initialTab, status, setup, phone, backup, waitingBooks, info, licenses, onOpenLink, onClose }: DesktopSettingsProps) => {
   const activeBundle = status.bundles.find((bundle) => bundle.active) ?? null;
   return (
     <SettingsDialog
       initialTab={initialTab}
       onClose={onClose}
+      readingTab={<ReadingTab />}
       modelTab={(
         <VoiceModelTab
           status={status}
@@ -42,6 +50,8 @@ export const DesktopSettings = ({ initialTab, status, setup, phone, info, licens
         />
       )}
       phoneTab={<PhoneTabState phone={phone} />}
+      backupTab={<BackupTab backup={backup} waitingBooks={waitingBooks} />}
+      keysTab={<KeysPanel isDesktop />}
       aboutTab={info && <AboutTab info={info} licenses={licenses} onOpenLink={onOpenLink} />}
     />
   );

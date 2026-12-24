@@ -1,4 +1,5 @@
 import type { AudioExport } from '../types/api';
+import { waitsToStart } from './exportStatus.ts';
 
 export type ExportPhase = 'idle' | 'starting' | 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 
@@ -8,5 +9,6 @@ export const exportPhase = (job: AudioExport | null, isStarting: boolean): Expor
   if (isStarting) return 'starting';
   if (job === null) return 'idle';
   if (job.status === 'paused') return 'failed';
+  if (waitsToStart(job)) return 'queued';
   return job.status;
 };

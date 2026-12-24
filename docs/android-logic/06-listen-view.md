@@ -102,14 +102,14 @@ No double-tap. Vertical swipes on the teleprompter do nothing (they'd be confuse
 
 - Setting: Settings → Listening → "Listen view over the lock screen" / "Keeps the Listen view up when the screen turns off
   while it's open." (switch, **off**).
-- When on **and** the Listen view is open, `MainActivity.setShowWhenLocked(true)`; when it closes, or the setting is turned
-  off, `setShowWhenLocked(false)`. Never `setTurnScreenOn`. (Apps can't put themselves over the lock screen otherwise;
+- `MainActivity.setShowWhenLocked(true)` only while the setting is on and the Listen view is fully open with nothing over it but
+  the Speed or Sleep sheet; any other sheet, viewer or menu turns it off, so it stays behind the lock screen. Never `setTurnScreenOn`. (Apps can't put themselves over the lock screen otherwise;
   full-screen intents are for calls and alarms, v2 brief §2.)
 - While shown over the lock screen (`KeyguardManager.isKeyguardLocked`), N2L: a 16 dp `lock` icon in the status area,
   "Swipe up to unlock" (`caption` `fg2`) at the very bottom; the thumb zone moves up by 24.
-- **Allowed while locked:** play/pause, ⏮ ⏭, swipes, section jumps, Speed, Sleep, Chapters (jumping inside the book).
-- **Needs unlocking:** the chevron / back / drag-down (going to the reader), **More** (the player sheet holds library,
-  export, save/share). These call `KeyguardManager.requestDismissKeyguard`; on success the action continues; on cancel
+- **Allowed while locked:** play/pause, ⏮ ⏭, swipes, section jumps, Speed, Sleep, "Back to p. …", setting a bookmark.
+- **Needs unlocking:** the chevron, back and drag-down (going to the reader), Chapters (it leads to search, bookmarks and their
+  names), **More** (library, export, save/share), and taking a bookmark away (it can lose a name). These call `KeyguardManager.requestDismissKeyguard`; on success the action continues; on cancel
   nothing happens.
 - The window is dimmed by the system's normal screen timeout (we don't keep the screen on). The lock-screen media card
   still exists (file 09).

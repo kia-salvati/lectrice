@@ -2,7 +2,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use lectrice_domain::{
-    AppError, AppResult, AudioKey, AudioRetention, Document, DocumentId, DocumentReader, ErrorName, ExportRange, ExportSpeed, SentenceId, SpeechEngine, VoiceId,
+    AppError, AppResult, AudioKey, AudioRetention, Document, DocumentId, DocumentReader, ErrorName, ExportRange, ExportSpeed, ReadAloud, SentenceId,
+    SpeechEngine, VoiceId,
 };
 use tracing::{info, warn};
 
@@ -17,7 +18,7 @@ pub struct EstimateAudioExportArgs {
     pub voice_id: VoiceId,
     /// `None` is the loaded engine.
     pub engine_id: Option<String>,
-    pub read_skipped: bool,
+    pub read_aloud: ReadAloud,
     pub speed: ExportSpeed,
     pub range: Option<ExportRange>,
 }
@@ -89,7 +90,7 @@ impl UseCase for EstimateAudioExport {
     type Output = ExportEstimate;
 
     fn run(&self, ctx: &RequestContext, args: EstimateAudioExportArgs) -> AppResult<ExportEstimate> {
-        let EstimateAudioExportArgs { document_id, voice_id, engine_id, read_skipped, speed, range } = args;
+        let EstimateAudioExportArgs { document_id, voice_id, engine_id, read_aloud, speed, range } = args;
         info!(service = Self::NAME, request_id = %ctx.request_id, doc_id = %document_id, voice_id = %voice_id, speed_percent = speed.percent(), ranged = range.is_some(), "estimating audio export");
         let started = Instant::now();
         if !self.engine.voices().iter().any(|voice| voice.id == voice_id) {
@@ -101,7 +102,7 @@ impl UseCase for EstimateAudioExport {
         }
         let engine_id = engine_id.unwrap_or_else(|| self.engine.id().to_string());
 
-        let whole_book = PlanOptions { read_skipped, max_sentences: self.settings.max_sentences, part_minutes: self.settings.part_minutes, range: None };
+        let whole_book = PlanOptions { read_aloud, max_sentences: self.settings.max_sentences, part_minutes: self.settings.part_minutes, range: None };
         let book = export_plan(&document, whole_book);
         let chosen = export_plan(&document, PlanOptions { range, ..whole_book });
         let audio_ms_1x = chars_to_ms(chosen.spoken_chars);

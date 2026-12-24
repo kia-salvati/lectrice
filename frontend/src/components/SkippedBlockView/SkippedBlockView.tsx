@@ -55,7 +55,7 @@ export const SkippedBlockView = ({ block, blockIndex, state, activeSentenceId, i
   return (
     <figure className={BOX_CLASS[state]} data-jump-block-index={blockIndex}>
       {marker}
-      <figcaption className={styles.label}>{BOX_LABEL[block.kind]} · {readingNote(block, readSkipped)}</figcaption>
+      <figcaption className={styles.label} data-aside>{BOX_LABEL[block.kind]} · {readingNote(block, readSkipped)}</figcaption>
       <pre className={styles.pre}><code>{block.text}</code></pre>
     </figure>
   );

@@ -5,7 +5,7 @@ import type { PhoneHelperActions } from '../../../hooks/usePhoneHelper';
 import desktop from '../../../styles/controls.module.css';
 import { parsePort, PORT_MAX, PORT_MIN } from '../../../utils/phoneHelper';
 import styles from '../PhoneTab.module.css';
-import { Switch } from './Switch';
+import { Switch } from '../../../../components/Switch/Switch';
 
 /** Closed by default: downloading the phone's voices without asking, and the port. */
 export const AdvancedSection = ({ status, actions }: { status: PhoneHelperStatus; actions: PhoneHelperActions }) => {

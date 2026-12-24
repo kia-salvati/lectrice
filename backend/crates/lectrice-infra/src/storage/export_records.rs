@@ -2,12 +2,13 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use lectrice_domain::{AppResult, ExportId, ExportRecord, ExportRecordStore};
+use lectrice_domain::{AppResult, ErrorName, ExportId, ExportRecord, ExportRecordStore};
 
 use super::atomic_file::write_atomically;
 use super::path_component::safe_component;
-use super::storage_failed;
+use super::{damaged, storage_failed};
 
+const SERVICE: &str = "exportRecords";
 const JOBS_DIR: &str = "exports/jobs";
 const RECORD_EXTENSION: &str = "json";
 
@@ -26,6 +27,11 @@ impl FsExportRecordStore {
     }
 }
 
+fn read_record(path: &Path) -> AppResult<ExportRecord> {
+    let bytes = fs::read(path).map_err(|error| storage_failed("reading", path, error))?;
+    serde_json::from_slice(&bytes).map_err(|error| damaged(ErrorName::StorageFailed, path, &error))
+}
+
 impl ExportRecordStore for FsExportRecordStore {
     fn load_all(&self) -> AppResult<Vec<ExportRecord>> {
         let entries = match fs::read_dir(&self.directory) {
@@ -39,8 +45,11 @@ impl ExportRecordStore for FsExportRecordStore {
             if path.extension().and_then(|extension| extension.to_str()) != Some(RECORD_EXTENSION) {
                 continue;
             }
-            let bytes = fs::read(&path).map_err(|error| storage_failed("reading", &path, error))?;
-            records.push(serde_json::from_slice(&bytes).map_err(|error| storage_failed("parsing", &path, error))?);
+            // One that can't be read costs only itself: without the others the app would not start.
+            match read_record(&path) {
+                Ok(record) => records.push(record),
+                Err(error) => tracing::warn!(service = SERVICE, error = %error, "an export can't be read and is left out; its files stay"),
+            }
         }
         Ok(records)
     }

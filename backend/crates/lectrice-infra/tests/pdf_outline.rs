@@ -4,7 +4,7 @@ mod pdf_support;
 
 use std::fmt::Write as _;
 
-use lectrice_domain::PdfTextSource;
+use lectrice_domain::{Cancellation, PdfTextSource};
 use pdf_support::text_source;
 
 const FIRST_OUTLINE_OBJECT: usize = 5;
@@ -12,8 +12,13 @@ const FIRST_OUTLINE_OBJECT: usize = 5;
 /// A one-page PDF with "Hello" on it and the given outline item dictionaries, numbered from
 /// `FIRST_OUTLINE_OBJECT`. The outline root's `/First` is the first item.
 fn pdf_with_outline(items: &[String]) -> Vec<u8> {
+    pdf_with_outline_and_labels(items, "")
+}
+
+/// `labels`: what the first page's label starts with.
+fn pdf_with_outline_and_labels(items: &[String], labels: &str) -> Vec<u8> {
     let mut objects = vec![
-        "<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >>".to_string(),
+        format!("<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R /PageLabels << /Nums [0 << /P ({labels}) /S /D >>] >> >>"),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents CONTENTS 0 R /Resources << /Font << /F1 FONT 0 R >> >> >>".to_string(),
         format!("<< /Type /Outlines /First {FIRST_OUTLINE_OBJECT} 0 R /Last {FIRST_OUTLINE_OBJECT} 0 R /Count 1 >>"),
@@ -44,7 +49,7 @@ fn pdf_with_outline(items: &[String]) -> Vec<u8> {
 #[test]
 fn a_bookmark_that_is_its_own_first_child_is_read_once() {
     let looping = format!("<< /Title (Loop) /Parent 4 0 R /First {id} 0 R /Last {id} 0 R /Count 1 /Dest [3 0 R /Fit] >>", id = FIRST_OUTLINE_OBJECT);
-    let content = text_source().read_runs(&pdf_with_outline(&[looping])).unwrap();
+    let content = text_source().read_runs(&pdf_with_outline(&[looping]), &Cancellation::default()).unwrap();
     assert_eq!(content.outline.len(), 1);
     assert_eq!(content.outline[0].title, "Loop");
     assert_eq!(content.outline[0].pdf_page, Some(1));
@@ -53,7 +58,7 @@ fn a_bookmark_that_is_its_own_first_child_is_read_once() {
 #[test]
 fn a_bookmark_that_is_its_own_next_sibling_is_read_once() {
     let looping = format!("<< /Title (Loop) /Parent 4 0 R /Next {id} 0 R /Dest [3 0 R /Fit] >>", id = FIRST_OUTLINE_OBJECT);
-    let content = text_source().read_runs(&pdf_with_outline(&[looping])).unwrap();
+    let content = text_source().read_runs(&pdf_with_outline(&[looping]), &Cancellation::default()).unwrap();
     assert_eq!(content.outline.len(), 1);
 }
 
@@ -69,8 +74,26 @@ fn a_very_deep_bookmark_chain_is_cut_without_overflowing_the_stack() {
         .collect();
     let pdf = pdf_with_outline(&items);
     // A small stack, like a tokio blocking thread's, would have overflowed with the recursive walk.
-    let outline = std::thread::Builder::new().stack_size(256 * 1024).spawn(move || text_source().read_runs(&pdf).unwrap().outline).unwrap().join().unwrap();
+    let outline = std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || text_source().read_runs(&pdf, &Cancellation::default()).unwrap().outline)
+        .unwrap()
+        .join()
+        .unwrap();
     assert_eq!(outline.len(), 16);
     assert_eq!(outline.last().unwrap().level, 16);
     assert!(outline.windows(2).all(|pair| pair[1].level == pair[0].level + 1));
+}
+
+#[test]
+fn a_title_or_a_label_of_any_length_is_cut_when_it_is_read() {
+    let item = |title: &str| format!("<< /Title ({title}) /Parent 4 0 R /Dest [3 0 R /Fit] >>");
+    let read = |title: &str, label: &str| {
+        let content = text_source().read_runs(&pdf_with_outline_and_labels(&[item(title)], label), &Cancellation::default()).unwrap();
+        (content.outline[0].title.clone(), content.pages[0].label.clone().unwrap())
+    };
+    assert_eq!(read(" The Lamp Room ", "Annex B-"), ("The Lamp Room".into(), "Annex B-1".into()));
+    let words = "ropes ".repeat(5_000);
+    let (title, label) = read(&words, &words);
+    assert_eq!((title.as_str(), label.as_str()), (words[..300].trim_end(), words[..40].trim_end()));
 }

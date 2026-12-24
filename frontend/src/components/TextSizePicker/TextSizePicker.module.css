@@ -1,0 +1,5 @@
+.picker { display: flex; align-items: center; gap: .4rem; }
+.small { font-size: .75rem; }
+.large { font-size: 1rem; line-height: 1; }
+/* As wide as the longest name, so A+ stays under the pointer. */
+.name { flex: 0 1 5.25em; text-align: center; color: var(--fg2); font-size: .8125rem; }

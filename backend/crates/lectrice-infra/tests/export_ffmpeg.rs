@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use lectrice_domain::{
-    Audio, AudioExporter, ChapterMark, DocumentId, ErrorName, ExportFormat, ExportId, ExportPart, ExportSpeed, ExportTarget, TimeStretch, VoiceId,
+    Audio, AudioExporter, ChapterMark, DocumentId, ErrorName, ExportFormat, ExportId, ExportPart, ExportSpeed, ExportTarget, ReadAloud, TimeStretch, VoiceId,
 };
 use lectrice_infra::{FfmpegExporter, SonicTimeStretch};
 use serde_json::Value;
@@ -96,6 +96,18 @@ fn parts_are_wav_files_named_by_index_and_can_be_discarded() {
     exporter.discard_parts(&ExportId::new(EXPORT_ID)).unwrap();
 }
 
+/// WAV parts (48,000 B/s at 24 kHz) and the 64 kbit/s file (8,000 B/s) are there together, plus the spare room.
+#[test]
+fn an_export_needs_room_for_its_parts_the_file_and_some_spare() {
+    let data_dir = TempDir::new().unwrap();
+    let exporter = FfmpegExporter::new("/nonexistent/ffmpeg", data_dir.path());
+    let needed = |seconds: u64| exporter.space_for(seconds * 1000, SAMPLE_RATE).unwrap().unwrap().needed_bytes;
+
+    assert_eq!(needed(60), 60 * 56_000 + 100_000_000, "a short one keeps 100 MB free");
+    assert_eq!(needed(8 * 3600), 8 * 3600 * 56_000 * 11 / 10, "a long one 10 %");
+    assert!(exporter.space_for(0, SAMPLE_RATE).unwrap().unwrap().free_bytes > 0);
+}
+
 #[test]
 fn an_abandoned_part_leaves_nothing() {
     let data_dir = TempDir::new().unwrap();
@@ -179,27 +191,30 @@ fn an_ffmpeg_that_runs_out_of_space_is_storage_full() {
 /// 3 s of 1x audio stretched to 1.5x in two parts lasts 2 s, and the file is named after it.
 #[test]
 #[ignore = "runs the system ffmpeg and ffprobe"]
-fn a_baked_in_speed_shortens_the_file() {
+fn a_baked_in_speed_changes_the_files_length() {
     let data_dir = TempDir::new().unwrap();
     let exporter = FfmpegExporter::new("ffmpeg", data_dir.path());
-    let fast = ExportSpeed::from_percent(150).unwrap();
-    let fast_target = ExportTarget { speed: fast, file_stem: "af_heart.engine-a.150".into(), ..target(ExportFormat::M4b) };
-    let stretched_part = |index: u32, seconds: f32| {
-        let mut stretcher = SonicTimeStretch.stretcher(SAMPLE_RATE, fast);
-        let mut samples = Vec::new();
-        stretcher.push(&tone(seconds).samples, &mut samples);
-        stretcher.flush(&mut samples);
-        let mut writer = exporter.begin_part(&fast_target, index, SAMPLE_RATE).unwrap();
-        writer.append(&Audio { samples, sample_rate: SAMPLE_RATE }).unwrap();
-        writer.finish().unwrap()
-    };
-    let parts = [stretched_part(0, 2.0), stretched_part(1, 1.0)];
+    for percent in [80, 110, 150] {
+        let speed = ExportSpeed::from_percent(percent).unwrap();
+        let file_stem = format!("af_heart.engine-a.{percent}");
+        let target = ExportTarget { speed, file_stem: file_stem.clone(), ..target(ExportFormat::M4b) };
+        let stretched_part = |index: u32, seconds: f32| {
+            let mut stretcher = SonicTimeStretch.stretcher(SAMPLE_RATE, speed);
+            let mut samples = Vec::new();
+            stretcher.push(&tone(seconds).samples, &mut samples);
+            stretcher.flush(&mut samples);
+            let mut writer = exporter.begin_part(&target, index, SAMPLE_RATE).unwrap();
+            writer.append(&Audio { samples, sample_rate: SAMPLE_RATE }).unwrap();
+            writer.finish().unwrap()
+        };
+        let parts = [stretched_part(0, 8.0), stretched_part(1, 4.0)];
 
-    let file = exporter.assemble(&fast_target, &parts, &[]).unwrap();
+        let file = exporter.assemble(&target, &parts, &[]).unwrap();
 
-    assert!(file.path.ends_with("af_heart.engine-a.150.m4b"));
-    let seconds = duration(&ffprobe(&file.path));
-    assert!((seconds - 2.0).abs() <= 2.0 * 0.02, "duration {seconds}");
+        assert!(file.path.ends_with(format!("{file_stem}.m4b")));
+        let (seconds, expected) = (duration(&ffprobe(&file.path)), 12.0 / f64::from(speed.as_factor()));
+        assert!((seconds - expected).abs() <= expected * 0.01, "{percent} %: {seconds} s instead of {expected}");
+    }
 }
 
 #[test]
@@ -258,7 +273,7 @@ fn an_m4b_carries_the_lectrice_map() {
         engine_id: "engine-a".into(),
         voice_id: "af_heart".into(),
         speed_percent: 100,
-        read_skipped: false,
+        read_aloud: ReadAloud::default(),
         range: None,
         sample_rate: SAMPLE_RATE,
         duration_ms: 3_000,

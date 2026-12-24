@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { CheckIcon, WaitIcon } from '../../../components/icons/icons';
+import { NoticeBox } from '../../../components/NoticeBox/NoticeBox';
 import controls from '../../../styles/controls.module.css';
 import type { PairedPhone, PhoneHelperStatus } from '../../commands/types';
 import { PAIRED_CARD_CLOSES_MS } from '../../config';
@@ -7,13 +8,12 @@ import type { PhoneHelperActions } from '../../hooks/usePhoneHelper';
 import desktop from '../../styles/controls.module.css';
 import { otherNetworkText } from '../../utils/phoneHelper';
 import { CopyIconButton } from '../CopyIconButton/CopyIconButton';
-import { ConfirmDialog } from '../ModalDialog/ModalDialog';
-import { NoticeBox } from '../NoticeBox/NoticeBox';
+import { ConfirmDialog } from '../ConfirmDialog/ConfirmDialog';
 import { PairingCard } from '../PairingCard/PairingCard';
 import { AdvancedSection } from './phone/AdvancedSection';
 import { ComputerName } from './phone/ComputerName';
 import { PhonesSection } from './phone/PhonesSection';
-import { Switch } from './phone/Switch';
+import { Switch } from '../../../components/Switch/Switch';
 import styles from './PhoneTab.module.css';
 
 interface PhoneTabProps {

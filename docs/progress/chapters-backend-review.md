@@ -1,7 +1,7 @@
 # Chapters backend: review (2026-10-23)
 
 Reviewed the backend `toc` work on `feature/chapters` (`git diff -- backend`, `cleaning/toc.rs`, `lectrice-api/tests/toc_books.rs`)
-against the spec §5/§7, `rules/BACKEND_RULES.md` and CLAUDE.md. The JSON contract (`toc: [{ id, title, level, sentenceId, pageIndex }]`)
+against the spec §5/§7, and `rules/BACKEND_RULES.md`. The JSON contract (`toc: [{ id, title, level, sentenceId, pageIndex }]`)
 is unchanged.
 
 ## Findings → fixes
@@ -18,18 +18,18 @@ is unchanged.
 - Outline → sentence mapping: forward-only heading search within ±1 page; entries must strictly advance. Added tests for **repeated
   titles** (`Summary` in two chapters maps to each one's own heading) and an **outline entry past the last page** (skipped).
 - Empty outline / all-junk outline / mostly unmatched outline → heading fallback; no outline and no headings → `[]` (tested).
-- Pages with no text → entry skipped (tested); one-level books (LinkedIn) stay flat at level 1.
+- Pages with no text → entry skipped (tested); one-level books (book D) stay flat at level 1.
 - Cleaner version 3: `is_outdated` (`stored < current`) re-cleans from the saved PDF on open; old docs deserialize with `toc: []`.
 - API: `GET /api/documents/{id}` returns `toc` in camelCase (route test); domain stays pure, `build_toc` is called from the app layer.
 - No book text is logged; tracked test data is invented or titles only.
 - On the 5 books, the outline-based toc is **identical before and after the fixes** (same entries and levels). Only the heading
-  fallback (used by none of them) changes: GoF 398 → 480 entries (its level-4 headings under level-2 ones are now kept at depth 3
-  instead of alternately dropped), Clean Architecture's first title-page headings are now siblings. The table in
+  fallback (used by none of them) changes: book C 398 → 480 entries (its level-4 headings under level-2 ones are now kept at depth 3
+  instead of alternately dropped), book A's first title-page headings are now siblings. The table in
   `chapters-backend.md` still shows the old fallback counts.
 
 ## Left as is (notes)
-- When a matched heading is longer than the outline title, the heading's text is used (for GoF's split titles). If a PDF's heading
-  block swallowed a sub-title line, the toc shows it too (K8s `Editions …`). Acceptable; revisit if a book shows body text there.
+- When a matched heading is longer than the outline title, the heading's text is used (for book C's split titles). If a PDF's heading
+  block swallowed a sub-title line, the toc shows it too (book E `Editions …`). Acceptable; revisit if a book shows body text there.
 - An outline entry with no page matches the next heading with the same words anywhere ahead; rare (all 5 books have pages).
 - `find_heading` scans the remaining headings per entry (O(entries × headings)); 0.1 s for 3,000 × 3,000 in debug, so not worth an
   early break that would assume heading pages are monotone.

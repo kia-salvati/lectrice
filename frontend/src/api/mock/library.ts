@@ -1,4 +1,4 @@
-import type { DocumentSummary, OpenedDocument, Sentence } from '../../types/document';
+import type { DamagedBook, DocumentSummary, OpenedDocument, Sentence } from '../../types/document';
 import { buildChapteredBody, buildDocument, lastPage } from './buildDocument';
 import { CHAPTER, FIRST_ARABIC_PAGE, LONG_BOOK_CHAPTERS, LONG_BOOK_SUBSECTIONS, PREFACE } from './sampleText';
 
@@ -18,12 +18,14 @@ const countSentences = (document: OpenedDocument): number => allSentences(docume
 const summarize = (document: OpenedDocument, addedAt: string, lastOpenedAt: string): DocumentSummary => ({
   id: document.id,
   title: document.title,
+  pdfTitle: document.title,
   sourceFileName: document.sourceFileName,
   pageCount: document.pageCount,
   sentenceCount: countSentences(document),
   cleanerVersion: document.cleanerVersion,
   addedAt,
   lastOpenedAt,
+  listenedAt: document.listenedAt,
   lastSentenceId: document.lastSentenceId,
 });
 
@@ -46,13 +48,18 @@ export const summaries: DocumentSummary[] = [
   summarize(big, new Date(Date.now() - 3 * DAY_MS).toISOString(), hoursAgo(26)),
   summarize(flat, new Date(Date.now() - 5 * DAY_MS).toISOString(), hoursAgo(50)),
   // Listed but not stored: opening it exercises the DocumentNotFound path.
-  { id: 'mock-missing', title: 'Quarterly Notes', sourceFileName: 'quarterly-notes.pdf', pageCount: 42, sentenceCount: 900, cleanerVersion: 3, addedAt: new Date(Date.now() - 40 * DAY_MS).toISOString(), lastOpenedAt: new Date(Date.now() - 9 * DAY_MS).toISOString(), lastSentenceId: 310 },
+  { id: 'mock-missing', title: 'Quarterly Notes', pdfTitle: 'Quarterly Notes', listenedAt: null, sourceFileName: 'quarterly-notes.pdf', pageCount: 42, sentenceCount: 900, cleanerVersion: 3, addedAt: new Date(Date.now() - 40 * DAY_MS).toISOString(), lastOpenedAt: new Date(Date.now() - 9 * DAY_MS).toISOString(), lastSentenceId: 310 },
 ];
+
+/** Not in the list (the `damaged` scenario). A file with its name repairs it. */
+export const damagedBooks: DamagedBook[] = [{ id: 'mock-damaged', title: 'The Bird Atlas', sourceFileName: 'bird-atlas.pdf' }];
 
 /** A newly "imported" file gets the sample content under its own id and title. */
 export const addImported = (file: File): { summary: DocumentSummary; alreadyInLibrary: boolean } => {
   const id = `mock-import-${file.name}-${file.size}`;
   const now = new Date().toISOString();
+  const repaired = damagedBooks.findIndex((book) => book.sourceFileName === file.name);
+  if (repaired !== -1) damagedBooks.splice(repaired, 1);
   const existing = summaries.find((summary) => summary.id === id);
   if (existing) {
     existing.lastOpenedAt = now;

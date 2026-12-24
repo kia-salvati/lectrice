@@ -1,0 +1,40 @@
+[package]
+name = "lectrice-pdf-worker"
+description = "Reads one PDF with PDFium in its own process, inside memory and time limits the system enforces."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "lectrice-pdf-worker"
+path = "src/main.rs"
+
+[dependencies]
+lectrice-domain.workspace = true
+lectrice-infra = { workspace = true, default-features = false, features = ["pdfium"] }
+
+[dev-dependencies]
+png.workspace = true
+
+# Already in the tree (tempfile); safe wrappers for the process limits, and the few calls that have none.
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+rustix = { version = "=1.1.5", default-features = false, features = ["std", "process"] }
+libc = "=0.2.191"
+
+# Already in the tree; the Job Object that caps the worker on Windows, its thread, and the wait for the app's end.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+# Not the workspace lints: they forbid `unsafe`, and the job's own thread (`job_thread`), the closing of inherited handles
+# and Windows' Job Object can only be had through system calls. Everything else denies it; every unsafe block must say why
+# it is sound.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"

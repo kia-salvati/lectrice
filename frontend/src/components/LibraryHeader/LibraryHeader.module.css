@@ -2,7 +2,8 @@
   padding: .6rem 1rem;
   border-bottom: 1px solid var(--line);
   display: flex;
-  gap: .75rem;
+  flex-wrap: wrap;
+  gap: 0 .75rem;
   align-items: baseline;
   font-size: .875rem;
 }

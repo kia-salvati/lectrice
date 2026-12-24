@@ -1,0 +1,28 @@
+.frame { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .75rem; width: 100%; height: 100%; min-height: 0; }
+.room { container-type: size; height: 100%; min-width: 0; overflow: auto; display: grid; }
+/* The largest page that fits the room, times the zoom. `margin: auto` centres it and, unlike `place-items`, keeps the start of a larger one in reach. */
+.page { width: calc(min(100cqw, 100cqh * var(--ratio)) * var(--zoom)); aspect-ratio: var(--ratio); margin: auto; background: var(--figure-paper); }
+.large { cursor: grab; }
+.large:active { cursor: grabbing; }
+.blank { display: grid; place-items: center; padding: 1rem; background: rgb(255 255 255 / .1); }
+.waiting { margin: 0; max-width: 18rem; text-align: center; font-size: .875rem; line-height: 1.5; animation: appear .2s .4s backwards; }
+/* Most pages are there before it says anything. */
+@keyframes appear { from { opacity: 0; } }
+.problem { margin: auto; display: grid; justify-items: center; gap: .75rem; max-width: 22rem; text-align: center; line-height: 1.5; }
+.problem p { margin: 0; }
+.again { padding: .4rem .75rem; border: 1px solid var(--viewer-fg); border-radius: 6px; background: none; color: inherit; font-size: .875rem; cursor: pointer; }
+.round { display: inline-grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 50%; background: none; color: var(--viewer-fg); cursor: pointer; }
+.round:hover { background: rgb(255 255 255 / .14); }
+.round[aria-disabled="true"] { opacity: .35; cursor: default; }
+.previous, .next { width: 44px; height: 44px; }
+.previous svg, .next svg { width: 28px; height: 28px; }
+.previous svg { transform: rotate(180deg); }
+.zoom { position: absolute; right: 0; bottom: 0; display: flex; gap: .4rem; }
+.small { width: 36px; height: 36px; border-color: #8a8a84; background: #1c1f24; }
+@media (max-width: 720px) {
+  .frame { grid-template-columns: 1fr auto auto 1fr; grid-template-rows: minmax(0, 1fr) auto; }
+  .room { grid-column: 1 / -1; grid-row: 1; }
+  .previous { grid-column: 1; grid-row: 2; }
+  .zoom { position: static; grid-column: 2 / 4; grid-row: 2; }
+  .next { grid-column: 4; grid-row: 2; justify-self: end; }
+}

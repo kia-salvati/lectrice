@@ -278,7 +278,7 @@ structs, and coroutines ≈ async.
 | muxable/rtchat PR #1514, https://github.com/muxable/rtchat/issues/1514 | Ryzen 7950X3D, 2 threads / Android x86_64 emulator | Kokoro v1.1 fp32 / int8 | 0.37 / 0.96 desktop, 0.59 / 1.52 emulator. *"int8 was 2.5–3.5× slower than fp32 on x86"* |
 | sherpa-onnx discussion #3968, https://github.com/k2-fsa/sherpa-onnx/discussions/3968 | 2-core Neoverse-N1 | Kokoro (Python onnxruntime) | ≈ 1.15 at 2 threads. More threads than cores made it **worse** |
 | Speech Central, 2026-10-17, https://speechcentral.net/2026/10/17/kokoro-for-android-from-proof-of-concept-to-practical-offline-tts/ | Motorola Razr 2020, Adreno 620 GPU (OpenCL, not sherpa) | Kokoro | ≈ 0.93 warm streaming, *"close to real-time"* |
-| Our laptop (spec §4) | Ryzen 9 6900HX, 8 threads | Kokoro v1.0 fp32 | 0.23 (4.4× real time) |
+| Our laptop (spec §4) | 8 cores, 8 threads | Kokoro v1.0 fp32 | 0.23 (4.4× real time) |
 
 What this means for the app:
 
@@ -312,7 +312,7 @@ What this means for the app:
 |---|---|---|
 | Single source of truth | Yes. `SpeechEngine` port, sentence cache, read-ahead plan (scaled by speed), export plan and voice table are already written and tested in Rust | Duplicated in Kotlin, or split across the FFI boundary |
 | Native libs | One onnxruntime + c-api (≈ 27 MB) | onnxruntime + jni (+ c-api if Rust still links sherpa) |
-| Swappable engine rule (CLAUDE.md) | Kept: nothing outside the adapter knows Kokoro | Broken: Kotlin knows sherpa configs |
+| Swappable engine rule | Kept: nothing outside the adapter knows Kokoro | Broken: Kotlin knows sherpa configs |
 | iOS later | The same Rust core | Rewrite TTS in Swift too |
 | Risk | Android build of `sherpa-onnx-sys` untested end to end | The Kotlin AAR is the officially tested path |
 
@@ -578,6 +578,6 @@ Boundary rules:
   - cargo-ndk: https://crates.io/crates/cargo-ndk (4.1.2)
   - JNA: Maven Central (5.19.1)
   - Kotlin: Maven Central (2.4.21)
-- **Local:** `CLAUDE.md`, `docs/2026-10-21-design-spec.md`, `docs/progress/B0.md`, `research/2026-10-06-rust-stack.md`,
+- **Local:** `docs/2026-10-21-design-spec.md`, `docs/progress/B0.md`, `research/2026-10-06-rust-stack.md`,
   `docs/2026-10-23-chapters-brief.md`, `frontend/src/styles/tokens.css`, `backend/crates/lectrice-domain/src/ports.rs`,
   `models/kokoro-multi-lang-v1_0/` (file sizes).

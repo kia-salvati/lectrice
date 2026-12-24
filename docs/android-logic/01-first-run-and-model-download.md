@@ -94,15 +94,17 @@ stateDiagram-v2
 - `ModelDownloadWorker` (WorkManager, unique work name `model-download`, policy KEEP, foreground type `dataSync`, the N4
   notification). Constraint: `CONNECTED`, or `UNMETERED` when the user chose "Wait for Wi-Fi".
 - Files are fetched **one at a time, in manifest order**, with `HttpURLConnection` (no OkHttp; spec §6.3), following
-  redirects, timeouts 15 s connect / 30 s read.
+  redirects, timeouts 15 s connect / 10 s read. At the catalog's size the download is complete, whatever the
+  connection does.
 - Each file is written to `filesDir/models/<bundleId>.download/<name>.part`. **Resume:** a `Range: bytes=<partSize>-`
   header. If the server answers `206`, append. If it answers `200` (Range ignored), truncate and start that file from 0.
 - The SHA-256 is computed while streaming (`MessageDigest`); on resume, the existing `.part` is hashed first (it is read
   once from disk).
 - After a file's last byte: compare size and hash to the manifest. Match → rename `.part` → final name in the same folder.
   Mismatch → delete it, **retry that file once** (Retrying); a second mismatch → Failed (`ModelChecksumMismatch`).
-- Network errors → `Result.retry()` with exponential backoff starting at **30 s**, max **5 min**. HTTP 4xx/5xx (other than
-  a transient 5xx, retried like a network error up to 3 times) → Failed (`ModelDownloadFailed`).
+- Network errors → `Result.retry()` with exponential backoff starting at **1 s**, max **30 s**; 8 tries in a row without a
+  new byte → Failed (`ModelDownloadFailed`), and the part file stays. A 5xx is retried like a network error; a 4xx fails
+  at once.
 - Progress is published to the `ModelInstaller.state` flow at most every **250 ms**; speed = bytes over the last **5 s**;
   time left = remaining bytes ÷ speed, shown only after 3 s of data ("about 2 min left"; under a minute → "under a minute
   left").

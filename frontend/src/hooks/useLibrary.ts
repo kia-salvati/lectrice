@@ -1,23 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import { ClientError, isAbortError, toAppError } from '../api/errors';
+import { isAbortError, toAppError } from '../api/errors';
 import type { AppError } from '../api/errors';
-import { MAX_UPLOAD_BYTES, RECENT_PAGE_SIZE } from '../config/constants';
-import type { DocumentId, DocumentSummary } from '../types/document';
-import { PDF_MAGIC, checkPdfFile } from '../utils/pdfFile';
-
-export type ImportState =
-  | { phase: 'idle' }
-  | { phase: 'importing'; fileName: string }
-  | { phase: 'failed'; fileName: string; error: AppError };
-
-export interface UseLibraryArgs { onDocumentReady: (documentId: DocumentId) => void; }
+import { MAX_PAGE_SIZE, RECENT_PAGE_SIZE } from '../config/constants';
+import type { DamagedBook, DocumentSummary } from '../types/document';
 
 export interface Library {
   recent: DocumentSummary[];
   total: number;
   recentStatus: 'loading' | 'ready' | 'failed';
   recentError: AppError | null;
+  /** Books that are missing in the list because their saved data can't be read. */
+  damaged: DamagedBook[];
   /** When the list was fetched; "opened 2 hours ago" is measured from here. */
   recentLoadedAt: Date;
   isLoadingMore: boolean;
@@ -25,29 +19,23 @@ export interface Library {
   moreError: AppError | null;
   reloadRecent: () => void;
   loadMore: () => void;
-  importState: ImportState;
-  importFile: (file: File) => void;
-  resetImport: () => void;
+  /** Shows this summary for its book, at its place in the list. */
+  replaceBook: (book: DocumentSummary) => void;
 }
 
-/** Recent documents (paged) and the PDF import flow. */
-export const useLibrary = ({ onDocumentReady }: UseLibraryArgs): Library => {
+/** Recent documents, paged. Another `listVersion` reads the list again, as long as it was: a book came in, was removed or brought back. */
+export const useLibrary = (listVersion: number): Library => {
   const [recent, setRecent] = useState<DocumentSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [recentStatus, setRecentStatus] = useState<Library['recentStatus']>('loading');
   const [recentError, setRecentError] = useState<AppError | null>(null);
+  const [damaged, setDamaged] = useState<DamagedBook[]>([]);
   const [recentLoadedAt, setRecentLoadedAt] = useState(() => new Date());
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState<AppError | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
-  const [importState, setImportState] = useState<ImportState>({ phase: 'idle' });
 
-  const onDocumentReadyRef = useRef(onDocumentReady);
-  useEffect(() => {
-    onDocumentReadyRef.current = onDocumentReady;
-  });
-
-  // Requests started from actions (load more, import) are aborted when the page goes away.
+  // "Show more" is aborted when the page goes away.
   const actionsRef = useRef<AbortController | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -63,17 +51,27 @@ export const useLibrary = ({ onDocumentReady }: UseLibraryArgs): Library => {
     setRecentStatus('failed');
   }, []);
 
+  const loadedCount = useRef(0);
+  useEffect(() => {
+    loadedCount.current = recent.length;
+  }, [recent.length]);
+
   useEffect(() => {
     const controller = new AbortController();
-    api.listDocuments({ limit: RECENT_PAGE_SIZE, offset: 0 }, controller.signal).then((page) => {
+    const limit = Math.min(MAX_PAGE_SIZE, Math.max(RECENT_PAGE_SIZE, loadedCount.current));
+    api.listDocuments({ limit, offset: 0 }, controller.signal).then((page) => {
       setRecent(page.items);
       setTotal(page.total);
       setRecentLoadedAt(new Date());
       setRecentError(null);
       setRecentStatus('ready');
     }).catch(failRecent);
+    // Only a hint: the list is shown without it.
+    api.listDamagedBooks(controller.signal).then(setDamaged).catch((cause: unknown) => {
+      if (!isAbortError(cause)) console.warn('Asking for damaged books failed', toAppError(cause));
+    });
     return () => controller.abort();
-  }, [reloadToken, failRecent]);
+  }, [reloadToken, listVersion, failRecent]);
 
   const reloadRecent = useCallback(() => {
     setRecentStatus('loading');
@@ -95,37 +93,7 @@ export const useLibrary = ({ onDocumentReady }: UseLibraryArgs): Library => {
     }).finally(() => setIsLoadingMore(false));
   }, [isLoadingMore, recent.length]);
 
-  const importingRef = useRef(false);
-  const importFile = useCallback(async (file: File) => {
-    if (importingRef.current) return;
-    importingRef.current = true;
-    const fail = (error: AppError) => {
-      importingRef.current = false;
-      setImportState({ phase: 'failed', fileName: file.name, error });
-    };
-    const quickCheck = checkPdfFile(file, MAX_UPLOAD_BYTES);
-    if (quickCheck) {
-      fail(new ClientError(quickCheck));
-      return;
-    }
-    // Before the first await, so a file handed over from another screen shows "Reading…" in the first frame.
-    setImportState({ phase: 'importing', fileName: file.name });
-    try {
-      if ((await file.slice(0, PDF_MAGIC.length).text()) !== PDF_MAGIC) {
-        fail(new ClientError('FileNotPdf'));
-        return;
-      }
-      const result = await api.importPdf(file, actionsRef.current?.signal);
-      importingRef.current = false;
-      onDocumentReadyRef.current(result.document.id);
-    } catch (cause) {
-      if (isAbortError(cause)) return;
-      console.error('Import failed', cause);
-      fail(toAppError(cause));
-    }
-  }, []);
+  const replaceBook = useCallback((book: DocumentSummary) => setRecent((current) => current.map((shown) => (shown.id === book.id ? book : shown))), []);
 
-  const resetImport = useCallback(() => setImportState({ phase: 'idle' }), []);
-
-  return { recent, total, recentStatus, recentError, recentLoadedAt, isLoadingMore, moreError, reloadRecent, loadMore, importState, importFile, resetImport };
+  return { recent, total, recentStatus, recentError, damaged, recentLoadedAt, isLoadingMore, moreError, reloadRecent, loadMore, replaceBook };
 };

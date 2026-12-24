@@ -12,9 +12,10 @@ use std::time::Instant;
 
 use lectrice_app::documents::DocumentPipeline;
 use lectrice_domain::cleaning::RuleBasedCleaner;
-use lectrice_domain::{ContentHasher, DocumentCleaner, PdfTextSource};
-use lectrice_infra::{PdfiumTextSource, SentencexSplitter, Sha256ContentHasher};
+use lectrice_domain::{AppError, Cancellation, ContentHasher, Deadline, DocumentCleaner, ErrorName};
+use lectrice_infra::{SentencexSplitter, Sha256ContentHasher};
 
+use crate::composition::open_pdf_reader;
 use crate::config::PdfConfig;
 
 pub const COMMAND: &str = "clean";
@@ -24,6 +25,7 @@ const OUT_FLAG: &str = "--out";
 const PAGES_FLAG: &str = "--pages";
 const USAGE: &str = "usage: lectrice-api clean <file.pdf> --out <dir> [--pages 27-40]";
 const JSON_SUFFIX: &str = ".document.json";
+const IMAGES_DIR: &str = "images";
 const DUMP_SUFFIX: &str = ".txt";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -38,19 +40,27 @@ pub fn run(config: &PdfConfig, args: impl IntoIterator<Item = String>) -> Result
     let args = parse(args)?;
     let bytes = std::fs::read(&args.pdf)?;
     let file_name = args.pdf.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let source = Arc::new(PdfiumTextSource::new(&config.pdfium_library)?);
+    let source = open_pdf_reader(config)?.reader;
     let cleaner = Arc::new(RuleBasedCleaner);
 
+    let cancellation = Cancellation::default();
+
     let started = Instant::now();
-    let content = source.read_runs(&bytes)?;
+    let content = source.read_runs(&bytes, &cancellation)?;
     let read_ms = started.elapsed().as_millis();
     let started = Instant::now();
-    let cleaned = cleaner.clean(content)?;
+    let cleaned = cleaner.clean(content, &Deadline::never(), &cancellation)?;
     let clean_ms = started.elapsed().as_millis();
     let id = Sha256ContentHasher.document_id(&bytes)?;
     tracing::info!(service = SERVICE, doc_id = %id, pages = cleaned.page_count, blocks = cleaned.blocks.len(), read_ms, clean_ms, "PDF cleaned");
 
-    let document = DocumentPipeline::new(source, cleaner, Arc::new(SentencexSplitter)).process(&id, &file_name, &bytes)?;
+    let processed =
+        DocumentPipeline::new(source.clone(), source, cleaner, Arc::new(SentencexSplitter)).process(&id, &file_name, &bytes, &cancellation, &mut |image| {
+            let images = args.out.join(IMAGES_DIR);
+            let written = std::fs::create_dir_all(&images).and_then(|()| std::fs::write(images.join(image.id.as_str()), &image.bytes));
+            written.map_err(|error| AppError::new(ErrorName::StorageFailed).with_source(error))
+        })?;
+    let document = processed.document;
 
     std::fs::create_dir_all(&args.out)?;
     let stem = args.pdf.file_stem().map_or_else(|| "document".to_string(), |stem| stem.to_string_lossy().into_owned());

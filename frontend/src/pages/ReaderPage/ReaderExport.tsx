@@ -1,8 +1,10 @@
+import type { ReadAloud } from '../../types/document';
 import { ExportPanel } from '../../components/ExportPanel/ExportPanel';
 import { EXPORT_FORMAT_EXTENSION } from '../../config/constants';
 import type { AudioExportState } from '../../hooks/useAudioExport';
 import { exportPhase } from '../../utils/exportPhase';
 import { safeFileName } from '../../utils/fileName';
+import { exportTimeLeftText } from '../../utils/exportStatus';
 import { formatTimeLeft } from '../../utils/time';
 import type { ReaderShell } from './readerShell';
 
@@ -13,18 +15,16 @@ interface ReaderExportProps {
   voiceName: string;
   /** The finished (or latest) job's voice. */
   fileVoiceName: string;
-  readSkipped: boolean;
+  readAloud: ReadAloud;
   canStart: boolean;
   onStart: () => void;
   bookSeconds: number;
   shell?: ReaderShell;
-  /** Around the shell's panel, so the reader can scroll it into view. */
-  shellPanelRef: React.Ref<HTMLDivElement>;
 }
 
-/** The popover's export section: the shell's own panel when there is a shell, else the web app's. */
-export const ReaderExport = ({ documentTitle, exportState, voiceName, fileVoiceName, readSkipped, canStart, onStart, bookSeconds, shell, shellPanelRef }: ReaderExportProps) => {
-  if (shell) return <div ref={shellPanelRef}>{shell.renderExportPanel({ exportState, voiceName, readSkipped, fileVoiceName, canStart, onStart, bookSeconds })}</div>;
+/** What opens in the panel's export section: the shell's own panel when there is a shell, else the web app's. */
+export const ReaderExport = ({ documentTitle, exportState, voiceName, fileVoiceName, readAloud, canStart, onStart, bookSeconds, shell }: ReaderExportProps) => {
+  if (shell) return shell.renderExportPanel({ exportState, voiceName, readAloud, fileVoiceName, canStart, onStart, bookSeconds });
   const job = exportState.job;
   const fileFormat = job?.format ?? exportState.format;
   return (
@@ -36,11 +36,11 @@ export const ReaderExport = ({ documentTitle, exportState, voiceName, fileVoiceN
       fileVoiceName={fileVoiceName}
       sentencesDone={job?.sentencesDone ?? 0}
       sentencesTotal={job?.sentencesTotal ?? 0}
-      timeLeftText={job?.estimatedSecondsLeft == null ? null : formatTimeLeft(job.estimatedSecondsLeft)}
+      timeLeftText={exportTimeLeftText(job, formatTimeLeft)}
       voiceName={voiceName}
-      readSkipped={readSkipped}
+      readAloud={readAloud}
       fileUrl={exportState.fileUrl}
-      downloadName={safeFileName(`${documentTitle} (${fileVoiceName}).${EXPORT_FORMAT_EXTENSION[fileFormat]}`)}
+      downloadName={safeFileName(`${job?.title ?? documentTitle} (${fileVoiceName}).${EXPORT_FORMAT_EXTENSION[fileFormat]}`)}
       errorMessage={exportState.error?.message ?? null}
       canStart={canStart}
       onStart={onStart}

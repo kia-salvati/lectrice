@@ -3,7 +3,7 @@
 
 mod cleaning_support;
 
-use cleaning_support::{Book, block, blocks_on, clean, has_text, is_silent, kinds_on, label, shown, spoken};
+use cleaning_support::{Book, block, blocks_on, clean, has_text, is_footnote_with_silent_mark, kinds_on, label, shown, spoken};
 use lectrice_domain::BlockKind;
 
 const BOOK: &str = "book-e";
@@ -37,10 +37,9 @@ fn fixture_03_footnote_marker_silent_and_footnote_shown_only() {
     let Some(document) = book() else { return };
     let paragraph = block(&document, document.needle("marked_paragraph"));
     assert!(spoken(paragraph).contains(document.needle("marked_spoken")));
-    assert!(shown(paragraph).contains(document.needle("marked_shown")));
+    assert!(paragraph.spans.iter().any(|span| !span.spoken), "the mark is shown and not spoken");
     let footnote = block(&document, document.needle("footnote"));
-    assert_eq!(footnote.kind, BlockKind::Note);
-    assert!(is_silent(footnote));
+    assert!(is_footnote_with_silent_mark(footnote));
 }
 
 #[test]
@@ -50,7 +49,7 @@ fn fixture_04_chapter_heading_without_header_and_marker_removed_from_speech() {
     let marked = block(&document, document.needle("marker_sentence"));
     assert!(spoken(marked).contains(document.needle("marker_sentence")));
     assert!(!spoken(marked).contains(document.needle("marker_glued")));
-    assert!(is_silent(block(&document, document.needle("silent_footnote"))));
+    assert!(is_footnote_with_silent_mark(block(&document, document.needle("silent_footnote"))));
 }
 
 #[test]

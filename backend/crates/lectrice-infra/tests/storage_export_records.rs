@@ -1,6 +1,6 @@
 use lectrice_domain::{
     AudioExport, ChapterMark, DocumentId, ErrorName, ExportFormat, ExportId, ExportPart, ExportRange, ExportRecord, ExportRecordStore, ExportSpeed,
-    ExportStage, ExportStatus, PauseReason, SentenceId, Timestamp, VoiceId,
+    ExportStage, ExportStatus, PauseReason, ReadAloud, SentenceId, Timestamp, VoiceId,
 };
 use lectrice_infra::FsExportRecordStore;
 use tempfile::TempDir;
@@ -30,8 +30,9 @@ fn record(id: &str, status: ExportStatus) -> ExportRecord {
             duration_seconds: None,
             location: None,
             waiting_for_engine: false,
+            waiting_for_other_speech: false,
         },
-        read_skipped: true,
+        read_aloud: ReadAloud { skipped_blocks: true, footnotes: false },
         created_at: Timestamp::from_timestamp(1_000, 0).unwrap(),
         file: None,
         parts: Vec::new(),
@@ -39,6 +40,7 @@ fn record(id: &str, status: ExportStatus) -> ExportRecord {
         source_samples: 12_000,
         sentences: Vec::new(),
         marked_parts: 0,
+        text: None,
     }
 }
 
@@ -102,4 +104,16 @@ fn path_like_ids_are_refused() {
 
     assert_eq!(store.save(&record("../evil", ExportStatus::Queued)).unwrap_err().primary(), ErrorName::StorageFailed);
     assert_eq!(store.delete(&ExportId::new("a/b")).unwrap_err().primary(), ErrorName::StorageFailed);
+}
+
+#[test]
+fn a_damaged_record_costs_only_itself() {
+    let data_dir = TempDir::new().unwrap();
+    let store = FsExportRecordStore::new(data_dir.path());
+    store.save(&record("a1", ExportStatus::Done)).unwrap();
+    let damaged = data_dir.path().join("exports/jobs/b2.json");
+    std::fs::write(&damaged, "{ damaged").unwrap();
+
+    assert_eq!(store.load_all().unwrap(), [record("a1", ExportStatus::Done)]);
+    assert!(damaged.is_file());
 }

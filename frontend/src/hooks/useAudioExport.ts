@@ -4,7 +4,7 @@ import { hasErrorName, isAbortError, toAppError } from '../api/errors';
 import type { AppError } from '../api/errors';
 import { EXPORT_FORMATS, EXPORT_POLL_INTERVAL_MS, EXPORT_POLL_MAX_MS } from '../config/constants';
 import type { AudioExport, ExportFormat } from '../types/api';
-import type { DocumentId } from '../types/document';
+import type { DocumentId, ReadAloud } from '../types/document';
 import { isInProgress } from '../utils/exportStatus';
 import { pollDelay } from '../utils/poll';
 
@@ -12,14 +12,17 @@ export interface AudioExportState {
   /** The latest known job, or null before the first export in this session. */
   job: AudioExport | null;
   isStarting: boolean;
-  /** A request failed (list, start, poll or cancel). The job's own `failed` status is separate; engine failures go to onEngineUnavailable instead. */
+  /** A request failed (list, start, pause, resume or cancel). The job's own `failed` status is separate; engine failures go to onEngineUnavailable instead. */
   error: AppError | null;
   /** Set only when the job is done. */
   fileUrl: string | null;
   /** The format the next export will use (what will be submitted, so it lives here, not in the view). */
   format: ExportFormat;
   setFormat: (format: ExportFormat) => void;
-  start: (voiceId: string, readSkipped: boolean) => void;
+  start: (voiceId: string, readAloud: ReadAloud) => void;
+  pause: () => void;
+  /** Continues this job, whatever paused it, with the voice it was started with. */
+  resume: () => void;
   cancel: () => void;
 }
 
@@ -57,10 +60,10 @@ export const useAudioExport = (documentId: DocumentId, onEngineUnavailable: () =
     return () => controller.abort();
   }, [documentId, fail]);
 
-  const start = useCallback((voiceId: string, readSkipped: boolean) => {
+  const start = useCallback((voiceId: string, readAloud: ReadAloud) => {
     setIsStarting(true);
     setError(null);
-    api.startExport(documentId, { voiceId, format, readSkipped })
+    api.startExport(documentId, { voiceId, format, readAloud })
       .then(setJob)
       .catch(fail)
       .finally(() => setIsStarting(false));
@@ -90,15 +93,16 @@ export const useAudioExport = (documentId: DocumentId, onEngineUnavailable: () =
     };
   }, [jobId, inProgress, job, pollFailures]);
 
-  const cancel = useCallback(() => {
+  const change = useCallback((request: (exportId: string) => Promise<AudioExport>) => {
     if (jobId === null) return;
-    api.cancelExport(jobId)
-      .then(() => api.getExport(jobId))
-      .then(setJob)
-      .catch(fail);
+    setError(null);
+    request(jobId).then(setJob).catch(fail);
   }, [jobId, fail]);
+  const pause = useCallback(() => change((id) => api.pauseExport(id)), [change]);
+  const resume = useCallback(() => change((id) => api.resumeExport(id)), [change]);
+  const cancel = useCallback(() => change((id) => api.cancelExport(id).then(() => api.getExport(id))), [change]);
 
   const fileUrl = job?.status === 'done' ? api.exportFileUrl(job.id) : null;
 
-  return { job, isStarting, error, fileUrl, format, setFormat, start, cancel };
+  return { job, isStarting, error, fileUrl, format, setFormat, start, pause, resume, cancel };
 };

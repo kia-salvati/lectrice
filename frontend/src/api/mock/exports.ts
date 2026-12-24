@@ -1,5 +1,5 @@
 import type { AudioExport, ExportFormat, StartExportRequest } from '../../types/api';
-import type { CleanDocument } from '../../types/document';
+import type { CleanDocument, ReadAloud } from '../../types/document';
 import { buildPlaybackOrder } from '../../utils/playbackOrder';
 import { mockError } from './mockError';
 import { documents } from './library';
@@ -19,7 +19,7 @@ let nextJobNumber = 1;
 let fileUrl: string | null = null;
 
 /** Same rule as playback, from its single owner. */
-const countExportSentences = (document: CleanDocument, readSkipped: boolean): number => buildPlaybackOrder(document, readSkipped).sentenceIds.length;
+const countExportSentences = (document: CleanDocument, readAloud: ReadAloud): number => buildPlaybackOrder(document, readAloud).sentenceIds.length;
 
 const notFound = () => mockError('ExportNotFound', 'Export not found.', 404);
 
@@ -27,7 +27,7 @@ const notFound = () => mockError('ExportNotFound', 'Export not found.', 404);
 
 /** Progress is computed from the clock, so polling sees it advance over ~20 s. */
 const snapshot = (job: MockJob): AudioExport => {
-  if (job.info.status === 'cancelled' || job.info.status === 'failed' || job.info.status === 'done') return { ...job.info };
+  if (job.info.status === 'cancelled' || job.info.status === 'failed' || job.info.status === 'done' || job.info.status === 'paused') return { ...job.info };
   const elapsed = Date.now() - job.startedAt;
   if (elapsed < QUEUED_MS) return { ...job.info, status: 'queued', estimatedSecondsLeft: Math.round(EXPORT_DURATION_MS / 1000) };
   const share = Math.min(1, (elapsed - QUEUED_MS) / (EXPORT_DURATION_MS - QUEUED_MS));
@@ -46,12 +46,12 @@ export const startMockExport = (documentId: string, request: StartExportRequest)
   // Like the server: one active job per document + voice + format; starting it again returns that job.
   const active = [...jobs.values()].map(snapshot).find((info) => info.documentId === documentId && info.voiceId === request.voiceId && info.format === request.format && (info.status === 'queued' || info.status === 'running'));
   if (active) return active;
-  const sentencesTotal = countExportSentences(document, request.readSkipped);
+  const sentencesTotal = countExportSentences(document, request.readAloud);
   const id = `mock-export-${nextJobNumber++}`;
   const info: AudioExport = {
     id, documentId, voiceId: request.voiceId, format: request.format, speedPercent: 100, engineId: 'mock-engine', range: null, rangeLabel: null,
     title: document.title, status: 'queued', pausedBy: null, stage: 'parts', error: null, sentencesDone: 0, sentencesTotal, partsDone: 0, partsTotal: 1,
-    estimatedSecondsLeft: null, fileBytes: null, location: null, waitingForEngine: false,
+    estimatedSecondsLeft: null, fileBytes: null, location: null, waitingForEngine: false, waitingForOtherSpeech: false,
   };
   const job: MockJob = { startedAt: Date.now(), info };
   jobs.set(id, job);
@@ -67,11 +67,31 @@ export const getMockExport = (exportId: string): AudioExport => {
   return snapshot(job);
 };
 
+export const pauseMockExport = (exportId: string): AudioExport => {
+  const job = jobs.get(exportId);
+  if (!job) throw notFound();
+  const current = snapshot(job);
+  if (current.status === 'queued' || current.status === 'running') job.info = { ...current, status: 'paused', pausedBy: 'user', estimatedSecondsLeft: null };
+  return snapshot(job);
+};
+
+/** The clock is set so that the export goes on from the sentences it has. */
+export const resumeMockExport = (exportId: string): AudioExport => {
+  const job = jobs.get(exportId);
+  if (!job) throw notFound();
+  if (job.info.status === 'paused') {
+    const share = job.info.sentencesDone / Math.max(1, job.info.sentencesTotal);
+    job.startedAt = Date.now() - QUEUED_MS - share * (EXPORT_DURATION_MS - QUEUED_MS);
+    job.info = { ...job.info, status: 'running', pausedBy: null };
+  }
+  return snapshot(job);
+};
+
 export const cancelMockExport = (exportId: string): void => {
   const job = jobs.get(exportId);
   if (!job) throw notFound();
   const current = snapshot(job);
-  if (current.status === 'queued' || current.status === 'running') job.info = { ...current, status: 'cancelled', estimatedSecondsLeft: null };
+  if (current.status === 'queued' || current.status === 'running' || current.status === 'paused') job.info = { ...current, status: 'cancelled', estimatedSecondsLeft: null };
 };
 
 /** The mock "file" is a short WAV, created once. Fine for testing the download link. */

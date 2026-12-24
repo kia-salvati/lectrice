@@ -90,11 +90,12 @@ raised by registry name. Every call boundary is logged.
 
 **Speech worker:** one dedicated thread owns the engine and takes jobs from a **priority queue**:
 (1) the sentence the listener needs now, (2) read-ahead, (3) export. Requests for the same
-`AudioKey` that are already in flight are merged. Audio is always made at **1× speed**; the browser
+`AudioKey` that are already in flight are merged. There is one listener: read-ahead of a book or voice they left is
+dropped, and while they are paused (no sentence for 60 s) an export goes before the read-ahead. Audio is always made at **1× speed**; the browser
 applies the chosen speed (`playbackRate`, pitch preserved), so the cache stays valid at any speed.
 
-**Measured speed (2026-10-21, this laptop, CPU only, Ryzen 9 6900HX, `af_heart`, a Kubernetes Book
-page):** 8 threads → 41 s of speech in 9.3 s, i.e. **≈ 4.4× faster than real time** (4 threads:
+**Measured speed (2026-10-21, an 8-core laptop, CPU only, `af_heart`, one
+book page):** 8 threads → 41 s of speech in 9.3 s, i.e. **≈ 4.4× faster than real time** (4 threads:
 3.7×). Model load 1.2 s. Speaking rate ≈ 189 words/min (18 chars/s). So:
 
 | Job | CPU time |
@@ -146,18 +147,18 @@ deleting the sentences **farthest behind** the reading position first. A global 
 ```json
 {
   "id": "3f2a…(sha256 of the PDF bytes)",
-  "title": "Clean Architecture",
-  "sourceFileName": "Clean_Architecture_….pdf",
+  "title": "The Lamp Book",
+  "sourceFileName": "The_Lamp_Book.pdf",
   "pageCount": 429,
   "cleanerVersion": 1,
   "pages": [ { "index": 1, "label": "i" }, { "index": 25, "label": "1" } ],
   "toc": [
     { "id": 0, "title": "PART I Introduction", "level": 1, "sentenceId": 234, "pageIndex": 25 },
-    { "id": 1, "title": "Chapter 1 What Is Design and Architecture?", "level": 2, "sentenceId": 271, "pageIndex": 27 },
-    { "id": 2, "title": "The Goal?", "level": 3, "sentenceId": 298, "pageIndex": 28 }
+    { "id": 1, "title": "Chapter 1 What Is Light and Shadow?", "level": 2, "sentenceId": 271, "pageIndex": 27 },
+    { "id": 2, "title": "The Aim?", "level": 3, "sentenceId": 298, "pageIndex": 28 }
   ],
   "blocks": [
-    { "id": 0, "kind": "heading", "level": 1, "pageIndex": 25, "sentences": [ { "id": 0, "text": "What Is Design and Architecture?", "pageIndex": 25 } ] },
+    { "id": 0, "kind": "heading", "level": 1, "pageIndex": 25, "sentences": [ { "id": 0, "text": "What Is Light and Shadow?", "pageIndex": 25 } ] },
     { "id": 1, "kind": "paragraph", "pageIndex": 25, "sentences": [ { "id": 1, "text": "This chapter opens with a short story…", "pageIndex": 25 } ] },
     { "id": 2, "kind": "code", "pageIndex": 26, "spoken": false, "text": "public class Foo { … }" }
   ]
@@ -170,7 +171,7 @@ deleting the sentences **farthest behind** the reading position first. A global 
   **never spoken**. Headings are kept, shown and spoken.
 - Sentence ids are global and sequential. They are what the audio route, the highlight and the reading
   position use.
-- Block kinds v1: `heading`, `paragraph`, `listItem`, `note` (spoken), and `code`, `caption`,
+- Block kinds v1: `heading`, `paragraph`, `listItem`, `note` (a boxed tip, spoken), `footnote` (spoken only with "Read footnotes aloud"), and `code`, `caption`,
   `table` (**skipped by default**, user decisions 2026-10-21). They are shown on screen. Instead of
   reading them, playback says a short cue once per block: **"Code example."** for code and
   **"Table."** for tables; captions are skipped silently. Bibliography and copyright pages are shown
@@ -185,9 +186,9 @@ deleting the sentences **farthest behind** the reading position first. A global 
 - **"Read code & tables aloud" option (user request).** Skipped blocks still get split into sentences
   and stored (marked `spoken: false`), so a switch in the player's "more" menu can read them anyway
   with no re-processing. Detection is required in v1 anyway, to skip them: monospace font for code
-  (CA, DDS, K8s), smaller monospace for GoF, the caption regex, and table column shapes (from the
+  (book A, book B, book E), smaller monospace for book C, the caption regex, and table column shapes (from the
   survey's rules 9, 12 and 13). Better detection is phase 2.
-- Default text fixes from the survey: GoF's missing spaces ("Forexample") are left as they are in v1.
+- Default text fixes from the survey: book C's missing spaces ("Forexample") are left as they are in v1.
 - `cleanerVersion` is stored. Raising it makes the app re-clean old documents from their saved
   original PDFs.
 - **Table of contents (`toc`, added 2026-10-23, cleaner version 3).** A flat list in reading order:
@@ -200,7 +201,7 @@ deleting the sentences **farthest behind** the reading position first. A global 
   (bookmarks) when at least half of its entries are found as heading blocks (same words, ±1 page),
   else the heading blocks. Front matter (cover, title page, copyright, contents, "Tweet This
   Book!"), empty titles, entries whose page has no text (dropped TOC/index pages) and extra
-  entries that share a page with the entry before (LinkedIn's outline holds post sentences) are
+  entries that share a page with the entry before (book D's outline holds post sentences) are
   skipped; a title stops at a zero-width space and is cut at 120 chars. It is `[]` when a PDF has
   neither an outline nor headings. Documents saved before version 3 load with `toc: []` until
   they are re-cleaned.
@@ -210,7 +211,7 @@ deleting the sentences **farthest behind** the reading position first. A global 
 ```
 ~/.local/share/lectrice/                      (configurable: storage.data_dir)
   library/<docId>/original.pdf
-  library/<docId>/document.json               (§5)
+  library/<docId>/document.json               (§5; document.next.json while a new text is saved)
   library/<docId>/meta.json                   { addedAt, lastOpenedAt, lastSentenceId, cleanerVersion, removedAt? }
   audio/<docId>/c<cleanerVersion>/<engineId>/<voiceId>/<sentenceId>.wav   (under storage.cache_dir, v0.2)
   samples/<engineId>/<voiceId>.v<n>.wav                                   (under storage.cache_dir, v0.2)
@@ -228,6 +229,8 @@ deleting the sentences **farthest behind** the reading position first. A global 
 
 JSON uses camelCase. Errors always look like
 `{ "error": { "name": "PdfNoText", "code": 1005, "message": "This PDF has no selectable text." } }`.
+A new export that wouldn't fit on the drive is refused with `StorageFull` (507), whose error also has `neededBytes` and
+`freeBytes`.
 Dates are ISO 8601 strings in UTC (`"2026-10-21T18:04:00Z"`).
 
 | Method + path | Request | Success |
@@ -235,19 +238,25 @@ Dates are ISO 8601 strings in UTC (`"2026-10-21T18:04:00Z"`).
 | `GET /api/health` | | `200 { status: "ok", speechEngine: "ready" | "failed" }` |
 | `GET /api/voices` | | `200 { voices: [{ id: "af_heart", name: "Heart", language: "en-US" | "en-GB", gender: "female" | "male" }], defaultVoiceId: "af_heart" }` |
 | `POST /api/documents` | multipart, field `file` (PDF, max `upload.max_mb`) | `201 { document: DocumentSummary, alreadyInLibrary: false }`, or `200 { …, alreadyInLibrary: true }` |
+| `DELETE /api/requests/{requestId}` | | `204`: cancels the `POST /api/documents` or `GET /api/documents/{id}` that was sent with this `x-request-id`, once it has ended. That request answers `499 RequestCancelled` |
 | `GET /api/documents?limit=20&offset=0` | | `200 { items: [DocumentSummary], total, limit, offset }` |
+| `GET /api/documents/damaged` | | `200 { items: [{ id, title: string | null, sourceFileName: string | null }] }`: books that the list leaves out because their bookkeeping is damaged. Adding the PDF again repairs one |
 | `GET /api/documents/{id}` | | `200 Document` (§5, including `toc`) plus `lastSentenceId: number | null`, so "Continue" can resume |
+| `GET /api/documents/{id}/summary` | | `200 DocumentSummary` plus `isOutdated: boolean`: opening the book cleans it again first (not when the current cleaner has failed on its PDF) |
 | `PUT /api/documents/{id}/position` | `{ sentenceId }` | `204` |
-| `GET /api/documents/{id}/sentences/{sentenceId}/audio?voice=af_heart&rate=1.5&readSkipped=false` | | `200 audio/wav` (also triggers read-ahead, scaled by `rate`; `readSkipped` includes code/captions/tables in the read-ahead) |
-| `POST /api/documents/{id}/exports` | `{ voiceId, format: "mp3" | "m4b", readSkipped }` | `202 { export: AudioExport }` |
+| `GET /api/documents/{id}/sentences/{sentenceId}/audio?voice=af_heart&rate=1.5&readSkipped=false&readFootnotes=false` | | `200 audio/wav` (also triggers read-ahead, scaled by `rate`; `readSkipped` includes code/captions/tables in the read-ahead) |
+| `DELETE /api/documents/{id}/read-ahead` (v0.5) | | `204`, also when there is none: the reader left the book, and exports needn't wait for its next sentences |
+| `POST /api/documents/{id}/exports` | `{ voiceId, format: "mp3" | "m4b", readSkipped, readFootnotes }` | `202 { export: AudioExport }` |
 | `GET /api/documents/{id}/exports` | | `200 { items: [AudioExport] }`, newest first, so the reader can show a running or finished export after it's reopened |
 | `GET /api/exports/{exportId}` | | `200 { export: AudioExport }` |
 | `DELETE /api/exports/{exportId}` | | `204` (cancels) |
+| `POST /api/exports/{exportId}/pause` | | `200 { export: AudioExport }`: stops at the next sentence and keeps the finished parts; only a resume continues it |
+| `POST /api/exports/{exportId}/resume` | | `200 { export: AudioExport }`: continues a paused export, whatever paused it |
 | `GET /api/exports/{exportId}/file` | | `200` the audio file (download) |
 | `DELETE /api/documents/{id}` (v0.2) | | `204`: the book, its position and its audio are deleted at once (no undo on the web); its finished export files stay |
 | `GET /api/voices/{voiceId}/sample` (v0.2) | | `200 audio/wav`: the voice reading one fixed sentence, made once and then kept |
 
-`AudioExport = { id, documentId, voiceId, format, speedPercent, engineId, range: { fromSentence, toSentence } | null, rangeLabel | null, title, status: "queued" | "running" | "paused" | "done" | "failed" | "cancelled", pausedBy: "user" | "system" | "storageFull" | "engineSwitch" | null, stage: "parts" | "assemble", error | null, sentencesDone, sentencesTotal, partsDone, partsTotal, estimatedSecondsLeft | null, fileBytes | null, location: { kind: "appStorage", path } | { kind: "shared", uri } | null, waitingForEngine }`
+`AudioExport = { id, documentId, voiceId, format, speedPercent, engineId, range: { fromSentence, toSentence } | null, rangeLabel | null, title, status: "queued" | "running" | "paused" | "done" | "failed" | "cancelled", pausedBy: "user" | "system" | "storageFull" | "engineSwitch" | null, stage: "parts" | "assemble", error | null, sentencesDone, sentencesTotal, partsDone, partsTotal, estimatedSecondsLeft | null, fileBytes | null, location: { kind: "appStorage", path } | { kind: "shared", uri } | null, waitingForEngine, waitingForOtherSpeech }`
 (the web page only starts whole-book 1x exports; a `paused` one, e.g. after the disk filled up, continues when the
 same export is started again)
 
@@ -276,6 +285,7 @@ same export is started again)
 | `PdfTooComplex` | 1010 | 422 | yes | This PDF is too long or too complex to open. |
 | `DocumentNotFound` | 1101 | 404 | yes | Document not found. |
 | `SentenceNotFound` | 1102 | 404 | yes | Sentence not found. |
+| `DocumentDamaged` | 1106 | 409 | yes | This book's saved data is damaged. Add its PDF again to repair it. (`StorageFailed` is for a disk that fails) |
 | `VoiceUnknown` | 2001 | 400 | yes | Unknown voice. |
 | `SpeechEngineUnavailable` | 2002 | 503 | yes | The speech engine isn't available. |
 | `SpeechSynthesisFailed` | 2003 | 500 | no | Speech generation failed. |

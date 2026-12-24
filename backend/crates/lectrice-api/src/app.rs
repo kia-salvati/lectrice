@@ -13,6 +13,7 @@ use crate::context::REQUEST_ID_HEADER;
 use crate::guard::{self, LocalAccess};
 use crate::logging::request_span;
 use crate::routes;
+use crate::running::RunningRequests;
 use crate::state::AppState;
 
 const CORS_METHODS: [Method; 4] = [Method::GET, Method::POST, Method::PUT, Method::DELETE];
@@ -29,13 +30,21 @@ pub fn build_local_app(state: AppState, allowed_origin: HeaderValue, access: Loc
     assemble(state, allowed_origin, Some(access))
 }
 
+/// [`routes::cancel_routes`] for a shell that uses [`build_app`].
+pub fn build_cancel_app(running: RunningRequests, allowed_origin: HeaderValue) -> Router {
+    routes::cancel_routes(running).layer(cors(allowed_origin))
+}
+
+fn cors(allowed_origin: HeaderValue) -> CorsLayer {
+    CorsLayer::new().allow_origin(allowed_origin).allow_methods(CORS_METHODS).allow_headers([header::CONTENT_TYPE, HeaderName::from_static(REQUEST_ID_HEADER)])
+}
+
 fn assemble(state: AppState, allowed_origin: HeaderValue, access: Option<LocalAccess>) -> Router {
     let request_id_header = HeaderName::from_static(REQUEST_ID_HEADER);
     let trace =
         TraceLayer::new_for_http().make_span_with(request_span).on_response(DefaultOnResponse::new().level(Level::INFO).latency_unit(LatencyUnit::Millis));
-    let cors = CorsLayer::new().allow_origin(allowed_origin).allow_methods(CORS_METHODS).allow_headers([header::CONTENT_TYPE]);
 
-    let app = routes::routes().with_state(state).layer(cors);
+    let app = routes::routes().with_state(state).layer(cors(allowed_origin));
     // Outside CORS (a refused preflight gets no CORS answer), inside the request id and the request log.
     let app = match access {
         Some(access) => app.layer(middleware::from_fn_with_state(Arc::new(access), guard::enforce)),

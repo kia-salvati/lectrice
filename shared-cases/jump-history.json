@@ -1,0 +1,30 @@
+{
+  "about": "Back after a jump. Numbers are places in playing order. Events: jump to a place, step by n (never a jump), play n sentences to their end, hear so many ms of sound, back. `offers`: the last event brings the Back button.",
+  "farJump": 5,
+  "settleSentences": 3,
+  "settleMs": 30000,
+  "offerMs": 10000,
+  "cases": [
+    { "name": "nothing happened", "start": 100, "events": [], "at": 100, "backTo": null, "offers": false },
+    { "name": "a jump of five is a short way", "start": 100, "events": [{ "jump": 105 }], "at": 105, "backTo": null, "offers": false },
+    { "name": "a jump of six", "start": 100, "events": [{ "jump": 106 }], "at": 106, "backTo": 100, "offers": true },
+    { "name": "a jump towards the front", "start": 100, "events": [{ "jump": 3 }], "at": 3, "backTo": 100, "offers": true },
+    { "name": "steps never bring the button", "start": 100, "events": [{ "step": 1 }, { "step": 1 }, { "step": 1 }, { "step": 1 }, { "step": 1 }, { "step": 1 }], "at": 106, "backTo": null, "offers": false },
+    { "name": "several jumps lead back to where the listening was", "start": 100, "events": [{ "jump": 200 }, { "jump": 300 }, { "jump": 400 }], "at": 400, "backTo": 100, "offers": true },
+    { "name": "back is where the listening was, so nothing is offered there", "start": 100, "events": [{ "jump": 200 }, { "back": true }], "at": 100, "backTo": null, "offers": false },
+    { "name": "back twice does no more than once", "start": 100, "events": [{ "jump": 200 }, { "back": true }, { "back": true }], "at": 100, "backTo": null, "offers": false },
+    { "name": "after back, the next jump leads back there and not to the place jumped to before", "start": 100, "events": [{ "jump": 200 }, { "back": true }, { "jump": 300 }], "at": 300, "backTo": 100, "offers": true },
+    { "name": "after back and a little listening, the next jump leads back to that", "start": 100, "events": [{ "jump": 200 }, { "back": true }, { "play": 2 }, { "hear": 12000 }, { "jump": 300 }], "at": 300, "backTo": 102, "offers": true },
+    { "name": "a jump after back starts settling anew", "start": 100, "events": [{ "jump": 200 }, { "hear": 20000 }, { "back": true }, { "hear": 5000 }, { "jump": 300 }, { "hear": 20000 }], "at": 300, "backTo": 100, "offers": false },
+    { "name": "back with nothing to go back to", "start": 100, "events": [{ "back": true }], "at": 100, "backTo": null, "offers": false },
+    { "name": "two sentences heard are not settled", "start": 100, "events": [{ "jump": 200 }, { "play": 2 }, { "jump": 300 }], "at": 300, "backTo": 100, "offers": true },
+    { "name": "three sentences heard are", "start": 100, "events": [{ "jump": 200 }, { "play": 3 }], "at": 203, "backTo": null, "offers": false },
+    { "name": "after settling, the next jump leads back there", "start": 100, "events": [{ "jump": 200 }, { "play": 3 }, { "jump": 300 }], "at": 300, "backTo": 203, "offers": true },
+    { "name": "under half a minute is not settled", "start": 100, "events": [{ "jump": 200 }, { "hear": 29999 }, { "jump": 300 }], "at": 300, "backTo": 100, "offers": true },
+    { "name": "half a minute is", "start": 100, "events": [{ "jump": 200 }, { "hear": 30000 }, { "jump": 300 }], "at": 300, "backTo": 200, "offers": true },
+    { "name": "each jump starts settling anew", "start": 100, "events": [{ "jump": 200 }, { "play": 2 }, { "hear": 20000 }, { "jump": 300 }, { "play": 2 }, { "hear": 20000 }], "at": 302, "backTo": 100, "offers": false },
+    { "name": "steps are not listening", "start": 100, "events": [{ "jump": 200 }, { "step": 1 }, { "step": 1 }, { "step": 1 }, { "step": 1 }], "at": 204, "backTo": 100, "offers": false },
+    { "name": "a jump that lands beside the target forgets it", "start": 100, "events": [{ "jump": 200 }, { "jump": 104 }], "at": 104, "backTo": null, "offers": false },
+    { "name": "getting near by yourself forgets it", "start": 100, "events": [{ "jump": 107 }, { "step": -1 }, { "step": -1 }], "at": 105, "backTo": null, "offers": false }
+  ]
+}

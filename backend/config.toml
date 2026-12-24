@@ -20,6 +20,10 @@ max_mb = 200
 
 [pdf]
 pdfium_library = "vendor/pdfium/lib/libpdfium.so"
+# "worker": PDFs are read in a separate program with memory and time limits, so a hostile PDF can't take the server
+# down. "in-process": in the server itself. The worker is lectrice-pdf-worker next to the server program unless set:
+# worker = "target/release/lectrice-pdf-worker"
+reader = "worker"
 
 [export]
 # The ffmpeg program: a name looked up on PATH, or a path. Without it, export reports ExporterUnavailable.

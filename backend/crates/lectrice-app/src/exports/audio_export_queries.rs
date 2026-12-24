@@ -294,6 +294,15 @@ impl GetAudioExportFile {
     }
 }
 
+impl GetAudioExportFile {
+    /// For records saved before v0.2, which don't have the title.
+    fn book_title(&self, id: &DocumentId) -> AppResult<String> {
+        let summary = self.reader.find_summary(id)?;
+        info!(service = Self::NAME, doc_id = %id, found = summary.is_some(), "document summary loaded");
+        summary.map(|summary| summary.title).ok_or_else(|| AppError::new(ErrorName::DocumentNotFound))
+    }
+}
+
 impl UseCase for GetAudioExportFile {
     const NAME: &'static str = "GetAudioExportFile";
     type Args = ExportId;
@@ -310,13 +319,8 @@ impl UseCase for GetAudioExportFile {
             }
             (status, _) => return Err(AppError::new(ErrorName::ExportNotReady).with_detail(format!("export {id} is {status:?}"))),
         };
-        let summary = self.reader.find_summary(&export.document_id)?;
-        info!(service = Self::NAME, doc_id = %export.document_id, found = summary.is_some(), "document summary loaded");
-        let title = match summary {
-            Some(summary) => summary.title,
-            None if !export.title.is_empty() => export.title.clone(),
-            None => return Err(AppError::new(ErrorName::DocumentNotFound)),
-        };
+        // The name that is inside the file, also when the book has another one by now.
+        let title = if export.title.is_empty() { self.book_title(&export.document_id)? } else { export.title.clone() };
         Ok(ExportDownload { path, format: export.format, title, voice_name: voice_name(self.engine.as_ref(), &export.voice_id) })
     }
 }

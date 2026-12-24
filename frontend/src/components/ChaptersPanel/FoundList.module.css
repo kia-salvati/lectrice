@@ -1,0 +1,8 @@
+.row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 .4rem; align-items: start; padding: .1rem .4rem .1rem .55rem; }
+.here::before { content: ""; position: absolute; left: 0; top: .3rem; bottom: .3rem; width: 3px; border-radius: 2px; background: var(--accent); }
+.text { min-width: 0; padding: .3rem .25rem; border: 0; border-radius: 4px; background: none; text-align: left; line-height: 1.35; overflow-wrap: anywhere; cursor: pointer; }
+.text:hover { background: var(--row-hover); }
+.page { padding-top: .35rem; color: var(--fg2); font-size: .8rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* The answer to the last words, while the new ones are looked for. */
+.old { opacity: .6; }
+.more { margin: .5rem .55rem; }

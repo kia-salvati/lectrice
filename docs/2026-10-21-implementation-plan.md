@@ -2,7 +2,7 @@
 
 Built from `docs/2026-10-21-design-spec.md` (decisions approved by the user on 2026-10-21) and
 `research/2026-10-21-pdf-survey.md`. Each step lists its files, tests, and "done when". Rules:
-`rules/BACKEND_RULES.md` and `rules/CLAUDE_FRONTEND_RULES.md` (minus the FSG parts, see CLAUDE.md).
+`rules/BACKEND_RULES.md` and `rules/CLAUDE_FRONTEND_RULES.md` (only the parts that fit a project without a database).
 No git commits until the user asks.
 
 **Who does what:** Opus agents build the backend steps, and the main agent reviews every diff against
@@ -38,7 +38,7 @@ F (frontend on mocks) runs alongside the B steps.
 ## B2. PDF → cleaned document
 - infra: `PdfiumTextSource`: per-char data → `TextRun { pdf_page, text, font_name, font_size, bbox }`,
   page labels, outline. Check survey UNVERIFIED items 9 and 10 first (scaled font size, hyphen marker)
-  with a tiny test on K8s p9.
+  with a tiny test on book E p9.
 - domain (pure): the survey's 20-rule pipeline (§4) as small separate functions: profile, lines,
   header/footer bands, page labels, TOC/index/bibliography/copyright pages, footnotes and markers,
   code, captions, tables, notes, lists, headings (outline-matched), paragraphs (including across
@@ -102,4 +102,4 @@ F (frontend on mocks) runs alongside the B steps.
 
 ## Later (not v1)
 GPU (CUDA archive), better code/table detection, OCR for image-only pages, mobile (`lectrice-ffi`),
-splitting GoF's missing spaces, two-column papers in the fixtures.
+splitting book C's missing spaces, two-column papers in the fixtures.

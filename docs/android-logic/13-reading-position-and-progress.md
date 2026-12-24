@@ -28,7 +28,7 @@ honest progress (percent read, time left) in the Library, the player and the Lis
 
 | Event | Save |
 |---|---|
-| The current sentence changes while playing | at most once every **5 s** (trailing debounce: the last id in the window is saved) |
+| The current sentence changes while playing | as soon as the sentence starts, at most once every **1 s** (then the last id is saved), never the same id twice (changed 2026-12-20: with 5 s a kill could restart one sentence early) |
 | Tap-to-jump, chapter / section / slider jump while paused | at once |
 | Pause, stop, sleep-timer stop, audio-focus loss | at once |
 | App goes to the background (`ON_STOP`) | at once (flush the pending debounce) |
@@ -37,7 +37,7 @@ honest progress (percent read, time left) in the Library, the player and the Lis
 
 - The core writes atomically (temp + rename), so a crash never corrupts `meta.json`.
 - A failed save (`StorageFull`, `StorageFailed`) is logged and retried at the next event; never shown.
-- At most 5 s of listening can be lost if the process is killed while playing (accepted).
+- At most 1 s of skipping can be lost if the process is killed while playing.
 
 ### 3.3 Progress numbers (README §4.7)
 
@@ -92,7 +92,7 @@ The book's voice and speed are remembered per book (file 16), so "time left" use
 - **The same book opened again after "already in library":** resumes (L6 snackbar).
 - **Clock changes** (time zones): `lastOpenedAt` comes from the core clock (UTC); ordering stays correct.
 - **Rapid jumps** (slider scrubbing): only the release jumps; one save.
-- **Kill during the 5 s debounce:** the previous saved id stays (≤ 5 s lost).
+- **Kill within 1 s of the last save:** the previous saved id stays.
 - **A position past the end** (corrupt file): the core filters it (`< sentenceCount`).
 
 ## 6. Where it lives
@@ -113,13 +113,13 @@ Core `library/<docId>/meta.json`: `{ addedAt, lastOpenedAt, lastSentenceId }`. D
 | Decision | By | When |
 |---|---|---|
 | Save the reading position; recent documents show progress + Continue | user | 2026-10-21 |
-| Debounce 5 s while playing, save at once on pause/stop/background | spec §7.2 (proposed there, kept) | 2026-10-23 |
+| Save when a sentence starts, at most once a second while playing (was: every 5 s until 2026-12-20), save at once on pause/stop/background | spec §7.2 (proposed there, kept) | 2026-10-23 |
 | Opening a book doesn't move its place | Opus | 2026-10-24 |
 | Finished = ended after the last sentence; play restarts | Opus (web behaviour) | 2026-10-24 |
 
 ## 9. Done when
 
-- [ ] Play 30 s, kill the app (`adb shell am kill`): reopening resumes within 5 s of where it stopped.
+- [ ] Play 30 s, kill the app (`adb shell am kill`): reopening resumes at the sentence that was playing.
 - [ ] Pause, tap a sentence, background the app, kill it: reopening is at the tapped sentence.
 - [ ] Library percentages match `percentRead` (JVM tests on invented numbers).
 - [ ] A finished book shows "Finished · listen again" and play starts at the top.

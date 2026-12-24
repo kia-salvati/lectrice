@@ -41,24 +41,24 @@ CDP scripts in the session scratchpad (`/tmp/claude-1000/-home-kia-Desktop-learn
 
 | Item | Result |
 |---|---|
-| Import DDS through the file input | OK: 201, reader in 0.44 s; 2104 sentence spans, 932 blocks, 99 code/table boxes |
-| Import LinkedIn Posts 2024 | OK: 201, reader in 1.5 s; 3694 spans, 2616 blocks |
-| Page markers | OK, both books: the markers in the DOM are exactly the page changes in the document JSON (DDS 140, LinkedIn 361), labels match `pages` ("p. Cover", "p. i" … "p. 1" on PDF page 15). LinkedIn has no labels, so PDF numbers are shown |
+| Import book B through the file input | OK: 201, reader in 0.44 s; 2104 sentence spans, 932 blocks, 99 code/table boxes |
+| Import book D | OK: 201, reader in 1.5 s; 3694 spans, 2616 blocks |
+| Page markers | OK, both books: the markers in the DOM are exactly the page changes in the document JSON (book B 140, book D 361), labels match `pages` ("p. Cover", "p. i" … "p. 1" on PDF page 15). book D has no labels, so PDF numbers are shown |
 | Play makes audio requests with `voice`, `rate`, `readSkipped` | OK: `…/sentences/3/audio?voice=af_heart&rate=1&readSkipped=false` → 200 `audio/wav` |
 | Audio really plays | OK: the highlight moves on each `ended` event, 0→1→2→3→4→30→31 |
-| Silent sentences skipped | OK: DDS 5–29 (ISBN/copyright, `speechText: ""`) never requested, playback jumps 4 → 30 |
+| Silent sentences skipped | OK: book B 5–29 (ISBN/copyright, `speechText: ""`) never requested, playback jumps 4 → 30 |
 | Prefetch | OK: each step requests the current sentence + the next 2 |
 | 2× | OK: every later request has `rate=2`; status shows "· 2×", time left halves |
 | Jump (click sentence 500) | OK: playing after 2.4 s (uncached, at 2×); 501, 502 prefetched |
 | Position saved | OK: `PUT …/position` 204 after 1.5 s; server list `lastSentenceId` updated. Opening a book no longer saves |
-| Continue from the library | OK: DDS row "Continue · 15%" → reader at sentence 356, scrolled into view, first request is 356 |
-| Recent documents | OK: both books, newest first ("Linkedin Posts 2024 · Start", "Designing Distributed Systems · Continue · 15%") |
+| Continue from the library | OK: book B row "Continue · 15%" → reader at sentence 356, scrolled into view, first request is 356 |
+| Recent documents | OK: both books, newest first ("book D · Start", "book B · Continue · 15%") |
 | Code cue | OK: clicking the code box (block 150) plays its cue 355 ("Code example.", 47 KB ≈ 1 s), box gets the active style, then 356 |
 | "Read code & tables aloud" | OK: with the switch on, the same block plays its own line 354 with `readSkipped=true` |
 | MP3 export: start, progress | OK: POST 202, progress bar + "71 of 150 sentences · under a minute left" |
 | Duplicate start | OK: a second POST while running → 202 with the same job id |
 | Cancel | OK: DELETE 204 → "Export cancelled." + "Export whole book" |
-| Finished export + download | OK: done after 174 s (150 sentences); link `download="Designing Distributed Systems (Heart).mp3"`; server `Content-Type: audio/mpeg`, `Content-Disposition` same name; Chrome saved `Designing Distributed Systems (Heart).mp3` (5.7 MB) |
+| Finished export + download | OK: done after 174 s (150 sentences); link `download="<title> (Heart).mp3"`; server `Content-Type: audio/mpeg`, `Content-Disposition` same name; Chrome saved it under that name (5.7 MB) |
 | Engine down (`LECTRICE_SPEECH_MODEL_DIR` bad) | OK: health `failed`, banner "Speech engine failed to load…", Play disabled, export panel disabled with the 503 message |
 | Console errors | None in normal use. With the engine down: the expected 503 lines plus "Voice list failed" / "Prefetch failed" logs |
 
@@ -67,7 +67,7 @@ right after the fetch resolved 204. It happens through the proxy and directly ag
 each one. The other "canceled" entries are React StrictMode's double effects in dev, and polls aborted on purpose.
 
 ## For the backend agent
-1. **Low: the export time estimate is too low early on.** At 71/150 DDS showed "under a minute left", but the
+1. **Low: the export time estimate is too low early on.** At 71/150 book B showed "under a minute left", but the
    rest took longer (the full 150 took 174 s). The first sentences were cached or silent, so chars/elapsed is too fast.
    You could leave cached and silent sentences out of the rate, or measure the rate only on synthesized ones.
 2. Jumps wait behind abandoned `Now` jobs (review M1). I saw 2.4 s for one jump at 2×. Fast repeated jumps were not

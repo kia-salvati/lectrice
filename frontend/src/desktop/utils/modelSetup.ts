@@ -34,5 +34,12 @@ export const smallerThatFits = (status: ModelStatus, failedBundle: ModelBundle |
   return installNeedsBytes(smaller) <= status.freeBytes ? smaller : null;
 };
 
-/** A transfer blocks a second one, so "Import from file…" waits for it. */
-export const isTransferBusy = (status: ModelStatus): boolean => status.transfer.kind !== 'none' && status.transfer.kind !== 'failed';
+/** The setup page offers a way back to the library, except where its own buttons do ("Not now, just read", "Go to library"). */
+export const setupNeedsWayBack = (status: ModelStatus): boolean => {
+  if (status.transfer.kind !== 'none') return true;
+  const phase = installPhase(status);
+  return phase === 'engineLoading' || phase === 'engineFailed';
+};
+
+/** A transfer blocks a second one, so "Import from file…" waits for it. A refused or unneeded import blocks nothing. */
+export const isTransferBusy = (status: ModelStatus): boolean => !['none', 'failed', 'alreadyInstalled'].includes(status.transfer.kind);

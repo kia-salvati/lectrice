@@ -47,6 +47,74 @@ impl fmt::Display for DocumentId {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ImageFormat {
+    Png,
+    Jpeg,
+}
+
+impl ImageFormat {
+    const ALL: [Self; 2] = [Self::Png, Self::Jpeg];
+
+    const fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+        }
+    }
+
+    pub const fn mime_type(self) -> &'static str {
+        match self {
+            Self::Png => "image/png",
+            Self::Jpeg => "image/jpeg",
+        }
+    }
+}
+
+/// A figure's file name: the first half of the SHA-256 of its bytes, plus the extension. Parsing rejects anything else,
+/// so an id is always safe to use as a file name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ImageId(String);
+
+impl ImageId {
+    const HASH_BYTES: usize = 16;
+
+    pub fn from_digest(sha256: &[u8], format: ImageFormat) -> Self {
+        let hash: String = sha256.iter().take(Self::HASH_BYTES).map(|byte| format!("{byte:02x}")).collect();
+        Self(format!("{hash}.{}", format.extension()))
+    }
+
+    pub fn parse(value: &str) -> Result<Self, AppError> {
+        let is_hash = |hash: &str| hash.len() == Self::HASH_BYTES * 2 && hash.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+        let known =
+            value.split_once('.').is_some_and(|(hash, extension)| is_hash(hash) && ImageFormat::ALL.iter().any(|format| format.extension() == extension));
+        if known { Ok(Self(value.to_string())) } else { Err(AppError::new(ErrorName::ImageNotFound).with_detail("not an image id")) }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn format(&self) -> ImageFormat {
+        if self.0.ends_with(ImageFormat::Jpeg.extension()) { ImageFormat::Jpeg } else { ImageFormat::Png }
+    }
+}
+
+impl TryFrom<String> for ImageId {
+    type Error = AppError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(&value)
+    }
+}
+
+impl From<ImageId> for String {
+    fn from(id: ImageId) -> Self {
+        id.0
+    }
+}
+
 /// Global, sequential within one document. Used by the audio route, the highlight and the reading position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -118,6 +186,17 @@ mod tests {
         for bad in ["../etc/passwd", "abc", ""] {
             let error = DocumentId::parse(bad).unwrap_err();
             assert_eq!(error.primary(), ErrorName::DocumentNotFound);
+        }
+    }
+
+    #[test]
+    fn image_ids_are_plain_file_names() {
+        let id = ImageId::from_digest(&[0xAB; 32], ImageFormat::Jpeg);
+        assert_eq!(id.as_str(), format!("{}.jpg", "ab".repeat(16)));
+        assert_eq!((ImageId::parse(id.as_str()).unwrap(), id.format()), (id.clone(), ImageFormat::Jpeg));
+        let hash = "0".repeat(32);
+        for bad in ["", "../x.png", &format!("{hash}.gif"), &format!("{hash}.png/.."), &format!("{}.png", "A".repeat(32)), &hash] {
+            assert!(ImageId::parse(bad).is_err(), "{bad}");
         }
     }
 }

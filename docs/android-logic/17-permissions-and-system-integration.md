@@ -107,12 +107,12 @@ permission either (verified in the AOSP source, file 20 §3.1).
 
 ### 3.7 Backup and data extraction
 
-- `dataExtractionRules` / `fullBackupContent`: include **only** the DataStore settings file. Exclude `filesDir/models/`,
-  `filesDir/lectrice/` (library, exports, parts) and `cacheDir` (audio cache, samples, covers, import temp; Auto Backup
-  skips `cacheDir` anyway).
-- Reason: the library can be hundreds of MB (Android's cloud backup quota is 25 MB per app), the model is downloadable, and
-  the cache is regenerable. A restored phone keeps the settings and needs the model download again; books must be opened
-  again (positions are lost with the library; accepted for v1).
+Changed 2026-12-23 (user; quality-of-life spec §14, "New phone"):
+- `allowBackup="false"`: no cloud backup of anything. (With it on, Google's nightly backup also ended playback: `H5.md` in the Android repo.)
+- From Android 12 on, a transfer from phone to phone ignores that switch. `dataExtractionRules` let it take one folder, `files/new-phone/`,
+  with one small file in the format of a backup made by hand: settings, places, bookmarks and titles. Never PDFs, texts, audio, models,
+  exports, logs, pairing keys or preferences files. `fullBackupContent` names the same folder; on Android 10 and 11 the switch ends transfers, too.
+- `PhoneTransfer` writes that file while nobody reads or listens, after a change, and restores the old phone's file at the first start.
 
 ### 3.8 Edge-to-edge and system bars
 
@@ -132,7 +132,7 @@ themes and light on dark/black themes; the gesture bar is transparent.
 - **The user revokes notifications later:** progress is still visible in the app; playback still works.
 - **"Don't keep activities" developer option:** the navigator restores from saved state (file 12 §3.6).
 - **Work profile / second user:** separate app data; nothing special.
-- **Restored from backup on a new phone:** settings only; S1 shows again (no model installed), with the user's theme.
+- **A new phone, after Android's transfer:** settings are back, S1 shows (no model installed), and the empty library says how many books wait for their PDF.
 
 ## 6. Where it lives
 
@@ -151,7 +151,7 @@ DataStore: `notificationAsked`. Backup rules as §3.7.
 | Ask at the first of download / export / first play, not only at first play | Opus (changes spec §7.1) | 2026-10-24 |
 | No storage permission (SAF + MediaStore) | spec §9 | 2026-10-23 |
 | Battery page link, no direct exemption request | spec §8.3 | 2026-10-23 |
-| Back up settings only | Opus (spec §6.3 already excluded model and cache) | 2026-10-24 |
+| ~~Back up settings only~~ No cloud backup; from phone to phone settings, places, bookmarks and titles | user | 2026-12-23 |
 | `manageSpaceActivity` → our Storage screen; caches in `cacheDir` | user (storage visible in Settings) + Opus | 2026-10-24 |
 
 ## 9. Done when

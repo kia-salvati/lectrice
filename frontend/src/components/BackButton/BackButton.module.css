@@ -1,0 +1,13 @@
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .35rem .85rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg2);
+  font-size: .875rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.back svg { flex: none; color: var(--accent); }

@@ -1,6 +1,6 @@
 # LiteRT Kokoro on the laptop: does it run, how it sounds, skipped words, licenses
 
-2026-10-25, Linux laptop only (Ryzen 9 6900HX, 16 threads; Radeon 680M integrated GPU). The phones weren't touched.
+2026-10-25, Linux laptop only (8 cores, 16 threads; its integrated GPU). The phones weren't touched.
 Counts only: no book text appears here or in any file written for this test.
 
 ## Short answer
@@ -11,7 +11,7 @@ Counts only: no book text appears here or in any file written for this test.
 | Speed on the CPU, 4 threads | **LiteRT RTF 0.48, sherpa 1.13.8 (fp32) RTF 0.30.** On this laptop's CPU, LiteRT is about 1.6× **slower** than what we ship. |
 | Speed on the laptop's GPU | LiteRT on the Radeon 680M (Vulkan, through WebGPU): **RTF 0.11**, about 2.7× faster than our CPU path. A bonus finding for the desktop app. |
 | Skipped words (S6 rule: ≤ 0.1 % average, ≤ 0.25 % worst book) | **Pass.** 22 of 297,933 words (0.007 %); worst book 0.029 %. sherpa 2.0 failed this at 2.54 %. |
-| But… | LiteRT never drops a word it doesn't know: it **guesses** it from the spelling. That happens to **2.7 %** of words (5.1 % in GoF). Whether the guesses sound OK is for the ear test. |
+| But… | LiteRT never drops a word it doesn't know: it **guesses** it from the spelling. That happens to **2.7 %** of words (5.1 % in book C). Whether the guesses sound OK is for the ear test. |
 | Licenses | Model, runtime and everything built from source: Apache-2.0 / BSD / MIT / similar. **No GPL anywhere** (no espeak-ng). The only open point: the prebuilt Android GPU `.so` files have no license or source stated. |
 
 ## Listen (ear test)
@@ -20,9 +20,9 @@ Same 10 invented sentences (`sentences.txt`), voice `af_heart`. Three files per 
 and LiteRT on the laptop GPU (to hear whether the GPU's fp16 math adds noise).
 
 ```sh
-xdg-open ~/Desktop/learning/lectrice/research/2026-10-25-litert-ear-test/s01-sherpa1.13.8.wav
-xdg-open ~/Desktop/learning/lectrice/research/2026-10-25-litert-ear-test/s01-litert.wav
-xdg-open ~/Desktop/learning/lectrice/research/2026-10-25-litert-ear-test/s01-litert-gpu.wav
+xdg-open research/2026-10-25-litert-ear-test/s01-sherpa1.13.8.wav
+xdg-open research/2026-10-25-litert-ear-test/s01-litert.wav
+xdg-open research/2026-10-25-litert-ear-test/s01-litert-gpu.wav
 ```
 
 Replace `s01` with `s02` … `s10` for the others. Worth listening to on purpose (front-end guesses, see below):
@@ -81,11 +81,11 @@ silently dropped. So a *skip* is a ❓; a *guess* is a letter-to-sound fallback.
 
 | Book | Words | Skipped | Skipped % | Guessed by spelling rules | Guessed % | Symbol-only tokens dropped (not words) |
 |---|---:|---:|---:|---:|---:|---:|
-| Clean Architecture | 75,232 | 3 | 0.004 % | 535 | 0.71 % | 36 |
-| Designing Distributed Systems | 37,165 | 0 | 0 % | 443 | 1.19 % | 29 |
-| GoF Design Patterns | 85,738 | 0 | 0 % | 4,357 | 5.08 % | 12 |
-| LinkedIn Posts 2024 | 37,689 | 11 | 0.029 % | 581 | 1.54 % | 393 |
-| The Kubernetes Book | 62,109 | 8 | 0.013 % | 2,171 | 3.50 % | 42 |
+| book A | 75,232 | 3 | 0.004 % | 535 | 0.71 % | 36 |
+| book B | 37,165 | 0 | 0 % | 443 | 1.19 % | 29 |
+| book C | 85,738 | 0 | 0 % | 4,357 | 5.08 % | 12 |
+| book D | 37,689 | 11 | 0.029 % | 581 | 1.54 % | 393 |
+| book E | 62,109 | 8 | 0.013 % | 2,171 | 3.50 % | 42 |
 | **All books (pooled)** | 297,933 | **22** | **0.007 %** | 8,087 | **2.71 %** | 512 |
 | Average of the 5 book shares | | | 0.009 % | | 2.40 % | |
 | **Worst book** | | | **0.029 %** | | 5.08 % | |
@@ -94,10 +94,10 @@ silently dropped. So a *skip* is a ❓; a *guess* is a letter-to-sound fallback.
 - **The 22 skipped words** are all numbers glued to symbols: keycap-digit emoji (6), `~5`-style (4), exponents like
   `1^-9` (3), IP address with port (3), clock-like `1:2:3` / `1:2` (2), and one each of `2×3`, `5~6`, `1/2.`, `*5`.
   A small text rule in the adapter could fix most of them.
-- **Symbol-only tokens** (a lone `-` used as a bullet: 371 of them, mostly in the LinkedIn book; `.`, `•`, `>`, `×`, `/`)
+- **Symbol-only tokens** (a lone `-` used as a bullet: 371 of them, mostly in book D; `.`, `•`, `>`, `×`, `/`)
   also get the ❓ mark and are dropped. They aren't words, and silence is right for them, as with both sherpa versions.
 - **Guessed words**, sorted the same way as the sherpa check (all-caps / with digits / camelCase / attached punctuation
-  / other): 6 / 136 / 550 / 461 / 6,935. Almost all are names, product and tool names and, in GoF, words run together
+  / other): 6 / 136 / 550 / 461 / 6,935. Almost all are names, product and tool names and, in book C, words run together
   by the PDF's missing spaces. These are the same words sherpa 2.0 dropped (its leftover was 2.54 %), because the
   lexicon is the same. LiteRT guesses them instead of dropping them.
 - **How good the guesses are** isn't measurable from counts. From the invented sentences: "DevOps" is fine,
@@ -176,4 +176,4 @@ No personal data went into any request header (plain `curl`/Bazel; the LFS reque
 - `litert_compare` (scratch Rust tool from the earlier agent): `ear` makes the sherpa clips and timings, `dump` pipes a
   book's spoken sentences to stdout. Binary: `backend/target/release/litert_compare`.
 - Book loop used for the counts (prints counts only):
-  `for b in ~/Desktop/*.pdf; do printf '\x1d%s\n' N; litert_compare dump <libpdfium.so> "$b"; done | oov_count --model_path=<model>`.
+  `for b in <books>/*.pdf; do printf '\x1d%s\n' N; litert_compare dump <libpdfium.so> "$b"; done | oov_count --model_path=<model>`.

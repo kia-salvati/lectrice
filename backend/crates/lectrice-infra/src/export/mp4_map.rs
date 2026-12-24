@@ -222,6 +222,8 @@ fn storage(error: std::io::Error) -> AppError {
 
 #[cfg(test)]
 mod tests {
+    use lectrice_domain::ReadAloud;
+
     use super::*;
     use lectrice_domain::{DocumentId, SentenceId, SentenceMark, audiobook::MAP_FORMAT};
 
@@ -261,7 +263,7 @@ mod tests {
             engine_id: "kokoro-test".into(),
             voice_id: "af_heart".into(),
             speed_percent: 100,
-            read_skipped: false,
+            read_aloud: ReadAloud::default(),
             range: None,
             sample_rate: 24_000,
             duration_ms: 2_500,

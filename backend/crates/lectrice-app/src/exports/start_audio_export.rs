@@ -1,13 +1,15 @@
 use std::sync::Arc;
 
 use lectrice_domain::{
-    AppError, AppResult, AudioExport, AudioExporter, DocumentId, DocumentReader, ErrorName, ExportFormat, ExportRange, ExportSpeed, SpeechEngine, TimeStretch,
-    VoiceId,
+    AppError, AppResult, AudioExport, AudioExporter, DocumentId, DocumentReader, ErrorName, ExportFormat, ExportRange, ExportSpeed, ReadAloud, SpeechEngine,
+    TimeStretch, VoiceId,
 };
-use tracing::info;
+use tracing::{info, warn};
 
+use super::carry_over::exported_text;
 use super::jobs::{ExportJobs, ExportSettings, NewExport};
 use super::plan::{PlanOptions, check_range, export_plan};
+use crate::speech::chars_to_ms;
 use crate::{RequestContext, UseCase};
 
 #[derive(Debug, Clone)]
@@ -16,7 +18,7 @@ pub struct StartAudioExportArgs {
     pub voice_id: VoiceId,
     pub format: ExportFormat,
     /// Read code, tables and captions instead of their cues, like the player's "Read code & tables aloud".
-    pub read_skipped: bool,
+    pub read_aloud: ReadAloud,
     /// Baked into the file.
     pub speed: ExportSpeed,
     /// The model bundle to make it with; `None` is the loaded one. Another one's job waits until that one is loaded.
@@ -28,7 +30,8 @@ pub struct StartAudioExportArgs {
 }
 
 /// Queues an export (spec §4a), or continues a paused one for the same file. Refused up front when the voice, the
-/// document, the range, the speed or the exporter can't be used.
+/// document, the range, the speed or the exporter can't be used, or (`StorageFull`) when a new one wouldn't fit on the
+/// drive. One that continues isn't measured: it keeps its parts and pauses again if the drive is still full.
 pub struct StartAudioExport {
     jobs: Arc<ExportJobs>,
     engine: Arc<dyn SpeechEngine>,
@@ -51,6 +54,19 @@ impl StartAudioExport {
         let StartAudioExportDeps { jobs, engine, reader, exporter, time_stretch } = deps;
         Self { jobs, engine, reader, exporter, time_stretch, settings }
     }
+
+    fn check_space(&self, output_ms: u64) -> AppResult<()> {
+        let space = match self.exporter.space_for(output_ms, self.engine.sample_rate()) {
+            Ok(space) => space,
+            Err(error) => {
+                warn!(service = Self::NAME, error = %error, "free space unknown; going ahead");
+                return Ok(());
+            }
+        };
+        let Some(space) = space else { return Ok(()) };
+        info!(service = Self::NAME, output_ms, needed_bytes = space.needed_bytes, free_bytes = space.free_bytes, "export space checked");
+        if space.fits() { Ok(()) } else { Err(AppError::no_room(space)) }
+    }
 }
 
 impl UseCase for StartAudioExport {
@@ -59,8 +75,8 @@ impl UseCase for StartAudioExport {
     type Output = AudioExport;
 
     fn run(&self, ctx: &RequestContext, args: StartAudioExportArgs) -> AppResult<AudioExport> {
-        let StartAudioExportArgs { document_id, voice_id, format, read_skipped, speed, engine_id, range, range_label } = args;
-        info!(service = Self::NAME, request_id = %ctx.request_id, doc_id = %document_id, voice_id = %voice_id, format = format.extension(), read_skipped, speed_percent = speed.percent(), engine_id = engine_id.as_deref(), ranged = range.is_some(), "starting audio export");
+        let StartAudioExportArgs { document_id, voice_id, format, read_aloud, speed, engine_id, range, range_label } = args;
+        info!(service = Self::NAME, request_id = %ctx.request_id, doc_id = %document_id, voice_id = %voice_id, format = format.extension(), ?read_aloud, speed_percent = speed.percent(), engine_id = engine_id.as_deref(), ranged = range.is_some(), "starting audio export");
 
         if !self.engine.voices().iter().any(|voice| voice.id == voice_id) {
             return Err(AppError::new(ErrorName::VoiceUnknown).with_detail(format!("voice {voice_id}")));
@@ -82,26 +98,19 @@ impl UseCase for StartAudioExport {
         self.exporter.check_available()?;
         info!(service = Self::NAME, "exporter available");
 
-        let options = PlanOptions { read_skipped, max_sentences: self.settings.max_sentences, part_minutes: self.settings.part_minutes, range };
+        let options = PlanOptions { read_aloud, max_sentences: self.settings.max_sentences, part_minutes: self.settings.part_minutes, range };
         let plan = export_plan(&document, options);
         if range.is_some() && plan.sentences == 0 {
             return Err(AppError::new(ErrorName::RequestInvalid).with_detail("the range has nothing to read"));
         }
+        let output_ms = (chars_to_ms(plan.spoken_chars) as f64 / f64::from(speed.as_factor())).round() as u64;
         let (sentences_total, parts_total) = (plan.sentences, u32::try_from(plan.parts.len()).unwrap_or(u32::MAX));
         let range_label = range.and(range_label.map(|label| label.trim().to_string()).filter(|label| !label.is_empty()));
-        let new = NewExport {
-            document_id,
-            voice_id,
-            format,
-            engine_id,
-            speed,
-            range,
-            range_label,
-            title: document.title.clone(),
-            read_skipped,
-            sentences_total,
-            parts_total,
-        };
+        let text = exported_text(&document, range);
+        let new = NewExport { document_id, voice_id, format, engine_id, speed, range, range_label, read_aloud, sentences_total, parts_total, text };
+        if !self.jobs.continues(&new) {
+            self.check_space(output_ms)?;
+        }
         let (export, created) = self.jobs.enqueue(new)?;
         info!(service = Self::NAME, export_id = %export.id, created, status = ?export.status, sentences_total = export.sentences_total, waiting_for_engine = export.waiting_for_engine, "audio export queued");
         Ok(export)

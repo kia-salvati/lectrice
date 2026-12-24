@@ -17,9 +17,10 @@ use lectrice_domain::{
 };
 use tracing::{info, warn};
 
+use super::carry_over::carry_over;
 use super::jobs::ExportSettings;
 use super::plan::{ExportPlan, ExportStep, PartPlan, PlanOptions, export_plan, spoken_chars};
-use super::progress::{SynthesisRate, checkpoint, percent};
+use super::progress::{SynthesisRate, checkpoint, percent, time_spent};
 use crate::speech::{CancelHandle, SpeechJob, SpeechOutcome, SpeechPriority, SpeechWorker, elapsed_ms};
 use crate::units::MILLIS_PER_SECOND;
 
@@ -28,6 +29,9 @@ const NAME: &str = "ExportRunner";
 const PIPELINE_DEPTH: usize = 4;
 /// How often a wait for speech checks whether the export was stopped.
 const STOP_POLL: Duration = Duration::from_millis(200);
+/// Other speech has to go first for this long before the export says that it waits: taking turns with single sentences,
+/// which a slow phone needs seconds for, is no waiting.
+const WAITING_AFTER: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(10) };
 
 pub(crate) struct ExportRunnerDeps {
     pub worker: Arc<SpeechWorker>,
@@ -93,7 +97,7 @@ fn lectrice_map(run: &Run<'_>, sentences: Vec<SentenceMark>, duration_ms: u64) -
         engine_id: export.engine_id.clone(),
         voice_id: export.voice_id.to_string(),
         speed_percent: export.speed.percent(),
-        read_skipped: run.record.read_skipped,
+        read_aloud: run.record.read_aloud,
         range: export.range,
         sample_rate: run.sample_rate,
         duration_ms,
@@ -104,10 +108,14 @@ fn lectrice_map(run: &Run<'_>, sentences: Vec<SentenceMark>, duration_ms: u64) -
 /// What the runner tells the job registry while it works.
 pub(crate) trait RunReport {
     fn progress(&mut self, progress: Progress);
+    /// The next sentence stands behind other speech; the next progress ends the wait.
+    fn waiting(&mut self);
+    /// The book was cleaned again since the export was made; the run goes on with `carried`.
+    fn text_changed(&mut self, carried: &ExportRecord);
     /// Saved before the next part starts, so a restart continues after this part.
     fn part_finished(&mut self, finished: FinishedPart);
-    /// Every part is written; joining them starts.
-    fn assembling(&mut self);
+    /// Every part is written; joining them starts. Returns the book's name by now: it can change while the parts are made.
+    fn assembling(&mut self) -> Option<String>;
 }
 
 enum Clip {
@@ -179,15 +187,20 @@ impl ExportRunner {
 
     /// `Ok(None)` when stopped.
     fn try_run(&self, record: &ExportRecord, stop: &AtomicBool, report: &mut dyn RunReport) -> AppResult<Option<FinishedFile>> {
-        let export = &record.export;
-        let document = self.deps.reader.find(&export.document_id)?.ok_or_else(|| AppError::new(ErrorName::DocumentNotFound))?;
+        let document = self.deps.reader.find(&record.export.document_id)?.ok_or_else(|| AppError::new(ErrorName::DocumentNotFound))?;
         let options = PlanOptions {
-            read_skipped: record.read_skipped,
+            read_aloud: record.read_aloud,
             max_sentences: self.settings.max_sentences,
             part_minutes: self.settings.part_minutes,
-            range: export.range,
+            range: record.export.range,
         };
-        let plan = export_plan(&document, options);
+        let carried = carry_over(record, &document, options);
+        if let Some(carried) = &carried {
+            report.text_changed(carried);
+        }
+        let record = carried.as_ref().unwrap_or(record);
+        let export = &record.export;
+        let plan = export_plan(&document, PlanOptions { range: export.range, ..options });
         let first_part = record.parts.len();
         if plan.sentences != export.sentences_total || first_part > plan.parts.len() {
             let detail = format!("the document changed since export {} started ({} sentences, was {})", export.id, plan.sentences, export.sentences_total);
@@ -197,7 +210,7 @@ impl ExportRunner {
             return Err(AppError::new(ErrorName::Internal).with_detail(format!("export {} needs a time-stretch and there is none", export.id)));
         }
         let chapters = plan.steps.len() - plan.sentences as usize;
-        info!(service = NAME, export_id = %export.id, doc_id = %export.document_id, voice_id = %export.voice_id, format = export.format.extension(), engine_id = %export.engine_id, speed_percent = export.speed.percent(), ranged = export.range.is_some(), read_skipped = record.read_skipped, sentences = plan.sentences, chapters, spoken_chars = plan.spoken_chars, parts_total = plan.parts.len(), first_part, "export started");
+        info!(service = NAME, export_id = %export.id, doc_id = %export.document_id, voice_id = %export.voice_id, format = export.format.extension(), engine_id = %export.engine_id, speed_percent = export.speed.percent(), ranged = export.range.is_some(), read_aloud = ?record.read_aloud, sentences = plan.sentences, chapters, spoken_chars = plan.spoken_chars, parts_total = plan.parts.len(), first_part, "export started");
 
         let run = Run { record, document: &document, plan: &plan, target: self.target(export, &document), sample_rate: self.deps.engine.sample_rate() };
         let finished = &plan.parts[..first_part];
@@ -239,8 +252,9 @@ impl ExportRunner {
         if stop.load(Ordering::SeqCst) {
             return Ok(None);
         }
-        report.assembling();
-        let mut file = self.deps.exporter.assemble(&run.target, &parts, &chapter_marks)?;
+        let title = report.assembling();
+        let target = ExportTarget { title: file_title(title.as_deref(), &document, export.range_label.as_deref()), ..run.target.clone() };
+        let mut file = self.deps.exporter.assemble(&target, &parts, &chapter_marks)?;
         let duration_ms = state.output_samples * MILLIS_PER_SECOND as u64 / u64::from(run.sample_rate.max(1));
         // The parts written in this run are all marked; parts from an earlier run only if that run recorded them.
         if export.format == ExportFormat::M4b && record.has_complete_map() {
@@ -292,11 +306,12 @@ impl ExportRunner {
                 }
                 Prepared::Sentence { clip, chars, mark } => (clip, chars, mark),
             };
-            let synthesized_before = state.synthesized;
-            match receive(clip, stop, state)? {
+            let mut began = None;
+            match receive(clip, stop, state, report)? {
                 Received::Stopped => return Ok(None),
                 Received::Silent => {}
-                Received::Audio(audio) => {
+                Received::Audio { audio, synthesis_began } => {
+                    began = synthesis_began;
                     sentences.push(SentenceMark(sentence_id, hash, part_start.mark_ms(state.source_samples, run.sample_rate, export.speed)));
                     state.output_samples += writer.append(&audio)?;
                     state.source_samples += audio.samples.len() as u64;
@@ -305,10 +320,9 @@ impl ExportRunner {
 
             state.sentences_done += 1;
             state.done_chars += chars;
-            // With the pipeline full, the time between two sentences coming out is what the engine took for one.
             let sentence_end = Instant::now();
-            if state.synthesized > synthesized_before {
-                state.rate.record(chars, sentence_end - state.last_sentence_end);
+            if let Some(began) = began {
+                state.rate.record(chars, time_spent(state.last_sentence_end, began, sentence_end));
             }
             state.last_sentence_end = sentence_end;
             let total = run.plan.sentences;
@@ -343,7 +357,6 @@ impl ExportRunner {
 
     fn target(&self, export: &AudioExport, document: &Document) -> ExportTarget {
         let short_names = self.settings.short_file_names;
-        let book_title = if export.title.is_empty() { document.title.clone() } else { export.title.clone() };
         ExportTarget {
             export_id: export.id.clone(),
             document_id: export.document_id.clone(),
@@ -353,7 +366,7 @@ impl ExportRunner {
             speed: export.speed,
             range: export.range,
             file_stem: export_file_stem(&export.voice_id, &export.engine_id, export.speed, export.range, short_names),
-            title: export.range_label.as_ref().map_or_else(|| book_title.clone(), |label| format!("{book_title} ({label})")),
+            title: file_title(Some(&export.title), document, export.range_label.as_deref()),
             artist: voice_name(self.deps.engine.as_ref(), &export.voice_id),
         }
     }
@@ -412,13 +425,23 @@ impl ExportRunner {
     }
 }
 
+/// The title tag: the export's name for the book (records saved before v0.2 have none) and what part of it the file holds.
+fn file_title(book_title: Option<&str>, document: &Document, range_label: Option<&str>) -> String {
+    let book_title = book_title.filter(|title| !title.is_empty()).unwrap_or(&document.title);
+    range_label.map_or_else(|| book_title.to_string(), |label| format!("{book_title} ({label})"))
+}
+
 enum Received {
-    Audio(Arc<Audio>),
+    /// `synthesis_began` is `None` for a clip that was in the cache.
+    Audio {
+        audio: Arc<Audio>,
+        synthesis_began: Option<Instant>,
+    },
     Silent,
     Stopped,
 }
 
-fn receive(clip: Clip, stop: &AtomicBool, state: &mut RunState) -> AppResult<Received> {
+fn receive(clip: Clip, stop: &AtomicBool, state: &mut RunState, report: &mut dyn RunReport) -> AppResult<Received> {
     match clip {
         Clip::Silent => {
             state.silent += 1;
@@ -426,21 +449,25 @@ fn receive(clip: Clip, stop: &AtomicBool, state: &mut RunState) -> AppResult<Rec
         }
         Clip::Ready(audio) => {
             state.cached += 1;
-            Ok(Received::Audio(audio))
+            Ok(Received::Audio { audio, synthesis_began: None })
         }
-        Clip::Pending(pending) => loop {
-            match pending.receiver.recv_timeout(STOP_POLL) {
-                Ok(outcome) => {
-                    state.synthesized += 1;
-                    return Ok(Received::Audio(outcome?));
-                }
-                Err(RecvTimeoutError::Timeout) if stop.load(Ordering::SeqCst) => return Ok(Received::Stopped),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => {
-                    return Err(AppError::new(ErrorName::Internal).with_detail("the speech worker dropped an export sentence"));
+        Clip::Pending(pending) => {
+            let asked = Instant::now();
+            loop {
+                match pending.receiver.recv_timeout(STOP_POLL) {
+                    Ok(outcome) => {
+                        state.synthesized += 1;
+                        return Ok(Received::Audio { audio: outcome?, synthesis_began: pending.cancel.began() });
+                    }
+                    Err(RecvTimeoutError::Timeout) if stop.load(Ordering::SeqCst) => return Ok(Received::Stopped),
+                    Err(RecvTimeoutError::Timeout) if pending.cancel.began().is_none() && asked.elapsed() >= WAITING_AFTER => report.waiting(),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => {
+                        return Err(AppError::new(ErrorName::Internal).with_detail("the speech worker dropped an export sentence"));
+                    }
                 }
             }
-        },
+        }
     }
 }
 

@@ -28,7 +28,7 @@ with no gap. Nothing ever leaves the home network; there is no cloud, no account
 3. Phone: Settings → **Computer helper** → **"Pair with a computer"** → Android asks for **Nearby devices** (local network)
    permission (only when the app targets SDK 37+, §3.10) → a list of Lectrice computers on this Wi-Fi → tap one → type
    the code.
-4. Both screens: "Paired with *Kia's laptop*" / "Paired with *Galaxy S10+*". Done. The phone remembers the computer; the
+4. Both screens: "Paired with *Sam's laptop*" / "Paired with *Galaxy S10+*". Done. The phone remembers the computer; the
    computer remembers the phone.
 5. If the list stays empty (some routers block discovery): **"Enter the address instead"** → the IP and port the desktop
    card shows (e.g. `192.168.1.20:47878`).
@@ -36,7 +36,7 @@ with no gap. Nothing ever leaves the home network; there is no cloud, no account
 **Listening (every day, no steps):**
 
 1. Press play at home. If the paired computer is reachable and has Lectrice open with the helper on, the pill's status
-   line shows a small `computer` mark and the player sheet says **"Making audio on Kia's laptop"**. The slider's buffered
+   line shows a small `computer` mark and the player sheet says **"Making audio on Sam's laptop"**. The slider's buffered
    part grows to ~30 minutes ahead within a few minutes.
 2. Walk out of Wi-Fi range, the computer sleeps, or Lectrice on the computer quits: playback continues from the 30
    buffered minutes. The sheet line changes to **"Computer not reachable · 24 min ready"**; the phone takes over making
@@ -162,7 +162,7 @@ Messages after the handshake (phone = P, desktop = D):
 - Limits enforced by the decoder on both sides: frame ≤ 65 535 B, message ≤ 2 MB after reassembly, 32 items per batch,
   4 KB of text per item, clip ≤ 120 s of audio and ≤ `max(10 s, chars ÷ 6)` seconds (a sanity bound against a broken or
   hostile peer), sample rate equal to the `Ready` value.
-- **More limits (security review pass 3, core `CHANGELOG.md`; built in `lectrice-link`):**
+- **More limits (core `CHANGELOG.md`; built in `lectrice-link`):**
   - sample rates outside **8 000–48 000 Hz** are refused in `Welcome`, `Ready` and `Clip`; `decode_clip` never sizes its
     output past the longest clip the protocol allows;
   - per phone the computer keeps at most **256 waiting items** (`MAX_QUEUED_ITEMS_PER_PHONE`), makes no more clips while
@@ -298,7 +298,7 @@ Measured on the 41 s `af_heart` sample (24 kHz, 16-bit mono) on this laptop, 202
 | **Reduced** (battery saver, ≤ 15 %, thermal SEVERE) | **still fills to 30 min**: the radio costs a tiny fraction of synthesis, and saving the phone's battery and heat is the point of this mode | Reduced rules as today (2 min) if it has to run |
 | Off (paused 60 s, sleep timer, no book, low memory, thermal CRITICAL) | `Cancel(all)`, then idle close | today's rules |
 
-- **Battery effect:** the phone's biggest cost (synthesis: 8.8–36.9 mAh per audio-minute on the test phones, HANDOFF) goes
+- **Battery effect:** the phone's biggest cost (synthesis: 8.8–36.9 mAh per audio-minute on the test phones) goes
   to ~0 while Connected; a 30-min fill moves ~47 MB, a few seconds of active Wi-Fi at home speeds. Expected saving
   **> 80 %** of the playback-time battery use on the S10+ (UNVERIFIED; measured in H5).
 
@@ -348,7 +348,7 @@ Rules so the two features fit:
 
 - **Prepare (file 14) — in v1.** While Connected, a Prepare range (core C21) is sent through `HelperFill` instead of the
   local worker, and it no longer needs the charger (the phone isn't working). New player-sheet action when Connected:
-  **"Prepare on Kia's laptop: This chapter · Next 3 chapters · As much as fits"** (the cache cap limits it; ~5.8 h of 1× WAV
+  **"Prepare on Sam's laptop: This chapter · Next 3 chapters · As much as fits"** (the cache cap limits it; ~5.8 h of 1× WAV
   in 1 GB). This is the "before I leave the house" button. If file 14 itself is not built (green phones), only this
   helper-backed variant is built, behind the helper's switch.
 - **Export (file 10) — later (H-later).** An export already uses cached clips (file 10 §3.4 "cached share"), so a book
@@ -360,11 +360,11 @@ Rules so the two features fit:
 |---|---|---|
 | Not paired | Settings row "Computer helper · Off" | Phone tab, helper switch, "Pair a phone" |
 | Pairing | code entry sheet; "Checking…" | code card with 2-min countdown |
-| Wrong code | "That code didn't work. Check the code on your computer." (3rd, or no code showing: "No code is showing on Kia's laptop. On the computer, click Pair a phone to get a new code.") | "Someone typed a wrong code 3 times. Click Pair a phone to try again." (S4) |
-| Searching / Connecting | nothing in the pill; sheet line "Looking for Kia's laptop…" | — |
-| Connected, filling | pill `computer` mark; sheet "Making audio on Kia's laptop · 12 min ready" | Phone tab: "Galaxy S10+ · making audio" + a small status chip in the app header (desktop spec §6) |
+| Wrong code | "That code didn't work. Check the code on your computer." (3rd, or no code showing: "No code is showing on Sam's laptop. On the computer, click Pair a phone to get a new code.") | "Someone typed a wrong code 3 times. Click Pair a phone to try again." (S4) |
+| Searching / Connecting | nothing in the pill; sheet line "Looking for Sam's laptop…" | — |
+| Connected, filling | pill `computer` mark; sheet "Making audio on Sam's laptop · 12 min ready" | Phone tab: "Galaxy S10+ · making audio" + a small status chip in the app header (desktop spec §6) |
 | Connected, full | sheet "… · 30 min ready" | "Galaxy S10+ · connected" |
-| Busy (desktop's own listening) | sheet "Kia's laptop is busy · 22 min ready" | — |
+| Busy (desktop's own listening) | sheet "Sam's laptop is busy · 22 min ready" | — |
 | Lost | sheet "Computer not reachable · 24 min ready"; mark gone; one snackbar per session | the phone disappears from "connected" |
 | Needs attention | sheet line + Settings row with the specific text (§3.11, §3.2); the pill shows nothing | model card / update notice |
 
@@ -483,7 +483,7 @@ target SDK 37, turning the helper on will show Android's "Nearby devices" permis
 New, need a design pass (§11 is the input; Opus brief → Fable options → user picks): phone **H1** Settings → Computer
 helper (screen + rows), **H2** pair: computer list, **H3** pair: code entry (+ wrong-code, expired), **H4** pair: enter
 address, **H5** paired success, **H6** permission rationale, **H7** pill mark + player-sheet helper line (all link states),
-**H8** "Prepare on Kia's laptop" sheet row, **H9** Needs-attention variants (model missing, update, not paired).
+**H8** "Prepare on Sam's laptop" sheet row, **H9** Needs-attention variants (model missing, update, not paired).
 Desktop frames: desktop spec §6.
 
 ## 11. UX notes for the design brief (phone)
@@ -492,8 +492,8 @@ Not mockups; what each screen must do and say. Copy marked *new, Opus*; it goes 
 
 ### 11.1 Settings → "Computer helper"
 
-- A row in Settings under the voice model rows: title **"Computer helper"**, meta "Off" / "Kia's laptop · connected" /
-  "Kia's laptop · not reachable". Tap → the H1 screen.
+- A row in Settings under the voice model rows: title **"Computer helper"**, meta "Off" / "Sam's laptop · connected" /
+  "Sam's laptop · not reachable". Tap → the H1 screen.
 - H1 top: one switch **"Let a computer make the audio"** (disabled with "Pair a computer first" until a pairing exists),
   then one sentence: "When your phone and computer are on the same Wi-Fi, Lectrice on your computer makes the speech, so
   your phone stays cool and saves battery. If the computer isn't reachable, your phone carries on by itself."
@@ -506,9 +506,9 @@ Not mockups; what each screen must do and say. Copy marked *new, Opus*; it goes 
 
 - **Pill:** the status area (file 05) gets an optional 16 dp `computer` glyph before "Ch. 7 · p. 265" **only while
   Connected or Busy**. Nothing for Lost (the player sheet says it); nothing new in the collapsed pill. TalkBack: the
-  pill's description adds ", audio from Kia's laptop".
-- **Player sheet:** one line under the speed/voice rows, `computer` icon + text: "Making audio on Kia's laptop · 12 min
-  ready" / "Kia's laptop is busy · 22 min ready" / "Computer not reachable · 24 min ready" / "Looking for Kia's laptop…".
+  pill's description adds ", audio from Sam's laptop".
+- **Player sheet:** one line under the speed/voice rows, `computer` icon + text: "Making audio on Sam's laptop · 12 min
+  ready" / "Sam's laptop is busy · 22 min ready" / "Computer not reachable · 24 min ready" / "Looking for Sam's laptop…".
   Tap → H1. When the line is a Needs-attention state it uses `warnFg` and its action ("Fix").
 - **"min ready"** = listening-minutes buffered ahead at the current speed (`ready_ahead_ms ÷ rate`), rounded down; "under
   a minute ready" below 60 s.
@@ -521,16 +521,16 @@ Not mockups; what each screen must do and say. Copy marked *new, Opus*; it goes 
   spinner "Looking on this Wi-Fi…" and after 10 s the help text (same Wi-Fi, not a guest network, Lectrice open, "Pair a
   phone" clicked) and the link **"Enter the address instead"** (H4). Not on Wi-Fi → "Connect to Wi-Fi to pair."
 - H3 code entry: 6 separate digit boxes, numeric keyboard, paste-friendly, auto-submit on the 6th digit; subtitle "Type the
-  code shown on Kia's laptop." States: Checking… (spinner), wrong code (error text under the boxes, boxes cleared),
+  code shown on Sam's laptop." States: Checking… (spinner), wrong code (error text under the boxes, boxes cleared),
   expired ("This code has expired. Get a new one on your computer."), 3rd failure.
 - H4 address: one field "192.168.1.20:47878" with IP keyboard, then the same H3.
-- H5 success: check mark, "Paired with Kia's laptop", the switch already on, button "Done".
+- H5 success: check mark, "Paired with Sam's laptop", the switch already on, button "Done".
 - H6 permission rationale (SDK 37+ only): one sheet before the system dialog: "To find your computer, Lectrice needs
   permission to see devices on your Wi-Fi. It never looks beyond your home network." [Continue] [Not now].
 
 ### 11.4 Prepare through the helper (H8)
 
-- In the player sheet when Connected: row `bolt` **"Prepare on Kia's laptop"** → chips "This chapter · Next 3 chapters ·
+- In the player sheet when Connected: row `bolt` **"Prepare on Sam's laptop"** → chips "This chapter · Next 3 chapters ·
   As much as fits"; progress "Preparing · 40 %"/"Ready up to Ch. 9" as file 14.
 
 ## 12. Milestones

@@ -17,8 +17,7 @@ export const PhoneChip = ({ making, onOpen }: PhoneMakingProps) => {
   return <button type="button" className={styles.chip} title={title} aria-label={title} onClick={onOpen}><PhoneIcon /><span>{chipText(making)}</span></button>;
 };
 
-/** P2-A: the same news as one line under the reader popover's buttons. */
-export const PhoneMakingLine = ({ making, onOpen }: PhoneMakingProps) => {
-  if (making.length === 0) return null;
-  return <button type="button" className={styles.line} onClick={onOpen}><PhoneIcon /><span>{makingAudioText(making)}</span></button>;
-};
+/** P2-A: the same news as one line at the end of the reader's popover. */
+export const PhoneMakingLine = ({ making, onOpen }: PhoneMakingProps) => (
+  <button type="button" className={styles.line} onClick={onOpen}><PhoneIcon /><span>{makingAudioText(making)}</span></button>
+);

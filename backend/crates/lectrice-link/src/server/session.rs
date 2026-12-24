@@ -21,7 +21,7 @@ use crate::frame::FrameReader;
 use crate::identity::{KEY_BYTES, PeerRecord};
 use crate::limits::{
     CLIP_BACKLOG_BYTES, CLIP_CHUNK_BYTES, MAX_OUTBOX_BYTES, MAX_QUEUED_ITEMS_PER_PHONE, MAX_SESSIONS, PHONE_ITEMS_PER_MINUTE, PROTOCOL_MINOR, SESSION_PROLOGUE,
-    max_clip_samples,
+    clip_text_length, max_clip_samples,
 };
 use crate::messages::{ByeReason, CancelScope, ClientMessage, ClipChunk, Item, ItemError, Load, Make, Open, Ready, ServerMessage, Welcome, speakable_text};
 use crate::noise::{Channel, IK_PARAMS, Opener, params, receive_handshake, send_handshake};
@@ -61,6 +61,8 @@ enum Outgoing {
 pub(crate) struct SessionHandle {
     key: SessionKey,
     pub(crate) peer: PeerRecord,
+    /// The protocol minor the phone said hello with: it decides how the phone bounds a clip.
+    phone_minor: u16,
     outbox: Sender<Outgoing>,
     /// The cost of everything in `outbox` that isn't written yet.
     outbox_bytes: AtomicUsize,
@@ -188,6 +190,7 @@ pub(super) fn serve_session(shared: &Arc<Shared>, stream: TcpStream, from: IpAdd
     let handle = Arc::new(SessionHandle {
         key,
         peer: peer.clone(),
+        phone_minor: hello.proto_minor,
         outbox,
         outbox_bytes: AtomicUsize::new(0),
         socket: stream.try_clone()?,
@@ -451,7 +454,8 @@ pub(super) fn maker_loop(shared: &Arc<Shared>) {
         if session.discard_current.load(Ordering::SeqCst) || session.closed.load(Ordering::SeqCst) {
             debug!(service = SERVICE, item_id = next.item.item_id, "Made item discarded (cancelled)");
         } else {
-            match result.and_then(|samples| clip_messages(next.item.item_id, &next.item.text, &samples, sample_rate_of(&session), make_ms)) {
+            let text_length = clip_text_length(&next.item.text, session.phone_minor);
+            match result.and_then(|samples| clip_messages(next.item.item_id, text_length, &samples, sample_rate_of(&session), make_ms)) {
                 Ok(messages) => {
                     debug!(
                         service = SERVICE,
@@ -482,14 +486,15 @@ fn notify_activity(shared: &Shared, session: &SessionHandle) {
     shared.notify(ServerEvent::Activity { peer_id: session.peer.peer_id.clone(), queued, making: session.is_making() });
 }
 
-/// PCM16 (the WAV encoder's rule), padded to one FLAC block, bounded like the phone bounds it, then FLAC in chunks.
-fn clip_messages(item_id: u32, text: &str, samples: &[f32], sample_rate: Option<u32>, make_ms: u32) -> Result<Vec<ServerMessage>, ItemError> {
+/// PCM16 (the WAV encoder's rule), padded to one FLAC block, bounded like the phone bounds it (`text_length`:
+/// [`clip_text_length`]), then FLAC in chunks.
+fn clip_messages(item_id: u32, text_length: usize, samples: &[f32], sample_rate: Option<u32>, make_ms: u32) -> Result<Vec<ServerMessage>, ItemError> {
     let sample_rate = sample_rate.ok_or_else(|| item_error(ENGINE_UNAVAILABLE))?;
     let mut pcm: Vec<i16> = samples.iter().map(|&sample| pcm16_from_f32(sample)).collect();
     if pcm.len() < MIN_CLIP_SAMPLES {
         pcm.resize(MIN_CLIP_SAMPLES, 0);
     }
-    if pcm.len() as u64 > max_clip_samples(text.chars().count(), sample_rate) {
+    if pcm.len() as u64 > max_clip_samples(text_length, sample_rate) {
         return Err(item_error(SYNTHESIS_FAILED));
     }
     let flac = encode_clip(&pcm, sample_rate).map_err(|_| item_error(SYNTHESIS_FAILED))?;

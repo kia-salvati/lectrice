@@ -1,0 +1,18 @@
+.button {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  height: 2.25rem;
+  padding: 0 .8rem 0 .55rem;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--fg2);
+  font-size: .875rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.button:hover, .button:focus-visible { background: var(--bg2); color: var(--fg); }
+.button svg { flex: none; }
+.sign { justify-content: center; width: 2.25rem; padding: 0; }
+.separator { width: 1px; height: 1.1rem; margin: 0 .15rem; background: var(--line); }

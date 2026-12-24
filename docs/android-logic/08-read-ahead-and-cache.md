@@ -30,7 +30,8 @@ Invisible. The user notices it only as:
 | **Read-ahead** | Rust `ReadAhead`, triggered by every `speak_sentence` | `read_ahead_minutes × rate` minutes of **1× audio** after the requested sentence, in playback order | `ReadAhead` (2) |
 | Export / Prepare | Rust export jobs (file 10, 14) | the whole book / a chapter | `Export` (3) |
 
-One speech worker thread, one synthesis at a time; same-key jobs merge (a read-ahead job that playback needs now is moved up).
+One speech worker thread, one synthesis at a time; same-key jobs merge: a sentence that two of them asked for is made as early as if each had asked alone. While nobody listens (60 s
+without a request) Export goes before ReadAhead. The core keeps one read-ahead plan: a request for another book or voice drops the old one, also without `stop_read_ahead`.
 
 ### 3.2 Formulas (README §4.7)
 

@@ -28,7 +28,7 @@ struct Header {
 
 type Row = (u32, f32, f32, f32, f32, f32, f32, bool, String, String);
 
-/// How to rebuild the local book fixtures (needs the books in `~/Desktop`).
+/// How to rebuild the local book fixtures (needs the books in the folder `Desktop` of the home folder).
 pub const REGEN_COMMAND: &str = "LECTRICE_REGEN_FIXTURES=1 cargo test -p lectrice-infra --test pdf_fixtures -- --ignored";
 /// Points at a `test-data` folder other than this checkout's.
 pub const TEST_DATA_ENV: &str = "LECTRICE_TEST_DATA";
@@ -107,10 +107,10 @@ pub fn parse(text: &str) -> PdfContent {
         .map(|line| {
             let (pdf_page, left, bottom, right, top, baseline, font_size, line_end_hyphen, font_name, text): Row =
                 serde_json::from_str(line).expect("a valid run");
-            TextRun { pdf_page, text, font_name, font_size, bbox: BoundingBox { left, bottom, right, top }, baseline, line_end_hyphen }
+            TextRun { pdf_page, text, font_name, font_size, bbox: BoundingBox { left, bottom, right, top }, baseline, line_end_hyphen, slanted: false }
         })
         .collect();
-    PdfContent { title: header.title, pages: header.pages, runs, outline: header.outline }
+    PdfContent { title: header.title, pages: header.pages, runs, graphics: Vec::new(), outline: header.outline }
 }
 
 /// The cleaned book with its needles, or `None` when the local data is missing (the test then returns early).
@@ -136,6 +136,12 @@ pub fn spoken(block: &CleanedBlock) -> String {
 
 pub fn is_silent(block: &CleanedBlock) -> bool {
     block.spans.iter().all(|span| !span.spoken)
+}
+
+/// A footnote is spoken only on request, and then without its mark.
+pub fn is_footnote_with_silent_mark(block: &CleanedBlock) -> bool {
+    let starts_with_mark = block.spans.first().is_some_and(|span| !span.spoken);
+    block.kind == BlockKind::Footnote && !block.kind.is_spoken_by_default() && starts_with_mark
 }
 
 /// The first block whose shown text contains `needle`.

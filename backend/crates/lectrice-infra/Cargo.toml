@@ -9,10 +9,10 @@ publish.workspace = true
 
 [features]
 default = ["pdfium", "kokoro", "sherpa-static", "ffmpeg-export", "time-stretch"]
-pdfium = ["dep:pdfium-render"]
+pdfium = ["dep:pdfium-render", "dep:png", "dep:jpeg-encoder", "dep:hayro-syntax", "dep:ttf-parser", "dep:miniz_oxide", "dep:postcard"]
 kokoro = ["dep:sherpa-onnx"]
 sherpa-static = ["kokoro", "sherpa-onnx/static"]
-ffmpeg-export = []
+ffmpeg-export = ["dep:fs4"]
 time-stretch = []
 # The phone's side of the computer helper: the `SpeechHelper` adapter over `lectrice-link`'s client.
 helper-client = ["dep:lectrice-link", "lectrice-link/client"]
@@ -24,16 +24,27 @@ tracing.workspace = true
 chrono.workspace = true
 sherpa-onnx = { workspace = true, optional = true }
 pdfium-render = { workspace = true, optional = true }
+hayro-syntax = { workspace = true, optional = true }
+ttf-parser = { workspace = true, optional = true }
+miniz_oxide = { workspace = true, optional = true }
+postcard = { workspace = true, optional = true }
+png = { workspace = true, optional = true }
+jpeg-encoder = { workspace = true, optional = true }
 sentencex.workspace = true
 sha2.workspace = true
 hound.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 tempfile.workspace = true
+fs4 = { workspace = true, optional = true }
 
 [[test]]
 name = "export_ffmpeg"
 required-features = ["ffmpeg-export", "time-stretch"]
+
+[[test]]
+name = "library_re_clean"
+required-features = ["pdfium", "ffmpeg-export"]
 
 [[test]]
 name = "pdf_books"
@@ -41,6 +52,18 @@ required-features = ["pdfium"]
 
 [[test]]
 name = "pdf_fixtures"
+required-features = ["pdfium"]
+
+[[test]]
+name = "pdf_generated"
+required-features = ["pdfium"]
+
+[[test]]
+name = "pdf_letters"
+required-features = ["pdfium"]
+
+[[test]]
+name = "pdf_order"
 required-features = ["pdfium"]
 
 [[test]]
@@ -61,6 +84,7 @@ required-features = ["helper-client"]
 
 [dev-dependencies]
 lectrice-app.workspace = true
+unicode-normalization.workspace = true
 lectrice-link = { workspace = true, features = ["client", "server", "testing"] }
 
 [lints]

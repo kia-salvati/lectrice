@@ -1,15 +1,20 @@
-import type { HeadingLevel } from '../../types/document';
+import type { FigureImage, HeadingLevel } from '../../types/document';
 import type { ChapterPlan } from './buildDocument';
+import { SIGNALS_FIGURE, SUPPORT_MAIL_FIGURE } from './images';
 
 /**
  * Compact source for mock documents. `page` is the PDF page (1-based). `nextPageFrom: k` puts sentences k.. on page + 1.
  * A code block's sentences are its non-empty lines; `cue` is what playback says instead when skipping it.
+ * A figure without `image` is one the server could not render.
+ * A footnote's first sentence is shown with its raised `mark` in front and spoken without it.
  */
 export type SourceBlock =
   | { kind: 'heading'; level: HeadingLevel; page: number; text: string }
   | { kind: 'paragraph' | 'listItem' | 'note'; page: number; sentences: string[]; nextPageFrom?: number }
+  | { kind: 'footnote'; page: number; mark: string; sentences: string[] }
   | { kind: 'code'; page: number; text: string; cue?: string }
-  | { kind: 'caption'; page: number; sentences: string[] };
+  | { kind: 'caption'; page: number; sentences: string[] }
+  | { kind: 'figure'; page: number; image?: FigureImage };
 
 /** PDF pages 12–13 carry roman labels (xii, xiii); page 14 is printed "1". */
 export const FIRST_ARABIC_PAGE = 14;
@@ -61,6 +66,8 @@ export const CHAPTER: SourceBlock[] = [
     'Give each one a single meaning, write that meaning down, and remove any signal that has drifted from it.',
     'Teams that do this often find they can delete half of their notifications without anyone noticing, except to say that the product feels easier.',
   ] },
+  { kind: 'figure', page: 15, image: SIGNALS_FIGURE },
+  { kind: 'caption', page: 15, sentences: ['Figure 1.1. Three signals, each with a single meaning.'] },
   { kind: 'paragraph', page: 15, nextPageFrom: 3, sentences: [
     'Signals also need to be readable.',
     'Grey text on a grey background may look elegant in a mock-up, but it fails the moment the screen is in sunlight or the reader is tired.',
@@ -87,10 +94,15 @@ export const CHAPTER: SourceBlock[] = [
   { kind: 'paragraph', page: 17, sentences: [
     'Calm is hard to measure directly, but its absence leaves traces.',
     'Support requests that begin with “I can’t find” or “what does this mean” point at hierarchy and wording.',
-    'Repeated clicks on the same control point at missing feedback.',
+    'Repeated clicks on the same control point at missing feedback.¹',
     'Long pauses before a destructive action point at a label that does not say what will happen.',
     'None of these need special tools; a week of reading support mail is usually enough to find the worst of them.',
   ] },
+  { kind: 'footnote', page: 17, mark: '¹', sentences: [
+    'A click counts as repeated when it lands on the same control within two seconds.',
+    'Slower repeats are usually deliberate.',
+  ] },
+  { kind: 'figure', page: 17, image: SUPPORT_MAIL_FIGURE },
   { kind: 'note', page: 17, sentences: ['Note: none of these measures replace talking to the people who use the product.'] },
   { kind: 'paragraph', page: 17, sentences: [
     'Once you have a list, fix the cheapest items first.',
@@ -98,6 +110,7 @@ export const CHAPTER: SourceBlock[] = [
     'Larger changes, such as reorganising a screen, are easier to argue for once the small fixes have shown that calm is something users notice.',
     'Keep the list somewhere the whole team can see it.',
   ] },
+  { kind: 'figure', page: 17 },
   { kind: 'heading', level: 3, page: 17, text: 'What to try next' },
   { kind: 'paragraph', page: 17, sentences: [
     'Pick one screen you know well.',

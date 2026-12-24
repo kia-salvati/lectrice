@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { BookSearch } from '../../hooks/useBookSearch';
+import type { PanelFocusRequest } from '../../hooks/useChaptersPanel';
 import controls from '../../styles/controls.module.css';
 import type { TocEntry } from '../../types/document';
 import { childrenText, flattenTocTree, nodeView } from '../../utils/toc';
@@ -7,7 +9,8 @@ import { ChevronIcon, CloseIcon } from '../icons/icons';
 import { ChaptersEmpty } from './ChaptersEmpty';
 import panel from './ChaptersPanel.module.css';
 import styles from './ChaptersSheet.module.css';
-import { centreIn, findDeepestRendered, findTitleButton, titleButtons, titleOfRow } from './scrollInto';
+import { centreIn, findDeepestRendered, findTitleButton, isChaptersKey, moveBetweenRows, rowOf } from './panelRows';
+import { SearchField } from './SearchField';
 import { TocRow } from './TocRow';
 
 interface ChaptersSheetProps {
@@ -22,6 +25,15 @@ interface ChaptersSheetProps {
   pageLabelOf: (pageIndex: number) => string;
   /** Phones: a modal over an inert page. Elsewhere a disclosure the pill stays usable under. */
   isModal: boolean;
+  /** Each new one takes the focus: to the field, or to the current chapter. */
+  focusRequest: PanelFocusRequest;
+  search: BookSearch;
+  /** The <BookmarkList/> above the chapters. */
+  bookmarkList: React.ReactNode;
+  /** The <FoundList/>, in place of everything else while there is something to look for. */
+  foundList: React.ReactNode;
+  /** The <BackLine/> above the chapters while there is a way back after a jump. */
+  backLine: React.ReactNode;
   onSelect: (sentenceId: number) => void;
   onClose: () => void;
 }
@@ -39,12 +51,14 @@ const initialView = (nodeAt: ReadonlyMap<number, TocNode>, location: TocLocation
 };
 
 /** One level at a time, lifted out of the pill: tap "›" to drill into a chapter, "‹" to come back, a title to jump. */
-export const ChaptersSheet = ({ id, bookTitle, toc, tree, sentenceCount, currentSentenceId, location, pageLabelOf, isModal, onSelect, onClose }: ChaptersSheetProps) => {
+export const ChaptersSheet = ({ id, bookTitle, toc, tree, sentenceCount, currentSentenceId, location, pageLabelOf, isModal, focusRequest, search, bookmarkList, foundList, backLine, onSelect, onClose }: ChaptersSheetProps) => {
   const nodeAt = useMemo(() => new Map(flattenTocTree(tree).map((node) => [node.index, node])), [tree]);
   const [view, setView] = useState<SheetView>(() => initialView(nodeAt, location));
   const dialogRef = useRef<HTMLDialogElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const fieldRef = useRef<HTMLInputElement>(null);
+  const isFinding = search.foldedQuery !== '';
 
   const parent = view.parentIndex === null ? null : nodeAt.get(view.parentIndex) ?? null;
   const shown = parent ? parent.children : tree;
@@ -81,14 +95,19 @@ export const ChaptersSheet = ({ id, bookTitle, toc, tree, sentenceCount, current
   useLayoutEffect(() => {
     const body = bodyRef.current;
     if (!body) return;
-    const row = (view.focusIndex === null ? null : findTitleButton(body, view.focusIndex)) ?? findDeepestRendered(body, pathRef.current) ?? titleButtons(body)[0] ?? null;
+    if (focusRequest.target === 'field') {
+      fieldRef.current?.focus();
+      fieldRef.current?.select();
+      return;
+    }
+    const row = (view.focusIndex === null ? null : findTitleButton(body, view.focusIndex)) ?? findDeepestRendered(body, pathRef.current);
     if (row) {
       centreIn(body, row);
       row.focus();
     } else {
       closeRef.current?.focus();
     }
-  }, [view]);
+  }, [view, focusRequest]);
 
   const drillInto = (node: TocNode) => setView({ parentIndex: node.index, focusIndex: null });
   const goBack = () => {
@@ -98,23 +117,26 @@ export const ChaptersSheet = ({ id, bookTitle, toc, tree, sentenceCount, current
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey || !bodyRef.current) return;
-    if (event.key === 'Escape' || event.key === 'c' || event.key === 'C') {
+    if (event.target === fieldRef.current) return;
+    if (event.key === 'Escape' && search.query) {
+      event.preventDefault();
+      search.setQuery('');
+      fieldRef.current?.focus();
+      return;
+    }
+    if (event.key === 'Escape' || isChaptersKey(event)) {
       event.preventDefault();
       onClose();
       return;
     }
-    const title = titleOfRow(event.target);
-    if (!title) return;
-    const titles = titleButtons(bodyRef.current);
-    const at = titles.indexOf(title);
-    const node = nodeAt.get(Number(title.dataset.tocIndex));
+    if (moveBetweenRows(event, bodyRef.current, fieldRef.current)) {
+      event.preventDefault();
+      return;
+    }
+    const title = rowOf(event.target);
+    const node = title?.dataset.tocIndex === undefined ? undefined : nodeAt.get(Number(title.dataset.tocIndex));
     if (!node) return;
-    const focusAt = (k: number) => titles[k]?.focus();
     switch (event.key) {
-      case 'ArrowDown': focusAt(at + 1); break;
-      case 'ArrowUp': focusAt(at - 1); break;
-      case 'Home': focusAt(0); break;
-      case 'End': focusAt(titles.length - 1); break;
       case 'ArrowRight': if (node.children.length > 0) drillInto(node); break;
       case 'ArrowLeft': goBack(); break;
       default: return;
@@ -124,14 +146,16 @@ export const ChaptersSheet = ({ id, bookTitle, toc, tree, sentenceCount, current
 
   return (
     // tabIndex: a click on the sheet's own background keeps focus (and so the key trap) inside it.
-    <dialog ref={dialogRef} id={id} className={styles.sheet} aria-labelledby={titleId} tabIndex={-1} data-own-keys data-own-scroll onKeyDown={handleKeyDown} onCancel={(event) => { event.preventDefault(); onClose(); }}>
+    <dialog ref={dialogRef} id={id} className={isFinding ? `${styles.sheet} ${styles.finding}` : styles.sheet} aria-labelledby={titleId} tabIndex={-1} data-own-keys data-own-scroll onKeyDown={handleKeyDown} onCancel={(event) => { event.preventDefault(); onClose(); }}>
       <header className={styles.head}>
         {parent && <button type="button" className={styles.back} onClick={goBack}>‹ {grandparent ? grandparent.entry.title : 'All chapters'}</button>}
         <h2 id={titleId} className={styles.title}>{parent ? parent.entry.title : bookTitle}</h2>
         <button type="button" ref={closeRef} className={controls.iconButton} aria-label="Close chapters" onClick={onClose}><CloseIcon /></button>
       </header>
+      <div className={styles.tools}><SearchField search={search} fieldRef={fieldRef} listRef={bodyRef} onLeave={onClose} /></div>
       <div ref={bodyRef} className={styles.body}>
-        {tree.length === 0 ? <ChaptersEmpty /> : (
+        {isFinding ? foundList : <>{backLine}{bookmarkList}</>}
+        {!isFinding && (tree.length === 0 ? <ChaptersEmpty /> : (
           <nav aria-label="Chapters">
             <ul className={panel.list}>
               {shown.map((node) => {
@@ -159,7 +183,7 @@ export const ChaptersSheet = ({ id, bookTitle, toc, tree, sentenceCount, current
               })}
             </ul>
           </nav>
-        )}
+        ))}
       </div>
     </dialog>
   );

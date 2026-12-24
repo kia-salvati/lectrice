@@ -22,3 +22,6 @@ export const formatRelativeTime = (isoDate: string, now: Date): string => {
   }
   return 'just now';
 };
+
+/** "23:41" or "11:41 PM", as this computer writes it. */
+export const formatClock = (time: Date): string => time.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });

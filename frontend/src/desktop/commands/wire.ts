@@ -3,7 +3,7 @@ import { INTERNAL_ERROR, isRegistryErrorName } from '../../config/errorRegistry.
 import type { ErrorBody } from '../../types/errors.ts';
 import { readErrorBody } from '../../utils/errorBody.ts';
 import { DesktopError } from './errors.ts';
-import type { DesktopOs, ExportAvailability, ExportUse, ModelBundleId, ModelStatus, ModelTransfer, ModelVariant, TransferErrorName, TransferSource } from './types.ts';
+import type { DesktopOs, ExportAvailability, ExportUse, FailedSwitch, MemoryShortage, ModelBundleId, ModelStatus, ModelTransfer, ModelVariant, TransferErrorName, TransferSource, TransferStep, WaitReason } from './types.ts';
 
 /*
  * What the desktop shell sends over IPC (lectrice-desktop's `docs/2026-10-24-desktop-model-contract.md`), and the
@@ -14,6 +14,8 @@ interface BundleDto {
   id: ModelBundleId;
   variant: ModelVariant;
   name: string;
+  modelName: string;
+  buildName: string;
   archiveName: string;
   folderName: string;
   voiceCount: number;
@@ -27,7 +29,7 @@ interface BundleDto {
 type EngineDto =
   | { state: 'missing' }
   | { state: 'loading' | 'ready'; bundleId: ModelBundleId | null }
-  | { state: 'failed'; bundleId: ModelBundleId | null; error: ErrorBody };
+  | { state: 'failed'; bundleId: ModelBundleId | null; error: ErrorBody; memory: MemoryShortage | null };
 
 interface ProgressDto { bundleId: ModelBundleId; bytesDone: number; bytesTotal: number; }
 
@@ -36,15 +38,17 @@ type DownloadDto =
   | ({ state: 'starting' } & ProgressDto)
   | ({ state: 'downloading'; bytesPerSecond: number | null; secondsLeft: number | null; retrying: boolean } & ProgressDto)
   | ({ state: 'paused' } & ProgressDto)
-  | ({ state: 'waitingForNetwork'; retryInSeconds: number } & ProgressDto)
+  | ({ state: 'waitingForNetwork'; retryInSeconds: number; reason: WaitReason } & ProgressDto)
   | { state: 'checking'; bundleId: ModelBundleId | null; source: TransferSource }
   | { state: 'unpacking'; bundleId: ModelBundleId; source: TransferSource }
-  | { state: 'failed'; bundleId: ModelBundleId | null; source: TransferSource; error: ErrorBody }
-  | { state: 'noSpace'; bundleId: ModelBundleId; source: TransferSource; neededBytes: number; freeBytes: number };
+  | { state: 'failed'; bundleId: ModelBundleId | null; source: TransferSource; step: TransferStep; error: ErrorBody }
+  | { state: 'noSpace'; bundleId: ModelBundleId; source: TransferSource; neededBytes: number; freeBytes: number }
+  | { state: 'alreadyInstalled'; bundleId: ModelBundleId };
 
 export interface ModelStatusDto {
   bundles: BundleDto[];
   engine: EngineDto;
+  failedSwitch: FailedSwitch | null;
   download: DownloadDto;
   freeBytes: number | null;
   setupDismissed: boolean;
@@ -52,9 +56,9 @@ export interface ModelStatusDto {
 
 export interface ExportAvailabilityDto { available: boolean; problem: 'notFound' | 'notRunnable' | 'missingComponents' | null; }
 
-const SHOWN_ERRORS: readonly TransferErrorName[] = ['ModelDownloadFailed', 'ModelChecksumMismatch', 'StorageFull', 'FileUnreadable'];
-/** What the screens say for an error they have no line of their own for (a write that failed, an internal error). */
-const FALLBACK_ERROR: Record<TransferSource, TransferErrorName> = { download: 'ModelDownloadFailed', import: 'FileUnreadable' };
+const SHOWN_ERRORS: readonly TransferErrorName[] = ['ModelDownloadFailed', 'ModelChecksumMismatch', 'StorageFull', 'StorageFailed', 'FileUnreadable'];
+/** What the screens say for an error they have no line of their own for (an internal error); the failed step is named beside it. */
+const FALLBACK_ERROR: Record<TransferSource, TransferErrorName> = { download: 'ModelDownloadFailed', import: 'StorageFailed' };
 
 const transferError = (name: string, source: TransferSource): TransferErrorName => SHOWN_ERRORS.find((shown) => shown === name) ?? FALLBACK_ERROR[source];
 
@@ -71,14 +75,16 @@ const toTransfer = (download: DownloadDto): ModelTransfer => {
     case 'paused':
       return { kind: 'paused', bundleId: download.bundleId, doneBytes: download.bytesDone, totalBytes: download.bytesTotal };
     case 'waitingForNetwork':
-      return { kind: 'waitingForNetwork', retryInSeconds: download.retryInSeconds, bundleId: download.bundleId, doneBytes: download.bytesDone, totalBytes: download.bytesTotal };
+      return { kind: 'waitingForNetwork', retryInSeconds: download.retryInSeconds, reason: download.reason, bundleId: download.bundleId, doneBytes: download.bytesDone, totalBytes: download.bytesTotal };
     case 'checking':
     case 'unpacking':
       return { kind: 'verifying', bundleId: download.bundleId, source: download.source, stage: download.state };
     case 'failed':
-      return { kind: 'failed', bundleId: download.bundleId, source: download.source, error: transferError(download.error.name, download.source) };
+      return { kind: 'failed', bundleId: download.bundleId, source: download.source, step: download.step, error: transferError(download.error.name, download.source) };
     case 'noSpace':
-      return { kind: 'failed', bundleId: download.bundleId, source: download.source, error: 'StorageFull' };
+      return { kind: 'failed', bundleId: download.bundleId, source: download.source, step: 'download', error: 'StorageFull' };
+    case 'alreadyInstalled':
+      return { kind: 'alreadyInstalled', bundleId: download.bundleId };
   }
 };
 
@@ -87,6 +93,8 @@ export const toModelStatus = (dto: ModelStatusDto): ModelStatus => ({
     id: bundle.id,
     variant: bundle.variant,
     displayName: bundle.name,
+    modelName: bundle.modelName,
+    buildName: bundle.buildName,
     archiveName: bundle.archiveName,
     folderName: bundle.folderName,
     voiceCount: bundle.voiceCount,
@@ -97,6 +105,8 @@ export const toModelStatus = (dto: ModelStatusDto): ModelStatus => ({
     usedByExports: bundle.usedByExports,
   })),
   engine: dto.engine.state,
+  engineMemory: dto.engine.state === 'failed' ? dto.engine.memory : null,
+  failedSwitch: dto.failedSwitch,
   transfer: toTransfer(dto.download),
   // A refused install says how much is free even when the overall number is unknown.
   freeBytes: dto.freeBytes ?? (dto.download.state === 'noSpace' ? dto.download.freeBytes : null),

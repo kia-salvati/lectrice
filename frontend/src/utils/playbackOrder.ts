@@ -1,9 +1,11 @@
-import type { Block, CleanDocument, Sentence } from '../types/document';
+import type { Block, CleanDocument, ReadAloud, Sentence } from '../types/document';
+import { isSkippedBlock } from './blocks.ts';
 
 /**
- * What playback reads, in order, for one setting of "Read code & tables aloud". Built once per (document, readSkipped).
- * Rule for a skipped block (code, table, caption): readSkipped off → its cue if it has one, else nothing;
- * readSkipped on → its own sentences (never the cue). Every other block → its sentences.
+ * What playback reads, in order, for one `ReadAloud` setting. Built once per (document, readAloud).
+ * Rule for a skipped block (code, table, caption): skippedBlocks off → its cue if it has one, else nothing;
+ * on → its own sentences (never the cue). A footnote → its sentences while footnotes is on, else nothing.
+ * Every other block → its sentences (a figure has none).
  * Silent sentences (`speechText: ""`) are left out; they stay on screen as normal text.
  */
 export interface PlaybackOrder {
@@ -23,9 +25,9 @@ export interface PlaybackOrder {
 }
 
 /** The sentences a block reads for this setting, silent ones included. */
-const readSentences = (block: Block, readSkipped: boolean): Sentence[] => {
-  if (!('spoken' in block)) return block.sentences;
-  if (readSkipped) return block.sentences;
+const readSentences = (block: Block, readAloud: ReadAloud): Sentence[] => {
+  if (block.kind === 'footnote') return readAloud.footnotes ? block.sentences : [];
+  if (!isSkippedBlock(block) || readAloud.skippedBlocks) return block.sentences;
   return block.cue ? [block.cue] : [];
 };
 
@@ -34,7 +36,7 @@ const isSilent = (sentence: Sentence): boolean => sentence.speechText === '';
 
 const spokenLength = (sentence: Sentence): number => (sentence.speechText ?? sentence.text).length;
 
-export const buildPlaybackOrder = (document: CleanDocument, readSkipped: boolean): PlaybackOrder => {
+export const buildPlaybackOrder = (document: CleanDocument, readAloud: ReadAloud): PlaybackOrder => {
   const sentenceIds: number[] = [];
   const blockIndexAt: number[] = [];
   const lengths: number[] = [];
@@ -44,7 +46,7 @@ export const buildPlaybackOrder = (document: CleanDocument, readSkipped: boolean
   document.blocks.forEach((block, blockIndex) => {
     for (const sentence of block.sentences) blockIndexOfAny.set(sentence.id, blockIndex);
     if ('cue' in block && block.cue) blockIndexOfAny.set(block.cue.id, blockIndex);
-    for (const sentence of readSentences(block, readSkipped)) {
+    for (const sentence of readSentences(block, readAloud)) {
       if (isSilent(sentence)) {
         nextPositionOfSilent.set(sentence.id, sentenceIds.length);
         continue;
@@ -70,7 +72,7 @@ export const firstPlayableFromBlock = (order: PlaybackOrder, blockIndex: number)
 /**
  * Maps any sentence id onto this order: itself if playable, the next playable one if it is silent,
  * otherwise the first playable sentence from its block on.
- * Used for saved positions, clicks on skipped or silent text, and when the readSkipped switch changes mid-book.
+ * Used for saved positions, clicks on skipped or silent text, and when a "read aloud" switch changes mid-book.
  */
 export const resolvePlayable = (order: PlaybackOrder, sentenceId: number): number | null => {
   if (order.positionOf.has(sentenceId)) return sentenceId;
@@ -93,6 +95,20 @@ export const stepFrom = (order: PlaybackOrder, sentenceId: number, offset: numbe
   return order.sentenceIds[position + offset] ?? null;
 };
 
+/**
+ * The first sentence of the block that far away. Back first goes to the start of the block one is in, as a player does with
+ * tracks. Null past either end.
+ */
+export const paragraphFrom = (order: PlaybackOrder, sentenceId: number, offset: number): number | null => {
+  const position = order.positionOf.get(sentenceId);
+  if (position === undefined) return null;
+  const starts = order.blockIndexAt.flatMap((block, at) => (at === 0 || order.blockIndexAt[at - 1] !== block ? [at] : []));
+  const own = starts.findLastIndex((start) => start <= position);
+  const isInside = position > starts[own];
+  const target = starts[own + offset + (offset < 0 && isInside ? 1 : 0)];
+  return target === undefined ? null : order.sentenceIds[target];
+};
+
 /** The current sentence and the next `ahead` playable ones. */
 export const prefetchWindow = (order: PlaybackOrder, sentenceId: number, ahead: number): number[] => {
   const position = order.positionOf.get(sentenceId);
@@ -106,7 +122,7 @@ export const secondsLeft = (order: PlaybackOrder, sentenceId: number, speed: num
 };
 
 /** Position of any sentence id in the order (resolving non-playable ones), or the end for null / nothing playable. */
-const positionOfAny = (order: PlaybackOrder, sentenceId: number | null): number => {
+export const positionOfAny = (order: PlaybackOrder, sentenceId: number | null): number => {
   const resolved = sentenceId === null ? null : resolvePlayable(order, sentenceId);
   return resolved === null ? order.sentenceIds.length : (order.positionOf.get(resolved) ?? order.sentenceIds.length);
 };
