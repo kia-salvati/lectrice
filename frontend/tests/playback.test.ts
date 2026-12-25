@@ -1046,6 +1046,8 @@ const STANDS_PAUSED: Record<string, { does: (reader: Reader) => Promise<void>; p
   },
 };
 const PAUSE_MS = 5000;
+/** Until then Play is drawn only once the clip is open. */
+const START_SHOWN_AFTER_MS = 250;
 const HALF_SECONDS = 5;
 const hearsHalf = (reader: Reader) => reader.act(() => { reader.audio.currentTime = HALF_SECONDS; });
 
@@ -1064,6 +1066,26 @@ for (const [name, { does, plays, fromItsStart }] of Object.entries(STANDS_PAUSED
     if (!fromItsStart) assert.equal(audio.currentTime, HALF_SECONDS, 'it goes on where it was');
   });
 }
+
+test('Play opens the clip before anything is drawn anew, unless that takes long', async (t) => {
+  const reader = await openReader(t, { at: 1 });
+  const { audio } = reader;
+  audio.opensByHand = true;
+  await reader.togglePlay();
+  assert.deepEqual([reader.now.status, audio.paused, await clipIn(audio)], ['paused', false, 'wav 1']);
+  await reader.act(() => audio.open());
+  assert.equal(reader.now.status, 'playing');
+  await reader.togglePlay();
+  await reader.next();
+  await reader.togglePlay();
+  await reader.wait(START_SHOWN_AFTER_MS - 1);
+  assert.equal(reader.now.status, 'paused');
+  await reader.wait(1);
+  assert.equal(reader.now.status, 'playing');
+  await reader.togglePlay();
+  assert.deepEqual([reader.now.status, audio.paused], ['paused', true], 'and a second press pauses');
+  await reader.act(() => audio.open());
+});
 
 test('a clip that comes while playback is paused waits outside the element, too', async (t) => {
   let answer = () => {};
@@ -1089,6 +1111,7 @@ test('a book that is left while its clip is being opened makes no sound later, a
   const third = await openReader(t, { at: 9 });
   assert.equal(third.audio, audio, 'one element for the life of the page');
   await third.togglePlay();
+  await third.wait(START_SHOWN_AFTER_MS);
   assert.deepEqual([audio.touchedWhileOpening, audio.paused, third.now.status], [0, true, 'preparing']);
   await third.act(() => audio.open());
   assert.deepEqual([await clipIn(audio), audio.paused, third.now.status], ['wav 9', false, 'playing']);

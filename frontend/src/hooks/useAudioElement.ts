@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ClientError, isAbortError } from '../api/errors';
 import { createClipPlayer } from './clipPlayer';
 import type { ClipPlayer } from './clipPlayer';
@@ -19,6 +19,8 @@ export const playbackFailure = (audio: HTMLAudioElement, cause?: unknown): Clien
 
 interface UseAudioElementArgs {
   rate: number;
+  /** The clip in the element is open. */
+  onOpened: () => void;
   /** The clip in the element was played to its end. */
   onEnded: () => void;
   /** The browser can't play the clip in the element, which plays nothing more until another one is put in. */
@@ -29,15 +31,16 @@ interface UseAudioElementArgs {
 let bookPlayer: ClipPlayer | null = null;
 
 /** The audio element for reading a book. It keeps the playback rate, and is silent and empty once the book is left. */
-export const useAudioElement = ({ rate, onEnded, onUnplayable }: UseAudioElementArgs): ClipPlayer => {
+export const useAudioElement = ({ rate, onOpened, onEnded, onUnplayable }: UseAudioElementArgs): ClipPlayer => {
   const [player] = useState(() => (bookPlayer ??= createClipPlayer()));
-  const handlersRef = useRef({ onEnded, onUnplayable });
+  const handlersRef = useRef({ onOpened, onEnded, onUnplayable });
   useEffect(() => {
-    handlersRef.current = { onEnded, onUnplayable };
+    handlersRef.current = { onOpened, onEnded, onUnplayable };
   });
 
   useEffect(() => {
     const stopListening = player.listen({
+      onOpened: () => handlersRef.current.onOpened(),
       onEnded: () => handlersRef.current.onEnded(),
       onFailed: () => handlersRef.current.onUnplayable(playbackFailure(player.audio, player.audio.error)),
     });
@@ -52,21 +55,16 @@ export const useAudioElement = ({ rate, onEnded, onUnplayable }: UseAudioElement
   return player;
 };
 
-/** Plays or pauses the element to match `shouldPlay`. `onRefused` hears why the browser didn't start. */
-export const usePlayPause = (audio: HTMLAudioElement, shouldPlay: boolean, onRefused: (cause: unknown) => void): void => {
+/** Starts the element, or goes on. `onRefused` hears why the browser didn't. */
+export const useStart = (audio: HTMLAudioElement, onRefused: (cause: unknown) => void): (() => void) => {
   const onRefusedRef = useRef(onRefused);
   useEffect(() => {
     onRefusedRef.current = onRefused;
   });
-
-  useEffect(() => {
-    if (!shouldPlay) {
-      audio.pause();
-      return;
-    }
+  return useCallback(() => {
     audio.play().catch((error: unknown) => {
       // AbortError: play() was interrupted by pause() or a new src, which is expected when jumping.
       if (!isAbortError(error)) onRefusedRef.current(error);
     });
-  }, [audio, shouldPlay]);
+  }, [audio]);
 };

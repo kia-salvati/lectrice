@@ -402,8 +402,11 @@ sound has caught up. In the AppImage's log: 53.6 s after the clip was loaded the
 | played and then paused, also at once after Play | 0.0 s | 0.0 s |
 | loaded only at Play | 0.03 s | 0.03 s |
 
-**The rule** (`hooks/clipPlayer.ts`, `useSentenceAudio`): the clip of a sentence is fetched as before, but goes into the element only when the reader wants to hear it. Once something of it was heard it may stay there, paused for any time,
-and Play goes on where it was. `useSentenceAudio` has two steps for that: an effect fetches, and a layout effect puts the clip in. "Layout", so that Play never draws "Preparing audio…" for a clip that is there.
+**The rule** (`hooks/clipPlayer.ts`, `useSentenceAudio`): the clip of a sentence is fetched as before, but goes into the element only when the reader wants to hear it, and is started in the same moment. Once something of it was
+heard it may stay there, paused for any time, and Play goes on where it was.
+
+**Play must not wait for the drawing.** Opening a clip needs the page's thread. In a book of 1,000 pages WebKitGTK 2.54 needs 100 to 300 ms to draw the page again after any change, and that came first: 0.3 to 0.6 s from the key to
+the voice. So `usePlayback` knows three wishes: `pause`, `start` and `play`. With `start` the clip is being opened and the screen still shows what it showed; `play` comes when the clip is open, or after a quarter of a second.
 
 **Looked at, everywhere a clip could stand unplayed:**
 - Opened book, steps and jumps while paused, the sentence after the sleep timer, a new voice or speed before Play, a clip that comes only after a pause: followed the old rule, are put in at Play now.

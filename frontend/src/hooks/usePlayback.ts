@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { hasErrorName, toAppError } from '../api/errors';
 import type { AppError } from '../api/errors';
 import { SECONDS_PER_CHAR } from '../config/constants';
@@ -12,7 +12,7 @@ import { speedRate } from '../utils/speed';
 import { readAloudSetting, speedSetting } from './settings';
 import { useStepBack } from './useStepBack';
 import { useStoredSetting } from './storedSetting';
-import { playbackFailure, useAudioElement, usePlayPause } from './useAudioElement';
+import { playbackFailure, useAudioElement, useStart } from './useAudioElement';
 import { useMediaSession } from './useMediaSession';
 import { useReadingPlace } from './useReadingPlace';
 import { useSavedPosition } from './useSavedPosition';
@@ -69,9 +69,17 @@ export interface Playback {
   skipFailedSentence: () => void;
 }
 
-const playbackStatus = ({ ended, playing, isLoaded }: { ended: boolean; playing: boolean; isLoaded: boolean }): PlaybackStatus => {
+/**
+ * What the reader wants. `start`: Play was pressed and the clip is being opened. Nothing is drawn anew until it is open, because WebKitGTK needs
+ * up to a third of a second to draw the page of a long book, and the sound would come only after that.
+ */
+type Wish = 'pause' | 'start' | 'play';
+/** A clip that takes longer to open is not waited for: the reader must see that Play was pressed. */
+const START_SHOWN_AFTER_MS = 250;
+
+const playbackStatus = ({ ended, wish, isLoaded, isAtHand }: { ended: boolean; wish: Wish; isLoaded: boolean; isAtHand: boolean }): PlaybackStatus => {
   if (ended) return 'ended';
-  if (!playing) return 'paused';
+  if (wish === 'pause' || (wish === 'start' && isAtHand)) return 'paused';
   return isLoaded ? 'playing' : 'preparing';
 };
 
@@ -81,7 +89,7 @@ export const usePlayback = ({ document, voiceId, canPlay: engineCanPlay, onEngin
   const [readAloud, setReadAloud] = useStoredSetting(readAloudSetting);
   const [speedPercent, setSpeedPercent] = useStoredSetting(speedSetting);
   const rate = speedRate(speedPercent);
-  const [wantsToPlay, setWantsToPlay] = useState(false);
+  const [wish, setWish] = useState<Wish>('pause');
   const [audioError, setAudioError] = useState<AppError | null>(null);
 
   const order = useMemo(() => buildPlaybackOrder(document, readAloud), [document, readAloud]);
@@ -90,24 +98,32 @@ export const usePlayback = ({ document, voiceId, canPlay: engineCanPlay, onEngin
 
   const player = useAudioElement({
     rate,
+    onOpened: () => {
+      if (holdsCurrent()) setWish((last) => (last === 'start' ? 'play' : last));
+    },
     onEnded: () => {
       if (!holdsCurrent()) return;
       // The sleep timer pauses at the next sentence, so Play goes on from there.
       const isTimeToSleep = sleep.stopsNow();
-      if (!place.advance() || isTimeToSleep) setWantsToPlay(false);
+      if (!place.advance() || isTimeToSleep) setWish('pause');
     },
     onUnplayable: (failure) => {
       const isCurrent = holdsCurrent();
       drop();
       if (!isCurrent) return;
-      setWantsToPlay(false);
+      setWish('pause');
       setAudioError(failure);
     },
   });
 
   // The engine failing (canPlay false) stops playback without extra state.
-  const isPlaying = wantsToPlay && canPlay;
-  const { isLoaded, holdsCurrent, reload, drop } = useSentenceAudio({
+  const isPlaying = wish !== 'pause' && canPlay;
+  const start = useStart(player.audio, (cause) => {
+    console.error('Audio play() failed', cause);
+    setWish('pause');
+    if (!(cause instanceof DOMException && cause.name === 'NotAllowedError')) setAudioError(playbackFailure(player.audio, cause));
+  });
+  const { isLoaded, isAtHand, holdsCurrent, reload, drop } = useSentenceAudio({
     player,
     documentId: document.id,
     order,
@@ -117,8 +133,9 @@ export const usePlayback = ({ document, voiceId, canPlay: engineCanPlay, onEngin
     readAloud,
     isEnabled: canPlay,
     isWanted: isPlaying,
+    onIn: start,
     onFailed: (cause) => {
-      setWantsToPlay(false);
+      setWish('pause');
       if (hasErrorName(cause, 'SpeechEngineUnavailable')) {
         onEngineUnavailable();
         return;
@@ -128,13 +145,18 @@ export const usePlayback = ({ document, voiceId, canPlay: engineCanPlay, onEngin
     },
   });
 
-  usePlayPause(player.audio, isPlaying && isLoaded, (cause) => {
-    console.error('Audio play() failed', cause);
-    setWantsToPlay(false);
-    if (!(cause instanceof DOMException && cause.name === 'NotAllowedError')) setAudioError(playbackFailure(player.audio, cause));
-  });
+  useEffect(() => {
+    if (wish !== 'start') return;
+    const timer = setTimeout(() => setWish('play'), START_SHOWN_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [wish]);
+  const isInOrder = isPlaying && isLoaded;
+  useEffect(() => {
+    if (isInOrder) start();
+    else player.audio.pause();
+  }, [player, isInOrder, start]);
 
-  const status = playbackStatus({ ended, playing: isPlaying, isLoaded });
+  const status = playbackStatus({ ended, wish: isPlaying ? wish : 'pause', isLoaded, isAtHand });
   const sleep = useSleepTimer({ audio: player.audio, toc: document.toc, order, currentSentenceId, isSounding: status === 'playing' });
 
   const { save: savePosition, heardAt, movedInSilence, problem: placeProblem, dismissProblem: dismissPlaceProblem } = useSavedPosition(document, currentSentenceId, status === 'playing');
@@ -146,7 +168,7 @@ export const usePlayback = ({ document, voiceId, canPlay: engineCanPlay, onEngin
 
   const pause = useCallback(() => {
     isWaitingRef.current = false;
-    setWantsToPlay(false);
+    setWish('pause');
     savePosition();
   }, [savePosition]);
 
@@ -158,8 +180,9 @@ export const usePlayback = ({ document, voiceId, canPlay: engineCanPlay, onEngin
     if (ended) place.startOver();
     else if (steps > 0) place.stepBack(steps);
     // After a failure nothing else asks for the audio again; a request that is still under way is shared.
-    if (!isLoaded) reload();
-    setWantsToPlay(true);
+    if (!isAtHand) reload();
+    // A clip that was paused in the middle is open.
+    setWish(isLoaded ? 'play' : 'start');
   };
 
   const togglePlay = () => (isPlaying ? pause() : play());
@@ -186,12 +209,12 @@ export const usePlayback = ({ document, voiceId, canPlay: engineCanPlay, onEngin
   const retryAudio = useCallback(() => {
     setAudioError(null);
     reload();
-    setWantsToPlay(canPlay);
+    setWish(canPlay ? 'start' : 'pause');
   }, [canPlay, reload]);
 
   const skipFailedSentence = useCallback(() => {
     next();
-    setWantsToPlay(canPlay);
+    setWish(canPlay ? 'start' : 'pause');
   }, [next, canPlay]);
 
   useMediaSession({ title: document.title, status, play, pause, next, previous });

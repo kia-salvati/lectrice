@@ -1,4 +1,6 @@
 export interface ClipListener {
+  /** The clip that was put in is open: what is asked of the element now happens at once. */
+  onOpened?: () => void;
   /** The clip was played to its end. */
   onEnded: () => void;
   /** The clip can't be opened or played on. Nothing is heard until another one is put in. */
@@ -64,6 +66,7 @@ export const createClipPlayer = (): ClipPlayer => {
 
   audio.addEventListener('loadedmetadata', () => {
     isOpening = false;
+    listener?.onOpened?.();
     change();
   });
   audio.addEventListener('ended', () => listener?.onEnded());
