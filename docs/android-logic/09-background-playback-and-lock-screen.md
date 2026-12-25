@@ -66,6 +66,7 @@ show the section title instead). Next/previous everywhere means the next/previou
 | Previous (card, headset triple press, Bluetooth previous) | **previous sentence**, strictly (`setMaxSeekToPreviousPositionMs(0)` so it never restarts the current item) |
 | Seek bar | removed: the session drops `COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM` (per-sentence seeking means nothing). Whether One UI then hides the bar is UNVERIFIED; book-level seeking is in the player sheet |
 | Stop / dismiss the notification while paused | stops the service, saves the position, `stop_read_ahead` |
+| Swipe the app away while paused | the same at once, and the engine is unloaded (file 08 §3.3). While it plays, or a call interrupts it, it goes on |
 
 Media3's default notification and button layout are used (no custom layout in v1).
 

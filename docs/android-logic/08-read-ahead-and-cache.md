@@ -66,7 +66,8 @@ those `speak_sentence` calls would plan a new read-ahead and undo the stop.
 |---|---|---|---|---|
 | 1 | No current book (stopped, notification dismissed, app swiped away while stopped), **another book opened**, the book was removed (file 21) | Off | at once | play in a book |
 | 2 | Sleep timer fired (file 15) | Off | at once (the user is going to sleep) | play |
-| 3 | Paused (by the user, audio focus loss, headphones unplugged) for **≥ 60 s** | Off | 60 s after the pause | play |
+| 3 | Paused (by the user, another app that keeps the sound, headphones unplugged, a voice that failed; also while the player still waited for speech) **and the app isn't on the screen**: another app, the home screen, the screen off, swiped away. Also a book that was only opened | Off | at once | play, or back in the app within the 60 s of rule 3b |
+| 3b | Paused with the app open, or interrupted by a call that gives the sound back, for **≥ 60 s** | Off | 60 s after the pause | play |
 | 4 | `onTrimMemory(TRIM_MEMORY_BACKGROUND)` or higher while **not playing** | Off, then `unload_engine()` | at once | play (the engine loads again: "Preparing audio…") |
 | 5 | Thermal status **CRITICAL or higher** (`PowerManager.getCurrentThermalStatus() ≥ THERMAL_STATUS_CRITICAL`, API 29+, listener `addThermalStatusListener`) | Off | at once | status ≤ MODERATE for **2 min** (then Full, or Reduced if rule 6/7 holds) |
 | 6 | Thermal status **SEVERE** while playing | Reduced | at once | status ≤ MODERATE for 2 min |
@@ -85,7 +86,21 @@ those `speak_sentence` calls would plan a new read-ahead and undo the stop.
 | Model (bundle) change | `stop_all_read_ahead()` (C13), `reload_engine(bundle)`, then a plan for the new engine id |
 | "Read code & tables aloud" change | `stop_read_ahead(docId)`, new playback order → new plan |
 
-Also: **no playback and no job for 5 min** → `unload_engine()` (spec §5.4); the next play loads it again.
+**Why 60 s with the app open (chosen 2026-12-25; the user only asked that a book that is paused and left stops):** a minute makes a reserve of 1 to 3 minutes of listening, enough for a pause to look at something,
+and never the whole 10. Once the app is left nobody waits for it, so nothing more is planned. The player still fills its own buffer (at most 15 s of
+speech), so Play after coming back starts at once. After coming back nothing is made until Play, which plans
+again at once. A call keeps the minute, because the reading goes on by itself.
+
+**Swiped away** while nothing is read: the player lets go of what it loads, the media service and its notification end, and `unload_engine()` comes at
+once instead of after 5 minutes. An export, a download or a chapter that is prepared has its own service, holds the engine and goes on.
+
+**The computer helper** follows the same modes. When a chapter is prepared on the computer the link stays, but the listener's 30 minutes are dropped
+(`helper_stop_document`).
+
+A request that was on its way when the mode went Off can plan after the stop; the stop is then repeated.
+
+Also: **no playback and no job for 5 min** → `unload_engine()` (spec §5.4), also after a load that nobody held (a voice sample, a jump while paused, the
+helper); the next play loads it again.
 
 **Exports** follow rules 5–7 too (file 10 §3.7): thermal CRITICAL pauses a running export (reason `System`) until status
 ≤ MODERATE for 2 min; battery saver or low battery while not charging pauses it as well and it continues on charging.
@@ -178,6 +193,7 @@ Each mode change is logged once: `read_ahead_mode from=Full to=Off reason=paused
 | 10 listening-minutes ahead, ~1 hour kept, both scaled by speed | user | 2026-10-21 |
 | Phone cap 1024 MB | spec §5.2 (proposed there, kept) | 2026-10-23 |
 | Stop read-ahead after 60 s paused; unload the engine after 5 min idle | spec §5.4, §8.1 (proposed there, kept) | 2026-10-23 |
+| Paused and the app left: nothing more is made ahead, at once | user | 2026-12-25 |
 | ~~Clips in `filesDir`, not `cacheDir`~~ → clips in **`cacheDir`**, visible and clearable from Android's Settings | user request, Opus (file 20) | 2026-10-24 |
 | The governor's modes Full / Reduced (2 min) / Off and the rules of §3.3 (pause 60 s, sleep timer, battery saver or ≤ 15 %, thermal SEVERE / CRITICAL) | Opus, from the user's request for a concrete stop rule | 2026-10-24 |
 | Read-ahead setting 5 / 10 / 20 | spec §11.5 | 2026-10-23 |
@@ -188,6 +204,7 @@ Open (spike): whether some phones need Prepare (file 14).
 
 - [ ] After the first sentence, a 30-minute listen at 1× and at 1.5× on the S26 Ultra has no buffering (spike M-i green).
 - [ ] Logs show read-ahead stops 60 s after pause and the engine unloads after 5 min idle.
+- [ ] Paused and then home, screen off or swiped away: the log shows Off at once, and no new clip but the player's own 15 s.
 - [ ] While paused for 2 min with ExoPlayer still loading, no new read-ahead plan appears in the logs (`plan_ahead = false`).
 - [ ] Battery saver on while playing → the plan log shows 2 min ahead; off → back to the setting. Paused in saver → Off at once.
 - [ ] A thermal test hook (debug) reporting SEVERE → Reduced; CRITICAL → Off and a running export pauses; MODERATE for 2 min →

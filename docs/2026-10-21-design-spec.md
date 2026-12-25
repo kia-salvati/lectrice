@@ -91,7 +91,7 @@ raised by registry name. Every call boundary is logged.
 **Speech worker:** one dedicated thread owns the engine and takes jobs from a **priority queue**:
 (1) the sentence the listener needs now, (2) read-ahead, (3) export. Requests for the same
 `AudioKey` that are already in flight are merged. There is one listener: read-ahead of a book or voice they left is
-dropped, and while they are paused (no sentence for 60 s) an export goes before the read-ahead. Audio is always made at **1× speed**; the browser
+dropped, and while nobody listens (no sentence asked for within 60 s: paused, the window or the page gone) the read-ahead rests. Audio is always made at **1× speed**; the browser
 applies the chosen speed (`playbackRate`, pitch preserved), so the cache stays valid at any speed.
 
 **Measured speed (2026-10-21, an 8-core laptop, CPU only, `af_heart`, one

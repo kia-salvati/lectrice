@@ -429,6 +429,13 @@ with a test on the old code:
 **Leaving a book for the library** ends its read-ahead at once (2026-12-24): the core can't tell that a book was closed when no other one is opened, so the page says it with
 `DELETE /api/documents/{id}/read-ahead`, as the phone's shell does with `stop_read_ahead`. Only when a tab of the browser page is closed without that does an export still wait for up to a minute.
 
+**While nobody listens the read-ahead rests** (2026-12-25). It only gave way to exports before, and went on until the 10 minutes were made: after a pause, with the window minimised, after a book was opened without Play, for a tab that was closed, and for a page whose
+process had died (4.4 times as fast as speech: up to 2.5 minutes of full load, twice that at speed 2). Now nothing more is made ahead when no sentence was asked for within a minute (`LISTENER_IDLE_AFTER`), and what is queued goes on with the next one.
+- A reader asks at every sentence, so listening never comes near the minute. One sentence that is heard for longer than that only makes the read-ahead rest until it ends.
+- Exports and "Prepare" ask at a priority of their own and go on. So does a phone's audio at the gate, which the read-ahead no longer asks for its turn meanwhile.
+- The phone's shell stops the read-ahead itself, at once when the app is left (`docs/android-logic/08-read-ahead-and-cache.md`); it doesn't need this.
+- Looked at on the desktop and fine: a book left for the library ends its read-ahead at once, closing the window ends the app, "stay awake" ends 90 s after a page that says nothing, and a phone that is gone is noticed after 15 s, with its queue.
+
 ## For the shells
 - After the Windows test: `AudioExport.waiting_for_other_speech` (`waitingForOtherSpeech`) is new. The page shows "Waiting to start…" for it, and beside the progress "Waiting…" instead of the time left once
   something is done. Phone: the record of the FFI needs the
