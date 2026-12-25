@@ -416,6 +416,16 @@ the voice. So `usePlayback` knows three wishes: `pause`, `start` and `play`. Wit
 - A book that has ended, "Try again", the voice sample: they load and play at once, or play what was heard already. No change.
 - The phone helper makes its speech beside the page and never touches the element.
 
+**The end that never came** (found in the long runs for this version, the old page has it, too). Now and then the reading stood still for good at a sentence of about 0.65 s: heard to its end, no `ended`, no error. The cause is in GStreamer
+1.20.3's `decodebin3`, shown with its own log and without Lectrice. One thread puts "the end" into a queue; another takes it out and sends a new beginning and the final end into the same pad. When the first thread hasn't come back yet, on a busy
+computer, the pad counts as ended after that, and the final end is "Received event on EOS pad. Discarding". It needs an empty queue, so only clips that fit into the next buffer, about a second, are hit: 24 of 157 clips of 0.8 s
+while three apps were working, none of 121 on a quiet laptop, and none with 1.22.0, 1.24.2 and 1.26.2 (64 to 85 busy clips each).
+In the page the element then has `currentTime` = `duration`, `paused` false and even `ended` true (WebKit works that out from the position); only the event is missing.
+The rule in `clipPlayer`: a clip that is played and stands at its end for a quarter to half a second is over, whoever says so. Nothing is put in again, skipped or said twice, and a slow voice, a pause or a sound server that is gone
+can't look like it, because then the position isn't at the end. The console says each time that it acted.
+Measured on GitHub's libraries, an invented book of very short sentences, four windows and 24 busy programs: the old page stood still 3 times in 571 sentences; the new one never in 2,637, with ten ends that the page
+noticed itself. The next sentence came at most 0.6 s after the clip was over. GStreamer 1.28.1 (Fedora 44) lost no end in 470 sentences.
+
 **Two side effects.** A voice that is changed before Play is heard at once; before, the first sentence still came in the old one. And WebKitGTK now started its sound system only at the first Play, which took a second on a busy
 laptop. So the player asks `canPlayType` when it is made, which starts it while the book opens, as before.
 

@@ -20,6 +20,8 @@ A small version for Lectrice for desktop 0.3.0 and Lectrice for Android 0.2.0. N
 ### Fixed
 - **Silence after Play on Linux.** After opening a book or going to another sentence, Play was silent for as long as you had waited before it, in the AppImage and on Ubuntu 22.04 and Debian 12.
   An older version of the sound library GStreamer lets its clock run while a loaded sentence waits. The page now loads a sentence only when it is to be heard.
+- **Reading stopped by itself after a very short sentence,** now and then on a busy computer, with the GStreamer of Ubuntu 22.04, so in the AppImage, too. It loses the end of a clip that is shorter than about a second. The
+  page now notices by itself that a clip is over.
 - **Speech was made ahead although nobody listened:** after a pause, with the window minimised, after the page was closed, and after a book was only opened, until the next 10 minutes were made. The
   read-ahead now rests a minute after the last sentence that was asked for, and goes on with the next one. Exports, "Prepare this chapter" and the speech for a phone go on as before.
 - A voice that is changed before Play is heard from that sentence on. Before, the first sentence still came in the old voice.
