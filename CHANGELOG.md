@@ -13,6 +13,18 @@ Android and desktop apps pull by tag. While in beta (0.x), a change to a core tr
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-25
+
+A small version for Lectrice for desktop 0.3.0. The core is the same as in 0.5.0; only the page changed.
+
+### Fixed
+- **Silence after Play on Linux.** After opening a book or going to another sentence, Play was silent for as long as you had waited before it, in the AppImage and on Ubuntu 22.04 and Debian 12.
+  An older version of the sound library GStreamer lets its clock run while a loaded sentence waits. The page now loads a sentence only when it is to be heard.
+- A voice that is changed before Play is heard from that sentence on. Before, the first sentence still came in the old voice.
+
+### Changed
+- Vite 8.3.7, which fixes a critical flaw of its development server (GHSA-p4f5-76q4-ffq7). The finished page never had it.
+
 ## [0.5.0] - 2026-12-24
 
 PDFs come out in the order you would read them, with their pictures, and there are many small comforts for reading and listening. The apps
@@ -477,7 +489,8 @@ Prepares the core and the web app for the desktop app (`lectrice-desktop`). No t
 The first release: PDF → cleaned reading view → Kokoro `af_heart` reading sentence by sentence, with read-ahead,
 an audio cache, reading positions, recent documents and MP3/M4B export.
 
-[Unreleased]: https://github.com/kia-salvati/lectrice/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/kia-salvati/lectrice/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/kia-salvati/lectrice/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/kia-salvati/lectrice/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kia-salvati/lectrice/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/kia-salvati/lectrice/compare/v0.2.0...v0.3.0
