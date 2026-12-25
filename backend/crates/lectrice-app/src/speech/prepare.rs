@@ -276,6 +276,8 @@ mod tests {
             sentence_id: SentenceId(2),
         };
         cache.put(&cached, b"cached").unwrap();
+        // Only the read-ahead rests while nobody listens.
+        jobs.deps.worker.listener_paused();
 
         let args = PrepareArgs {
             document_id: document.id.clone(),
