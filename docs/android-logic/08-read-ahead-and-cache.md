@@ -91,8 +91,9 @@ and never the whole 10. Once the app is left nobody waits for it, so nothing mor
 speech), so Play after coming back starts at once. After coming back nothing is made until Play, which plans
 again at once. A call keeps the minute, because the reading goes on by itself.
 
-**Swiped away** while nothing is read: the player lets go of what it loads, the media service and its notification end, and `unload_engine()` comes at
-once instead of after 5 minutes. An export, a download or a chapter that is prepared has its own service, holds the engine and goes on.
+**Swiped away** while nothing is read: the player lets go of what it loads, the media service and its notification end, and `unload_engine()` comes
+after 3 seconds instead of 5 minutes. An export or a chapter that is prepared has its own service, holds the engine and goes on; the 3 seconds are for one
+that was asked for with the last touch. A download needs no engine.
 
 **The computer helper** follows the same modes. When a chapter is prepared on the computer the link stays, but the listener's 30 minutes are dropped
 (`helper_stop_document`).

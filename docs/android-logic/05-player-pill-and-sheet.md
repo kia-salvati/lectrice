@@ -168,7 +168,7 @@ stateDiagram-v2
 
 | State | Pill | Sheet |
 |---|---|---|
-| Loading the book | disabled (40 % `line` icons, no actions) | can't open |
+| Loading or updating the book | disabled (40 % `line` icons, no actions), but Play is kept for this book: the button looks like "Preparing", the book plays once it is there, and a second press takes that back (2026-12-25; before, Play started the book that was still in the player). Leaving the reader drops it, too | can't open |
 | Preparing | spinner status; the ⏯ circle becomes `accentContainer` with an `onAccentContainer` pause icon and a 2 dp `accent` ring spinning (R3) | same in its transport |
 | Error | "Voice unavailable" / "Voice not installed" | transport disabled; speed/voice/sleep still editable; export row disabled with "Needs the voice" (**new**) |
 | Offline | no difference | no difference |
