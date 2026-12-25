@@ -9,10 +9,12 @@ export interface ClipListener {
 export interface ClipPlayer {
   /** To play, pause, and set rate and volume. */
   readonly audio: HTMLAudioElement;
-  /** Puts a clip in as soon as the element may be touched, and says so. Only the clip that was asked for last gets in. */
+  /** Puts a clip in, to be played at once, as soon as the element may be touched, and says so. Only the clip that was asked for last gets in. */
   put: (clip: Blob, onIn: () => void) => void;
   /** Forgets the clip that waits to get in. The one in the element stays. */
   withdraw: () => void;
+  /** Something of the clip in the element was heard, so it may stand paused. */
+  isHeard: () => boolean;
   /** Silent at once, and empty as soon as the element may be touched. */
   empty: () => void;
   /** One listener at a time. Answers how to stop listening. */
@@ -24,10 +26,16 @@ export interface ClipPlayer {
  *
  * WebKitGTK stands still for good when a clip is replaced or taken away while it is being opened: the page's thread waits for the thread
  * that opens the clip, and that one for the page's. So a clip stays until its length is known or it has failed, with its data.
+ *
+ * And no clip may wait in the element for its first `play()`: put it in when it is to be heard. The clock of GStreamer before 1.24
+ * (Ubuntu 22.04, Debian 12, our AppImage) runs while a clip waits, and after `play()` it is silent for as long as it had waited.
+ * Once it has played, a clip can be paused for any time.
  */
 export const createClipPlayer = (): ClipPlayer => {
   const audio = new Audio();
   audio.preload = 'auto';
+  // The answer is known. Asking starts WebKitGTK's sound system, which takes a moment and would otherwise delay the first Play.
+  audio.canPlayType('audio/wav');
   /** Of the clip in the element. */
   let url: string | null = null;
   let isOpening = false;
@@ -76,6 +84,7 @@ export const createClipPlayer = (): ClipPlayer => {
     withdraw: () => {
       waiting = null;
     },
+    isHeard: () => audio.currentTime > 0,
     empty: () => {
       audio.pause();
       waiting = null;

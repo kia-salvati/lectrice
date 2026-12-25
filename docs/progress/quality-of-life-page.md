@@ -19,7 +19,7 @@ A script also drove the whole reader in Chrome at 1240, 900 and 400 px before an
 | `useReadingPlace` | where the reader is, and moving; knows no sound |
 | `clipPlayer` (not React) | the only code that changes the clip in an audio element, and when it may (since round 15) |
 | `useAudioElement` | the one audio element: rate, events, play and pause |
-| `useSentenceAudio` | puts the current sentence into it, fetches the next two |
+| `useSentenceAudio` | fetches the current sentence and the next two, and puts the current one into it when it is to be heard |
 | `useSavedPosition` | when the place is saved |
 | `usePlayback` | joins them; holds whether the reader wants it to play |
 
@@ -387,6 +387,34 @@ The stress runs in the real window are in the desktop's note. In Chrome with the
 `npm test` (324), lint, build for web and desktop.
 
 **Asked in the same report: does the page try again by itself when a sentence "couldn't be played"?** No. It pauses and says so; Play or "Try again" loads the sentence again, which works once the sound server is there.
+
+## No clip waits in the element for its first Play (2026-12-25, version 0.5.1)
+**The fault:** in the Linux files that GitHub built on Ubuntu 22.04, Play was silent for as long as a book had stood open, or since the last step: 0.3 to 8 s and more. Builds from the laptop took 0.1 s.
+
+**The cause** is GStreamer's, before 1.24, and was measured without Lectrice. A clip that is loaded is "paused" for GStreamer until its first `play()`. The clock of its PulseAudio output should stand still meanwhile.
+In 1.20.3 (Ubuntu 22.04, so the AppImage everywhere) and 1.22.0 (Debian 12) it runs. Play takes the clock's time as the clip's beginning, then the real sound starts to count from zero, and the clock stands until the
+sound has caught up. In the AppImage's log: 53.6 s after the clip was loaded the clock says 53.62, and still says so 9 s after Play. In 1.24.2, 1.26.2 and 1.28.1 it says 0.
+
+| 4 s in this state, then Play | 1.20.3, 1.22.0 | 1.24.2, 1.26.2, 1.28.1 |
+|---|---|---|
+| loaded, never played | **4.0 s silent** | 0.0 s |
+| the same, and a seek before Play | **4.0 s** | 0.0 s |
+| played and then paused, also at once after Play | 0.0 s | 0.0 s |
+| loaded only at Play | 0.03 s | 0.03 s |
+
+**The rule** (`hooks/clipPlayer.ts`, `useSentenceAudio`): the clip of a sentence is fetched as before, but goes into the element only when the reader wants to hear it. Once something of it was heard it may stay there, paused for any time,
+and Play goes on where it was. `useSentenceAudio` has two steps for that: an effect fetches, and a layout effect puts the clip in. "Layout", so that Play never draws "Preparing audio…" for a clip that is there.
+
+**Looked at, everywhere a clip could stand unplayed:**
+- Opened book, steps and jumps while paused, the sentence after the sleep timer, a new voice or speed before Play, a clip that comes only after a pause: followed the old rule, are put in at Play now.
+- Paused before anything was heard (Play and at once Pause): put in again at Play.
+- Paused in the middle, a note, another speed or an engine that was away meanwhile: the clip stays, nothing is lost or said twice.
+- A step away and back: the sentence starts from its beginning, as before.
+- A book that has ended, "Try again", the voice sample: they load and play at once, or play what was heard already. No change.
+- The phone helper makes its speech beside the page and never touches the element.
+
+**Two side effects.** A voice that is changed before Play is heard at once; before, the first sentence still came in the old one. And WebKitGTK now started its sound system only at the first Play, which took a second on a busy
+laptop. So the player asks `canPlayType` when it is made, which starts it while the book opens, as before.
 
 ## Frontend ideas used here
 - **Portal** (`createPortal`): a component draws something at another place of the page and keeps its state. The open book draws "Chapters" into the strip above it that way.

@@ -80,7 +80,7 @@ beforeEach(() => {
   server.savingTakes = null;
   server.failing.clear();
   server.slow.clear();
-  if (FakeAudio.current) Object.assign(FakeAudio.current, { opensByHand: false, touchedWhileOpening: 0, loads: 0, duration: 10, currentTime: 0, readyState: 4, volume: 1 });
+  if (FakeAudio.current) Object.assign(FakeAudio.current, { opensByHand: false, touchedWhileOpening: 0, loads: 0, duration: 10, currentTime: 0, readyState: 4, volume: 1, soundsAtOnce: true, waits: [] });
   serve(async ({ method, url, init }) => {
     const audio = /\/documents\/lamp-book\/sentences\/(\d+)\/audio$/.exec(url.pathname);
     if (audio) {
@@ -966,6 +966,117 @@ for (const [name, { does, plays }] of Object.entries(WHILE_OPENING)) {
     else assert.equal(audio.paused, true);
   });
 }
+
+/** Every way to stand paused, and how Play goes on from there: the sentence, and whether it starts from its beginning. */
+const STANDS_PAUSED: Record<string, { does: (reader: Reader) => Promise<void>; plays: number; fromItsStart: boolean }> = {
+  'the book was opened': { does: () => Promise.resolve(), plays: 1, fromItsStart: true },
+  'steps while paused': { does: async (reader) => { await reader.next(); await reader.next(); await reader.previous(); }, plays: 2, fromItsStart: true },
+  'a jump while paused': { does: (reader) => reader.pressSentence(7), plays: 7, fromItsStart: true },
+  'a pause in the middle of a sentence': { does: async (reader) => { await reader.togglePlay(); await hearsHalf(reader); await reader.togglePlay(); }, plays: 1, fromItsStart: false },
+  'a pause before anything was heard': {
+    does: async (reader) => {
+      reader.audio.soundsAtOnce = false;
+      await reader.togglePlay();
+      await reader.togglePlay();
+      reader.audio.soundsAtOnce = true;
+    },
+    plays: 1,
+    fromItsStart: true,
+  },
+  'a pause, then a step away and back': {
+    does: async (reader) => {
+      await reader.togglePlay();
+      await hearsHalf(reader);
+      await reader.togglePlay();
+      await reader.next();
+      await reader.previous();
+    },
+    plays: 1,
+    fromItsStart: true,
+  },
+  'a pause, then another speed': {
+    does: async (reader) => {
+      await reader.togglePlay();
+      await hearsHalf(reader);
+      await reader.togglePlay();
+      await reader.act((playback) => playback.setSpeedPercent(150));
+    },
+    plays: 1,
+    fromItsStart: false,
+  },
+  'a pause, then another voice': {
+    does: async (reader) => {
+      await reader.togglePlay();
+      await hearsHalf(reader);
+      await reader.togglePlay();
+      await reader.change({ voiceId: 'emma' });
+    },
+    plays: 1,
+    fromItsStart: false,
+  },
+  'another speed and voice before the first Play': {
+    does: async (reader) => {
+      await reader.act((playback) => playback.setSpeedPercent(150));
+      await reader.change({ voiceId: 'emma' });
+    },
+    plays: 1,
+    fromItsStart: true,
+  },
+  'the sleep timer': {
+    does: async (reader) => {
+      await reader.togglePlay();
+      await reader.sleepAfter(15);
+      await reader.wait(15 * MINUTE_MS);
+      await reader.sentenceEnds();
+    },
+    plays: 2,
+    fromItsStart: true,
+  },
+  'a note': { does: async (reader) => { await reader.togglePlay(); await hearsHalf(reader); await reader.act((playback) => playback.waitForNote()); }, plays: 1, fromItsStart: false },
+  'an engine that was away': {
+    does: async (reader) => {
+      await reader.togglePlay();
+      await hearsHalf(reader);
+      await reader.togglePlay();
+      await reader.change({ canPlay: false });
+      await reader.change({ canPlay: true });
+    },
+    plays: 1,
+    fromItsStart: false,
+  },
+};
+const PAUSE_MS = 5000;
+const HALF_SECONDS = 5;
+const hearsHalf = (reader: Reader) => reader.act(() => { reader.audio.currentTime = HALF_SECONDS; });
+
+for (const [name, { does, plays, fromItsStart }] of Object.entries(STANDS_PAUSED)) {
+  test(`no clip waits in the element for its first play(): ${name}`, async (t) => {
+    const reader = await openReader(t, { at: 1 });
+    await does(reader);
+    const { audio } = reader;
+    assert.deepEqual([reader.now.status, audio.paused], ['paused', true]);
+    audio.waits = [];
+    const { loads } = audio;
+    await reader.wait(PAUSE_MS);
+    await reader.togglePlay();
+    assert.deepEqual([place(reader), audio.paused, await clipIn(audio)], [{ at: plays, status: 'playing' }, false, `wav ${plays}`]);
+    assert.deepEqual([audio.waits, audio.loads - loads], fromItsStart ? [[0], 1] : [[], 0]);
+    if (!fromItsStart) assert.equal(audio.currentTime, HALF_SECONDS, 'it goes on where it was');
+  });
+}
+
+test('a clip that comes while playback is paused waits outside the element, too', async (t) => {
+  let answer = () => {};
+  server.slow.set(3, new Promise((resolve) => { answer = resolve; }));
+  const reader = await openReader(t, { at: 3 });
+  await reader.togglePlay();
+  await reader.togglePlay();
+  await reader.act(answer);
+  assert.deepEqual([place(reader), reader.audio.loads], [{ at: 3, status: 'paused' }, 0]);
+  await reader.wait(PAUSE_MS);
+  await reader.togglePlay();
+  assert.deepEqual([place(reader), reader.audio.waits, askedFor().filter((id) => id === 3).length], [{ at: 3, status: 'playing' }, [0], 1]);
+});
 
 test('a book that is left while its clip is being opened makes no sound later, and the next book plays its own', async (t) => {
   const reader = await openReader(t, { at: 3 });

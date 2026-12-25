@@ -105,6 +105,8 @@ export const usePlayback = ({ document, voiceId, canPlay: engineCanPlay, onEngin
     },
   });
 
+  // The engine failing (canPlay false) stops playback without extra state.
+  const isPlaying = wantsToPlay && canPlay;
   const { isLoaded, holdsCurrent, reload, drop } = useSentenceAudio({
     player,
     documentId: document.id,
@@ -114,6 +116,7 @@ export const usePlayback = ({ document, voiceId, canPlay: engineCanPlay, onEngin
     rate,
     readAloud,
     isEnabled: canPlay,
+    isWanted: isPlaying,
     onFailed: (cause) => {
       setWantsToPlay(false);
       if (hasErrorName(cause, 'SpeechEngineUnavailable')) {
@@ -125,8 +128,6 @@ export const usePlayback = ({ document, voiceId, canPlay: engineCanPlay, onEngin
     },
   });
 
-  // The engine failing (canPlay false) stops playback without extra state.
-  const isPlaying = wantsToPlay && canPlay;
   usePlayPause(player.audio, isPlaying && isLoaded, (cause) => {
     console.error('Audio play() failed', cause);
     setWantsToPlay(false);

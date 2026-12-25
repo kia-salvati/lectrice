@@ -15,6 +15,9 @@ const fakeDocument = Object.assign(new EventTarget(), { nodeType: 9, body, activ
 
 const stored = new Map<string, string>();
 
+/** Heard so far when the sound has just begun: more than nothing, and too little to change a sum. */
+const FIRST_SOUND_SECONDS = Number.MIN_VALUE;
+
 /** What the page asked the audio element to do. The page keeps one for its whole life, so the tests of a file share it. */
 export class FakeAudio extends EventTarget {
   static current: FakeAudio;
@@ -35,6 +38,12 @@ export class FakeAudio extends EventTarget {
   currentTime = 0;
   /** How often a source was set: a sentence that goes on playing must not be loaded again. */
   loads = 0;
+  /** False: `play()` was called, but the sound hasn't begun yet. */
+  soundsAtOnce = true;
+  /** How long the clips waited in the element for their first `play()`, in ms: GStreamer before 1.24 is silent for as long after it. */
+  waits: number[] = [];
+  private putInAt = 0;
+  private wasPlayed = false;
 
   constructor() {
     super();
@@ -45,6 +54,9 @@ export class FakeAudio extends EventTarget {
           audio.loads += 1;
           audio.startOver();
           audio.isOpening = true;
+          audio.currentTime = 0;
+          audio.wasPlayed = false;
+          audio.putInAt = Date.now();
           if (!audio.opensByHand) queueMicrotask(() => audio.open());
           // As in a browser: a new source resets the rate and stops what played.
           audio.playbackRate = audio.defaultPlaybackRate;
@@ -60,6 +72,7 @@ export class FakeAudio extends EventTarget {
   }
 
   getAttribute(): string | null { return this.src; }
+  canPlayType(): string { return 'maybe'; }
   removeAttribute(): void { this.src = null; }
   load(): void {
     this.startOver();
@@ -68,6 +81,9 @@ export class FakeAudio extends EventTarget {
   pause(): void { this.paused = true; }
   play(): Promise<void> {
     this.paused = false;
+    if (!this.wasPlayed) this.waits.push(Date.now() - this.putInAt);
+    this.wasPlayed = true;
+    if (this.soundsAtOnce) this.currentTime ||= FIRST_SOUND_SECONDS;
     return Promise.resolve();
   }
   /** Its length is known. */
