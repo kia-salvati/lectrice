@@ -3,9 +3,9 @@
 //! - Priorities: [`SpeechPriority::Now`] > [`SpeechPriority::ReadAhead`] > [`SpeechPriority::Export`]. `Now` jobs run
 //!   lowest sentence first (a player asks for the next few at once and waits for the first); the others run in
 //!   submission order.
-//! - While nobody listens (no sentence was asked for within [`LISTENER_IDLE_AFTER`]), exports go before
-//!   read-ahead, and read-ahead asks the [`SynthesisGate`] for its turn at export priority, so a paused player
-//!   holds up neither an export nor a phone's audio.
+//! - While nobody listens (no sentence was asked for within [`LISTENER_IDLE_AFTER`]), the read-ahead rests: a player that is
+//!   paused, minimised or gone costs no more work, and holds up neither an export nor a phone's audio. What is queued
+//!   goes on with the next sentence that is asked for.
 //! - Jobs with the same [`AudioKey`] that are queued or running are merged: the engine runs once and
 //!   every waiter gets the same audio. A queued job stands in the queue of each priority its waiters asked for, so
 //!   it is made as early as if every one of them had asked alone, whichever queue goes first by then.
@@ -50,8 +50,8 @@ pub enum SpeechPriority {
 }
 
 const PRIORITIES: usize = 3;
-const LISTENING_ORDER: [SpeechPriority; PRIORITIES] = [SpeechPriority::Now, SpeechPriority::ReadAhead, SpeechPriority::Export];
-const IDLE_ORDER: [SpeechPriority; PRIORITIES] = [SpeechPriority::Now, SpeechPriority::Export, SpeechPriority::ReadAhead];
+const LISTENING_ORDER: &[SpeechPriority] = &[SpeechPriority::Now, SpeechPriority::ReadAhead, SpeechPriority::Export];
+const IDLE_ORDER: &[SpeechPriority] = &[SpeechPriority::Now, SpeechPriority::Export];
 
 #[derive(Debug, Clone)]
 pub struct SpeechJob {
@@ -282,9 +282,12 @@ pub struct SynthesisTimings {
 }
 
 impl SpeechWorker {
-    /// A listener asked for a sentence (cached or not): read-ahead goes before exports for a while.
+    /// A listener asked for a sentence (cached or not): for a while the read-ahead runs, before exports.
     pub fn note_listener(&self) {
         *lock(&self.shared.last_listener) = Some(Instant::now());
+        // The worker looks at the time under this lock before it goes to sleep, so it either saw the new one or sleeps by now.
+        drop(self.shared.lock());
+        self.shared.wake.notify_one();
     }
 
     /// As if the listener had asked for nothing for a while.
@@ -349,7 +352,7 @@ impl QueueState {
     /// The next job to run, marked running.
     fn take_next(&mut self, listening: bool) -> Option<NextJob> {
         let order = if listening { LISTENING_ORDER } else { IDLE_ORDER };
-        for priority in order {
+        for &priority in order {
             while let Some(entry) = self.queues[priority as usize].pop() {
                 let Some(pending) = self.jobs.get_mut(&entry.key) else {
                     continue;
@@ -358,8 +361,7 @@ impl QueueState {
                     continue;
                 }
                 pending.running = true;
-                let turn = if !listening && priority == SpeechPriority::ReadAhead { SpeechPriority::Export } else { priority };
-                return Some(NextJob { key: entry.key, request: pending.request.clone(), priority, turn, began: pending.began.clone() });
+                return Some(NextJob { key: entry.key, request: pending.request.clone(), priority, began: pending.began.clone() });
             }
         }
         None
@@ -371,8 +373,6 @@ struct NextJob {
     request: SpeechRequest,
     /// Of the queue that gave it.
     priority: SpeechPriority,
-    /// What it asks the gate for its turn at.
-    turn: SpeechPriority,
     began: Arc<OnceLock<Instant>>,
 }
 
@@ -426,7 +426,7 @@ impl PartialEq for QueueEntry {
 impl Eq for QueueEntry {}
 
 fn run_loop(shared: &Shared, engine: &dyn SpeechEngine, gate: Option<&dyn SynthesisGate>) {
-    while let Some(NextJob { key, request, priority, turn, began }) = next_job(shared) {
+    while let Some(NextJob { key, request, priority, began }) = next_job(shared) {
         let mut request = Some(request);
         let mut outcome = None;
         let mut started = Instant::now();
@@ -437,7 +437,7 @@ fn run_loop(shared: &Shared, engine: &dyn SpeechEngine, gate: Option<&dyn Synthe
             outcome = request.take().map(|request| synthesize(engine, request));
         };
         match gate {
-            Some(gate) => gate.with_turn(turn, &mut run),
+            Some(gate) => gate.with_turn(priority, &mut run),
             None => run(),
         }
         let outcome = outcome.unwrap_or_else(|| Err(AppError::new(ErrorName::SpeechSynthesisFailed).with_detail("the synthesis gate gave no turn")));
@@ -548,6 +548,9 @@ mod tests {
     use crate::speech::fakes::{GatedEngine, key_for};
     use lectrice_domain::VoiceId;
 
+    /// Long enough for an open engine to have made a sentence.
+    const REST: Duration = Duration::from_millis(100);
+
     fn job(sentence: u32, priority: SpeechPriority) -> SpeechJob {
         SpeechJob { key: key_for(sentence), request: SpeechRequest { text: format!("s{sentence}"), voice_id: VoiceId::new("af_heart") }, priority }
     }
@@ -593,26 +596,27 @@ mod tests {
         assert_eq!(engine.spoken(), ["s0", "s1", "s2", "s3"]);
     }
 
-    /// A paused listener holds up neither an export nor, at the gate, a phone's audio.
+    /// A player that was paused, or whose window or page is gone: nobody waits for what the read-ahead would make.
     #[test]
-    fn while_nobody_listens_exports_go_before_read_ahead_and_read_ahead_takes_an_export_turn() {
+    fn while_nobody_listens_the_read_ahead_rests_until_the_next_sentence_is_asked_for() {
         let engine = Arc::new(GatedEngine::new("s0"));
         let gate = Arc::new(RecordingGate::default());
         let worker = SpeechWorker::start_gated(engine.clone(), Some(gate.clone())).unwrap();
         let first = worker.submit(job(0, SpeechPriority::Export));
         engine.wait_until_blocked();
         worker.listener_paused();
-        let tickets =
-            [worker.submit(job(1, SpeechPriority::ReadAhead)), worker.submit(job(2, SpeechPriority::Export)), worker.submit(job(3, SpeechPriority::Now))];
+        let ahead = worker.submit(job(1, SpeechPriority::ReadAhead));
+        let others = [worker.submit(job(2, SpeechPriority::Export)), worker.submit(job(3, SpeechPriority::Now))];
 
         engine.release();
         first.wait().unwrap();
-        tickets.into_iter().for_each(|ticket| drop(ticket.wait().unwrap()));
+        others.into_iter().for_each(|ticket| drop(ticket.wait().unwrap()));
+        assert!(ahead.wait_timeout(REST).is_none(), "made for nobody");
 
-        assert_eq!(engine.spoken(), ["s0", "s3", "s2", "s1"]);
-        assert_eq!(*gate.turns.lock().unwrap(), [SpeechPriority::Export, SpeechPriority::Now, SpeechPriority::Export, SpeechPriority::Export]);
         worker.note_listener();
-        assert!(worker.shared.listening());
+        ahead.wait().unwrap();
+        assert_eq!(engine.spoken(), ["s0", "s3", "s2", "s1"]);
+        assert_eq!(*gate.turns.lock().unwrap(), [SpeechPriority::Export, SpeechPriority::Now, SpeechPriority::Export, SpeechPriority::ReadAhead]);
     }
 
     #[test]
@@ -655,7 +659,11 @@ mod tests {
         worker.listener_paused();
 
         engine.release();
-        for ticket in [first, shared, export].into_iter().chain(left) {
+        for ticket in [first, shared, export] {
+            ticket.wait().unwrap();
+        }
+        worker.note_listener();
+        for ticket in left {
             ticket.wait().unwrap();
         }
 
@@ -674,9 +682,11 @@ mod tests {
         assert!(cancelled.cancel_handle().cancel());
         assert!(!cancelled.cancel_handle().cancel(), "it is withdrawn once");
         engine.release();
-        for ticket in [first, shared, export] {
+        for ticket in [first, export] {
             ticket.wait().unwrap();
         }
+        worker.note_listener();
+        shared.wait().unwrap();
 
         assert_eq!(engine.spoken(), ["s0", "s2", "s1"]);
     }
