@@ -71,6 +71,8 @@ export class FakeAudio extends EventTarget {
     });
   }
 
+  /** As in WebKit: true from the last moment on, whether or not the event ever comes. */
+  get ended(): boolean { return this.currentTime >= this.duration; }
   getAttribute(): string | null { return this.src; }
   canPlayType(): string { return 'maybe'; }
   removeAttribute(): void { this.src = null; }
@@ -78,8 +80,13 @@ export class FakeAudio extends EventTarget {
     this.startOver();
     this.paused = true;
   }
-  pause(): void { this.paused = true; }
+  pause(): void {
+    if (this.paused) return;
+    this.paused = true;
+    this.dispatchEvent(new Event('pause'));
+  }
   play(): Promise<void> {
+    if (this.paused) this.dispatchEvent(new Event('play'));
     this.paused = false;
     if (!this.wasPlayed) this.waits.push(Date.now() - this.putInAt);
     this.wasPlayed = true;

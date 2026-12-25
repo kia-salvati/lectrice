@@ -23,6 +23,10 @@ export interface ClipPlayer {
   listen: (listener: ClipListener) => () => void;
 }
 
+const END_CHECK_MS = 250;
+/** The position of a clip that was played may stop a moment short of its length. */
+const AT_END_SECONDS = 0.05;
+
 /**
  * Make one for the life of the page, not one for each book or clip.
  *
@@ -32,6 +36,9 @@ export interface ClipPlayer {
  * And no clip may wait in the element for its first `play()`: put it in when it is to be heard. The clock of GStreamer before 1.24
  * (Ubuntu 22.04, Debian 12, our AppImage) runs while a clip waits, and after `play()` it is silent for as long as it had waited.
  * Once it has played, a clip can be paused for any time.
+ *
+ * And a clip that stands at its end is over, also when nobody says so: on a busy computer GStreamer 1.20 (Ubuntu 22.04, our AppImage)
+ * can lose the end of a clip that is shorter than about a second. Then `ended` is true and the event never comes.
  */
 export const createClipPlayer = (): ClipPlayer => {
   const audio = new Audio();
@@ -70,6 +77,22 @@ export const createClipPlayer = (): ClipPlayer => {
     change();
   });
   audio.addEventListener('ended', () => listener?.onEnded());
+  let endCheck: ReturnType<typeof setInterval> | undefined;
+  const stopEndCheck = () => clearInterval(endCheck);
+  audio.addEventListener('play', () => {
+    stopEndCheck();
+    let wasAtEnd = false;
+    endCheck = setInterval(() => {
+      const isAtEnd = !audio.paused && audio.currentTime >= audio.duration - AT_END_SECONDS;
+      if (isAtEnd && wasAtEnd) {
+        stopEndCheck();
+        console.warn('A clip was over and the browser did not say so');
+        listener?.onEnded();
+      }
+      wasAtEnd = isAtEnd;
+    }, END_CHECK_MS);
+  });
+  for (const event of ['pause', 'ended', 'emptied']) audio.addEventListener(event, stopEndCheck);
   audio.addEventListener('error', () => {
     // An empty element has nothing that could fail.
     if (url === null) return;

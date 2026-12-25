@@ -1087,6 +1087,25 @@ test('Play opens the clip before anything is drawn anew, unless that takes long'
   await reader.act(() => audio.open());
 });
 
+test('a clip that stands at its end is over, although the browser does not say so', async (t) => {
+  const warned = t.mock.method(console, 'warn', () => {});
+  const reader = await openReader(t, { at: 1 });
+  const { audio } = reader;
+  await reader.togglePlay();
+  audio.currentTime = audio.duration - 0.2;
+  await reader.wait(5000);
+  assert.deepEqual(place(reader), { at: 1, status: 'playing' }, 'it stands, but not at its end');
+  audio.currentTime = audio.duration;
+  await reader.wait(200);
+  assert.deepEqual(place(reader), { at: 1, status: 'playing' }, 'the browser has a moment to say it');
+  await reader.wait(400);
+  assert.deepEqual([place(reader), audio.paused, await clipIn(audio), warned.mock.callCount()], [{ at: 2, status: 'playing' }, false, 'wav 2', 1]);
+  await reader.togglePlay();
+  audio.currentTime = audio.duration;
+  await reader.wait(5000);
+  assert.deepEqual(place(reader), { at: 2, status: 'paused' }, 'nothing goes on while it is paused');
+});
+
 test('a clip that comes while playback is paused waits outside the element, too', async (t) => {
   let answer = () => {};
   server.slow.set(3, new Promise((resolve) => { answer = resolve; }));
