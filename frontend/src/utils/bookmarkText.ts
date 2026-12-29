@@ -1,5 +1,5 @@
 import type { Bookmark } from '../types/api';
-import type { Block, CleanDocument } from '../types/document';
+import type { Block, BookText } from '../types/document';
 
 const FIRST_WORDS_CHARS = 90;
 
@@ -14,10 +14,10 @@ export const firstWordsOf = (text: string): string => {
 export interface BookmarkedText { firstWords: string; pageIndex: number; blockIndex: number; }
 
 /** What stands at each of these sentences. A cue ("Code example.") says nothing, so its block's own first words are shown. */
-export const bookmarkedTexts = (document: CleanDocument, sentenceIds: ReadonlySet<number>): Map<number, BookmarkedText> => {
+export const bookmarkedTexts = ({ blocks }: BookText, sentenceIds: ReadonlySet<number>): Map<number, BookmarkedText> => {
   const texts = new Map<number, BookmarkedText>();
   if (sentenceIds.size === 0) return texts;
-  document.blocks.forEach((block, blockIndex) => {
+  blocks.forEach((block, blockIndex) => {
     if ('cue' in block && block.cue && sentenceIds.has(block.cue.id)) texts.set(block.cue.id, { firstWords: firstWordsOf(block.text), pageIndex: block.pageIndex, blockIndex });
     for (const sentence of block.sentences) {
       if (sentenceIds.has(sentence.id)) texts.set(sentence.id, { firstWords: firstWordsOf(sentence.text), pageIndex: sentence.pageIndex, blockIndex });

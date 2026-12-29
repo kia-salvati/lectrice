@@ -20,8 +20,8 @@ use lectrice_domain::{
     VoiceLanguage,
 };
 use lectrice_infra::{
-    FsAudioCache, FsDocumentRepository, FsExportRecordStore, FsVoiceSampleCache, FsWaitingPlaces, Sha256ContentHasher, SonicTimeStretch, SystemClock,
-    WavDecoder, WavEncoder,
+    FsAudioCache, FsCorrectionStore, FsDocumentRepository, FsExportRecordStore, FsVoiceSampleCache, FsWaitingPlaces, Sha256ContentHasher, SonicTimeStretch,
+    SystemClock, WavDecoder, WavEncoder,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -54,6 +54,7 @@ pub const SPEC_READ_AHEAD: ReadAheadSettings = ReadAheadSettings { read_ahead_mi
 pub mod sentences {
     pub const HEADING: u32 = 0;
     pub const FIRST: u32 = 1;
+    pub const SECOND: u32 = 2;
     pub const ONLY_URL: u32 = 3;
     pub const CODE_CUE: u32 = 5;
     pub const COUNT: u32 = 6;
@@ -209,6 +210,53 @@ impl SpeechEngine for FakeEngine {
     fn synthesize(&self, request: SpeechRequest) -> AppResult<Audio> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(Audio { samples: vec![0.25; request.text.len() * FAKE_SAMPLES_PER_CHAR], sample_rate: FAKE_SAMPLE_RATE })
+    }
+}
+
+/// A [`FakeEngine`] that holds its first sentence until it is released, so what is asked for after that waits in the queue.
+#[derive(Default)]
+pub struct HeldEngine {
+    inner: FakeEngine,
+    spoken: Mutex<Vec<String>>,
+    is_released: Mutex<bool>,
+    released: Condvar,
+}
+
+impl HeldEngine {
+    /// Every sentence it was given, also the one it holds.
+    pub fn spoken(&self) -> Vec<String> {
+        self.spoken.lock().unwrap().clone()
+    }
+
+    pub async fn wait_until_held(&self) {
+        while self.spoken().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    pub fn release(&self) {
+        *self.is_released.lock().unwrap() = true;
+        self.released.notify_all();
+    }
+}
+
+impl SpeechEngine for HeldEngine {
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+
+    fn voices(&self) -> Vec<Voice> {
+        self.inner.voices()
+    }
+
+    fn sample_rate(&self) -> u32 {
+        self.inner.sample_rate()
+    }
+
+    fn synthesize(&self, request: SpeechRequest) -> AppResult<Audio> {
+        self.spoken.lock().unwrap().push(request.text.clone());
+        drop(self.released.wait_while(self.is_released.lock().unwrap(), |is_released| !*is_released).unwrap());
+        self.inner.synthesize(request)
     }
 }
 
@@ -389,6 +437,7 @@ fn state_with(data_dir: &Path, engine: Option<Arc<dyn SpeechEngine>>, read_ahead
         writer: library,
         openings: Arc::default(),
         waiting_places: Arc::new(FsWaitingPlaces::new(data_dir)),
+        corrections: Arc::new(FsCorrectionStore::new(data_dir)),
         clock: Arc::new(SystemClock),
         speech_engine: engine,
         speech_engine_load_ms: None,

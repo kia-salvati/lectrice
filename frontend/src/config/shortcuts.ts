@@ -1,5 +1,5 @@
-export type ReaderAction = 'togglePlay' | 'previousSentence' | 'nextSentence' | 'previousParagraph' | 'nextParagraph' | 'previousChapter' | 'nextChapter' | 'goBack' | 'slower' | 'faster' | 'bookmark' | 'toggleChapters' | 'find' | 'showKeys';
-export type AppAction = 'largerText' | 'smallerText' | 'usualText' | 'openSettings';
+export type ReaderAction = 'togglePlay' | 'previousSentence' | 'nextSentence' | 'previousParagraph' | 'nextParagraph' | 'previousChapter' | 'nextChapter' | 'goBack' | 'slower' | 'faster' | 'bookmark' | 'toggleChapters' | 'find' | 'nextFound' | 'previousFound' | 'showKeys';
+export type AppAction = 'largerText' | 'smallerText' | 'usualText' | 'openSettings' | 'openPdf';
 export type ShortcutAction = ReaderAction | AppAction;
 
 interface ShortcutKey {
@@ -30,7 +30,10 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { keys: [{ key: 's', label: 'S', action: 'slower' }, { key: 'f', label: 'F', action: 'faster' }], does: 'Slower, faster', repeats: true },
   { keys: [{ key: 'b', label: 'B', action: 'bookmark' }], does: 'Bookmark, or its note' },
   { keys: [{ key: 'c', label: 'C', action: 'toggleChapters' }], does: 'Chapters' },
-  { modifier: 'Ctrl', keys: [{ key: 'f', label: 'F', action: 'find' }], does: 'Find in the book' },
+  { modifier: 'Ctrl', keys: [{ key: 'f', label: 'F', action: 'find' }], does: 'Find in the book, or a book in the library' },
+  { keys: [{ key: 'Enter', label: 'Enter', action: 'nextFound' }], does: 'In Find: the next place', repeats: true },
+  { modifier: 'Shift', keys: [{ key: 'Enter', label: 'Enter', action: 'previousFound' }], does: 'In Find: the place before', repeats: true },
+  { modifier: 'Ctrl', keys: [{ key: 'o', label: 'O', action: 'openPdf' }], does: 'Open a PDF', isDesktopOnly: true },
   { modifier: 'Ctrl', keys: [{ key: '+', label: '+', action: 'largerText' }, { key: '-', label: '−', action: 'smallerText' }, { key: '=', action: 'largerText' }, { key: '0', action: 'usualText' }], does: 'Text size', repeats: true, isDesktopOnly: true },
   { modifier: 'Ctrl', keys: [{ key: ',', label: ',', action: 'openSettings' }], does: 'Settings', isDesktopOnly: true },
   { keys: [{ key: '?', label: '?', action: 'showKeys' }], does: 'This list' },

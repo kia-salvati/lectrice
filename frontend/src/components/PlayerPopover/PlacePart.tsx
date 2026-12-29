@@ -9,7 +9,8 @@ interface PlacePartProps {
   playableCount: number;
   /** aria-valuetext: 'Sentence 120 of 7,939, page 37' */
   positionText: string;
-  timeLeftText: string;
+  /** The <TimeLeft/>. */
+  timeLeft: React.ReactNode;
   onSeek: (position: number) => void;
   /** The <ChapterLine/>; null before the first chapter or in a book without any. */
   chapterSection: React.ReactNode;
@@ -31,12 +32,12 @@ const Tile = ({ icon, label, isOn, onPress }: { icon: React.ReactNode; label: st
 );
 
 /** Where the reader is: the slider, the chapter and page, and a row of tiles that share the width between them. */
-export const PlacePart = ({ offers, position, playableCount, positionText, timeLeftText, onSeek, chapterSection, locationText, onOpenChapters, onFind, isBookmarked, onBookmark, onSeePage }: PlacePartProps) => (
+export const PlacePart = ({ offers, position, playableCount, positionText, timeLeft, onSeek, chapterSection, locationText, onOpenChapters, onFind, isBookmarked, onBookmark, onSeePage }: PlacePartProps) => (
   <>
     {offers}
     <div className={styles.slider}>
       <ProgressSlider position={position} max={playableCount - 1} valueText={positionText} onSeek={onSeek} />
-      <span className={styles.muted}>{timeLeftText}</span>
+      <span className={styles.muted}>{timeLeft}</span>
     </div>
     <div className={styles.where}>
       {chapterSection}

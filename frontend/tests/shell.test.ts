@@ -14,7 +14,7 @@ const { useOpenedFiles } = await app.load<typeof import('../src/desktop/hooks/us
 const { useListeningState } = await app.load<typeof import('../src/desktop/hooks/useListeningState.ts')>('/src/desktop/hooks/useListeningState.ts');
 const { stayAwakeSetting } = await app.load<typeof import('../src/hooks/settings.ts')>('/src/hooks/settings.ts');
 const { DesktopError } = await app.load<typeof import('../src/desktop/commands/errors.ts')>('/src/desktop/commands/errors.ts');
-const { importErrorCopy } = await app.load<typeof import('../src/components/DropZone/importErrorCopy.ts')>('/src/components/DropZone/importErrorCopy.ts');
+const { importErrorCopy } = await app.load<typeof import('../src/components/ImportReport/importErrorCopy.ts')>('/src/components/ImportReport/importErrorCopy.ts');
 
 
 const file = (name: string): OpenedFile => ({ token: `token of ${name}`, name, sizeBytes: 9 });
@@ -35,7 +35,7 @@ test('an opened file is added by its token, and its book comes back', async () =
     return { document: { id: 'bird-book' }, alreadyInLibrary: false } as ImportResult;
   } } as unknown as DesktopCommands;
   const source = openedFileSources(commands, [file('birds.pdf')])[0];
-  assert.deepEqual([source.name, await source.load(new AbortController().signal)], ['birds.pdf', 'bird-book']);
+  assert.deepEqual([source.name, await source.load(new AbortController().signal)], ['birds.pdf', { documentId: 'bird-book', wasThere: false }]);
   assert.equal(asked[0][0], 'token of birds.pdf');
   assert.match(asked[0][1], /^[a-zA-Z0-9-]{1,64}$/);
   assert.deepEqual(cancelled, []);

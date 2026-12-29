@@ -1,6 +1,7 @@
 import { api } from '../api';
 import { ApiError, ClientError } from '../api/errors';
 import type { ImportSource } from '../hooks/importQueue';
+import { importedBook } from '../hooks/pdfFileSource';
 import type { ClientErrorName } from '../types/errors';
 import { newRequestId } from '../utils/requestId';
 import { DesktopError } from './commands/errors';
@@ -36,7 +37,7 @@ const createDropper = (commands: DesktopCommands): ((token: string) => void) => 
   };
 };
 
-/** PDFs opened with Lectrice from the file manager. The shell knows their paths; the page has a token for each, good for one try. */
+/** PDFs that come through the shell: opened from the file manager, or dropped where the page can't get them itself. The shell knows their paths; the page has a token for each, good for one try. */
 export const openedFileSources = (commands: DesktopCommands, files: readonly OpenedFile[]): ImportSource[] => {
   const drop = createDropper(commands);
   return files.map((file) => openedFileSource(commands, file, drop));
@@ -49,8 +50,7 @@ const openedFileSource = (commands: DesktopCommands, { token, name }: OpenedFile
     const requestId = newRequestId();
     const importing = commands.importOpenedFile(token, requestId);
     try {
-      const { document } = await Promise.race([importing, whenAborted(signal)]);
-      return document.id;
+      return importedBook(await Promise.race([importing, whenAborted(signal)]));
     } catch (cause) {
       if (!signal.aborted) throw toImportError(cause);
       importing.catch(() => {});

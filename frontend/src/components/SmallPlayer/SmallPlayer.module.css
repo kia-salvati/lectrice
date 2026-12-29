@@ -1,0 +1,50 @@
+/* The same box as the reader's pill (`MiniPlayer.module.css`), so nothing moves from one screen to the next. */
+.player {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  gap: .3rem;
+  min-height: calc(44px + .6rem + 2px);
+  padding: .3rem .4rem;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  border-radius: 999px;
+  font-size: .85rem;
+  max-width: calc(100% - 2rem);
+  z-index: var(--z-pill);
+}
+/* Still there, so the focus finds its way back when the dialog closes. */
+.unseen { opacity: 0; }
+.player .step { flex: none; width: 36px; height: 36px; }
+.player .play { flex: none; width: 44px; height: 44px; }
+.words {
+  display: flex;
+  align-self: stretch;
+  align-items: center;
+  min-width: 0;
+  max-width: 26rem;
+  padding: 0 .6rem;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--fg2);
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.words:hover .name, .strong:hover .fixed { text-decoration: underline; }
+.bars { flex: none; display: flex; margin-right: .5rem; }
+.name { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg); font-weight: 600; }
+.fixed, .separator { flex: none; }
+.separator { padding: 0 .3em; }
+.strong { color: var(--fg); font-weight: 600; }
+/* Their corners stay clear of the round end. */
+.finished { flex: none; display: flex; gap: .3rem; margin-right: .5rem; }
+.sleep { flex: none; display: inline-flex; align-items: center; gap: .25rem; padding-right: .4rem; color: var(--fg2); white-space: nowrap; }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 720px) {
+  .player { left: 1rem; right: 1rem; transform: none; max-width: none; justify-content: center; }
+}

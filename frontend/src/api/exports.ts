@@ -3,11 +3,11 @@ import type { AudioExport, AudioExportList, AudioExportResponse, StartExportRequ
 import type { DocumentId } from '../types/document';
 import { requestJson, requestVoid } from './client';
 
-export const startExport = async (documentId: DocumentId, { voiceId, format, readAloud }: StartExportRequest): Promise<AudioExport> => {
+export const startExport = async (documentId: DocumentId, { voiceId, format, readAloud, pauses }: StartExportRequest): Promise<AudioExport> => {
   const response = await requestJson<AudioExportResponse>(`/documents/${encodeURIComponent(documentId)}/exports`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ voiceId, format, readSkipped: readAloud.skippedBlocks, readFootnotes: readAloud.footnotes }),
+    body: JSON.stringify({ voiceId, format, readSkipped: readAloud.skippedBlocks, readFootnotes: readAloud.footnotes, pauses }),
   });
   return response.export;
 };

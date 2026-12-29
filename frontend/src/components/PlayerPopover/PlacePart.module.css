@@ -1,4 +1,4 @@
-.slider { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.slider { display: grid; gap: .35rem; }
 .muted { color: var(--fg2); }
 .where { display: grid; gap: .15rem; }
 .location { color: var(--fg2); font-size: .8125rem; }

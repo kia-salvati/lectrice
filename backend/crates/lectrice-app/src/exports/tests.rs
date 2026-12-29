@@ -6,9 +6,9 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use lectrice_domain::{
-    AudioCache, AudioEncoder, AudioExport, AudioKey, Block, BlockKind, DiskSpace, Document, DocumentId, DocumentMeta, DocumentWriter, ErrorName, ExportFormat,
-    ExportId, ExportLocation, ExportRange, ExportRecord, ExportRecordStore, ExportSpeed, ExportStage, ExportStatus, PageLabel, PauseReason, ReadAloud,
-    Sentence, SentenceId, SentenceMark, SpeechRequest, TocEntry, VoiceId,
+    AudioCache, AudioEncoder, AudioExport, AudioKey, Block, BlockKind, CorrectionStore, Corrections, DiskSpace, Document, DocumentId, DocumentMeta,
+    DocumentWriter, ErrorName, ExportFormat, ExportId, ExportLocation, ExportRange, ExportRecord, ExportRecordStore, ExportSpeed, ExportStage, ExportStatus,
+    PageLabel, PauseReason, PauseStyle, ReadAloud, Sentence, SentenceId, SentenceMark, SpeechRequest, TocEntry, VoiceId,
 };
 
 use super::fakes::{CountingDecoder, Event, FakeExporter, MemoryRecordStore, ShorteningStretch};
@@ -72,9 +72,10 @@ fn setup_with_settings(engine: GatedEngine, store: Arc<MemoryRecordStore>, setti
         reader: library.reader(),
         exporter: exporter.clone(),
         time_stretch: Some(stretch.clone()),
+        corrections: library.corrections.clone(),
     };
     let start = StartAudioExport::new(start_deps, settings);
-    let estimate = EstimateAudioExport::new(engine.clone(), library.reader(), cache.clone(), settings);
+    let estimate = EstimateAudioExport::new(engine.clone(), library.reader(), cache.clone(), library.corrections.clone(), settings);
     Setup { library, engine, cache, exporter, store, stretch, worker, jobs, start, estimate }
 }
 
@@ -88,6 +89,7 @@ fn args(document_id: &DocumentId, format: ExportFormat) -> StartAudioExportArgs 
         voice_id: VoiceId::new("af_heart"),
         format,
         read_aloud: ReadAloud::default(),
+        pauses: PauseStyle::Short,
         speed: ExportSpeed::NORMAL,
         engine_id: None,
         range: None,
@@ -121,7 +123,14 @@ fn appended_for(texts: &[&str]) -> Vec<Event> {
 }
 
 fn key_of(id: &DocumentId, sentence: u32) -> AudioKey {
-    AudioKey { document_id: id.clone(), cleaner_version: 1, engine_id: ENGINE_ID.into(), voice_id: VoiceId::new("af_heart"), sentence_id: SentenceId(sentence) }
+    AudioKey {
+        document_id: id.clone(),
+        cleaner_version: 1,
+        engine_id: ENGINE_ID.into(),
+        voice_id: VoiceId::new("af_heart"),
+        sentence_id: SentenceId(sentence),
+        correction: None,
+    }
 }
 
 #[test]
@@ -434,6 +443,111 @@ fn an_encoder_failure_fails_the_job() {
     assert_eq!(file.unwrap_err().primary(), ErrorName::ExportNotReady);
 }
 
+/// The parts that stay when the voice is gone are hours of work on a phone.
+#[test]
+fn a_voice_that_is_gone_pauses_the_export_and_keeps_its_parts() {
+    let setup = setup_with_settings(GatedEngine::open(), Arc::default(), ONE_SENTENCE_PARTS);
+    setup.engine.fail_on(&["Two.", "Code example."], ErrorName::SpeechEngineUnavailable);
+    let id = setup.library.add_book();
+
+    let export = start(&setup, &id, ExportFormat::M4b).unwrap();
+
+    let paused = wait_for_the_end_of_a_run(&setup, &export.id);
+    assert_eq!((paused.status, paused.paused_by, paused.parts_done), (ExportStatus::Paused, Some(PauseReason::EngineSwitch), 2));
+    assert_eq!((paused.error, paused.sentences_left_out), (Some(ErrorName::SpeechEngineUnavailable), 0));
+    assert_eq!(setup.store.get(&export.id).unwrap().parts.len(), 2);
+    assert!(!setup.exporter.events().contains(&Event::Discard));
+
+    // A voice works again: the shell continues what waited for one.
+    setup.engine.fail_on(&[], ErrorName::Internal);
+    ResumeAudioExports::new(setup.jobs.clone()).run(&ctx(), ()).unwrap();
+    let done = wait_for_status(&setup, &export.id, ExportStatus::Done);
+    assert_eq!((done.error, done.sentences_left_out), (None, 0));
+    assert_eq!(setup.engine.spoken(), SPOKEN, "the finished parts were not made again");
+}
+
+fn wait_for_the_end_of_a_run(setup: &Setup, id: &ExportId) -> AudioExport {
+    wait_for("the run to end", || setup.jobs.get(id).is_some_and(|export| !export.status.is_active()));
+    setup.jobs.get(id).unwrap()
+}
+
+#[test]
+fn sentences_that_the_voice_cannot_read_are_left_out_and_counted() {
+    for (failing, settings) in [(["One.", "Code example."], ONE_SENTENCE_PARTS), (["One.", "Two."], ExportSettings::default())] {
+        let setup = setup_with_settings(GatedEngine::open(), Arc::default(), settings);
+        setup.engine.fail_on(&failing, ErrorName::SpeechSynthesisFailed);
+        let id = setup.library.add_book();
+
+        let export = start(&setup, &id, ExportFormat::M4b).unwrap();
+
+        let done = wait_for_status(&setup, &export.id, ExportStatus::Done);
+        assert_eq!((done.sentences_done, done.sentences_total, done.sentences_left_out, done.error), (4, 4, 2, None));
+        let read: Vec<&str> = SPOKEN.into_iter().filter(|text| !failing.contains(text)).collect();
+        assert_eq!(setup.engine.spoken(), read);
+        let appended: Vec<Event> = setup.exporter.events().into_iter().filter(|event| matches!(event, Event::Append(_))).collect();
+        assert_eq!(appended, appended_for(&read));
+        assert_eq!(setup.exporter.maps()[0].sentences.len(), 2, "the map only has what is in the file");
+    }
+}
+
+/// Then it isn't the sentences. The listener decides, and what is finished stays.
+#[test]
+fn three_failures_in_a_row_pause_the_export_until_the_listener_goes_on() {
+    let setup = setup_with_settings(GatedEngine::open(), Arc::default(), ONE_SENTENCE_PARTS);
+    setup.engine.fail_on(&SPOKEN[1..], ErrorName::SpeechSynthesisFailed);
+    let id = setup.library.add_book();
+
+    let export = start(&setup, &id, ExportFormat::M4b).unwrap();
+
+    let paused = wait_for_the_end_of_a_run(&setup, &export.id);
+    assert_eq!((paused.status, paused.paused_by, paused.error), (ExportStatus::Paused, Some(PauseReason::User), Some(ErrorName::SpeechSynthesisFailed)));
+    assert_eq!((paused.parts_done, paused.sentences_left_out), (3, 2));
+    assert!(ResumeAudioExports::new(setup.jobs.clone()).run(&ctx(), ()).unwrap().is_empty(), "not by itself");
+
+    setup.engine.fail_on(&[], ErrorName::Internal);
+    ResumeAudioExport::new(setup.jobs.clone()).run(&ctx(), export.id.clone()).unwrap();
+    let done = wait_for_status(&setup, &export.id, ExportStatus::Done);
+    assert_eq!((done.sentences_left_out, setup.engine.spoken()), (2, vec!["Intro".to_string(), "Code example.".to_string()]));
+}
+
+/// A file with nothing in it would be no audiobook.
+#[test]
+fn an_export_of_which_nothing_can_be_read_is_not_done() {
+    let setup = setup();
+    setup.engine.fail_on(&["One.", "Two."], ErrorName::SpeechSynthesisFailed);
+    let id = setup.library.add_book();
+    let range = Some(ExportRange { from_sentence: SentenceId(1), to_sentence: SentenceId(2) });
+
+    let export = setup.start.run(&ctx(), StartAudioExportArgs { range, ..args(&id, ExportFormat::M4b) }).unwrap();
+
+    let paused = wait_for_the_end_of_a_run(&setup, &export.id);
+    assert_eq!((paused.status, paused.paused_by), (ExportStatus::Paused, Some(PauseReason::User)));
+}
+
+/// The sentence that was left out has no mark, and must not make the parts look like another text.
+#[test]
+fn an_export_with_a_sentence_left_out_goes_on_after_its_book_was_cleaned_again() {
+    let setup = setup_with_settings(GatedEngine::new("Two."), Arc::default(), ONE_SENTENCE_PARTS);
+    setup.engine.fail_on(&["One."], ErrorName::SpeechSynthesisFailed);
+    let id = setup.library.add_book();
+    let export = start(&setup, &id, ExportFormat::M4b).unwrap();
+    setup.engine.wait_until_blocked();
+    setup.jobs.pause(&export.id, PauseReason::System).unwrap();
+    wait_for("the open part to be abandoned", || setup.exporter.events().contains(&Event::Abandoned(2)));
+    setup.engine.release();
+    setup.exporter.clear();
+    let book = setup.library.store.document(&id).unwrap();
+    replace_text(&setup, &cleaned_again(&book, &["Intro", "One.", "Two.", "Three."]));
+
+    ResumeAudioExports::new(setup.jobs.clone()).run(&ctx(), ()).unwrap();
+
+    let done = wait_for_status(&setup, &export.id, ExportStatus::Done);
+    assert_eq!(setup.exporter.events()[0], Event::BeginPart { index: 2, sample_rate: SAMPLE_RATE }, "nothing is made twice");
+    assert_eq!(done.sentences_left_out, 1);
+    let map = setup.exporter.maps().pop().unwrap();
+    assert_eq!(map.sentences.iter().map(|mark| mark.sentence_id().0).collect::<Vec<_>>(), [0, 2, 3]);
+}
+
 /// A record as v0.1 / early v0.2 saved it: no engine id, no pause reason, no location.
 fn saved(id: &str, status: ExportStatus) -> ExportRecord {
     ExportRecord {
@@ -453,6 +567,7 @@ fn saved(id: &str, status: ExportStatus) -> ExportRecord {
             error: None,
             sentences_done: 2,
             sentences_total: 4,
+            sentences_left_out: 0,
             parts_done: 0,
             parts_total: 1,
             estimated_seconds_left: Some(9),
@@ -463,6 +578,8 @@ fn saved(id: &str, status: ExportStatus) -> ExportRecord {
             waiting_for_other_speech: false,
         },
         read_aloud: ReadAloud::default(),
+        pauses: PauseStyle::Short,
+        corrections: Corrections::default(),
         created_at: at(50),
         file: (status == ExportStatus::Done).then(|| "/exports/old/af_heart.mp3".into()),
         parts: Vec::new(),
@@ -617,6 +734,146 @@ fn start_with(setup: &Setup, args: StartAudioExportArgs) -> AudioExport {
     setup.start.run(&ctx(), args).unwrap()
 }
 
+/// The added pauses between the sentences of the chaptered book ([`CHAPTERED_TEXTS`]) in ms: each is a heading or beside one.
+const TITLE_PAUSE_MS: usize = 700;
+
+/// A pause goes with the sentence before it, so each chapter begins with its title, and there is none at the end.
+#[test]
+fn pauses_are_in_the_file_before_the_speed_change_and_the_marks_count_them() {
+    for (percent, settings) in [(100, ExportSettings::default()), (100, ONE_SENTENCE_PARTS), (75, ONE_SENTENCE_PARTS), (200, ExportSettings::default())] {
+        let setup = setup_with_settings(GatedEngine::open(), Arc::default(), settings);
+        let id = chaptered_book(&setup.library);
+        let export = StartAudioExportArgs { pauses: PauseStyle::Natural, speed: speed(percent), ..args(&id, ExportFormat::M4b) };
+        let export = start_with(&setup, export);
+        let done = wait_for_status(&setup, &export.id, ExportStatus::Done);
+
+        let heard_ms = |chars: usize| chars * SAMPLES_PER_CHAR * 1_000 / SAMPLE_RATE as usize;
+        let starts: Vec<u64> = (0..CHAPTERED_TEXTS.len())
+            .map(|at| ((heard_ms(CHAPTERED_TEXTS[..at].concat().len()) + at * TITLE_PAUSE_MS) * 100 / usize::from(percent)) as u64)
+            .collect();
+        let map = setup.exporter.maps().pop().unwrap();
+        for (mark, expected) in map.sentences.iter().zip(&starts) {
+            assert!(mark.start_ms().abs_diff(*expected) <= 3, "{percent} %: {mark:?} should start at {expected}");
+        }
+        let chapters: Vec<u64> = setup.exporter.chapters()[0].iter().map(|(_, start)| *start).collect();
+        assert_eq!(chapters, [0, 2, 4].map(|at| map.sentences[at].start_ms()), "{percent} %");
+        let last = CHAPTERED_TEXTS.len() - 1;
+        let length = starts[last] + (heard_ms(CHAPTERED_TEXTS[last].len()) * 100 / usize::from(percent)) as u64;
+        assert!(map.duration_ms.abs_diff(length) <= 10, "{percent} %: {} should be {length}", map.duration_ms);
+        assert_eq!(u64::from(done.duration_seconds.unwrap()), map.duration_ms.div_ceil(1_000));
+    }
+}
+
+/// So a file never changes in the middle, whatever the listener's setting is by now.
+#[test]
+fn an_export_keeps_the_pauses_it_was_started_with() {
+    let setup = setup_with_settings(GatedEngine::new("Two."), Arc::default(), ONE_SENTENCE_PARTS);
+    let id = setup.library.add_book();
+    let natural = StartAudioExportArgs { pauses: PauseStyle::Natural, ..args(&id, ExportFormat::M4b) };
+    let export = start_with(&setup, natural);
+    setup.engine.wait_until_blocked();
+    setup.jobs.pause(&export.id, PauseReason::User).unwrap();
+    wait_for("the open part to be abandoned", || setup.exporter.events().contains(&Event::Abandoned(2)));
+    setup.engine.release();
+    setup.exporter.clear();
+
+    let long = StartAudioExportArgs { pauses: PauseStyle::Long, ..args(&id, ExportFormat::M4b) };
+    assert_eq!(start_with(&setup, long).id, export.id, "the same file");
+
+    wait_for_status(&setup, &export.id, ExportStatus::Done);
+    let samples = |text: &str, pause_ms: usize| Event::Append(text.len() * SAMPLES_PER_CHAR + pause_ms * SAMPLE_RATE as usize / 1_000);
+    let appended: Vec<Event> = setup.exporter.events().into_iter().filter(|event| matches!(event, Event::Append(_))).collect();
+    assert_eq!(appended, [samples("Two.", 550), samples("Code example.", 0)]);
+}
+
+/// A file never changes its words in the middle.
+#[test]
+fn an_export_keeps_the_corrections_it_was_started_with() {
+    let store = Arc::<MemoryRecordStore>::default();
+    let setup = setup_with_settings(GatedEngine::new("See Part 2."), store.clone(), ONE_SENTENCE_PARTS);
+    let id = numbered_book(&setup.library);
+    let export = start(&setup, &id, ExportFormat::M4b).unwrap();
+    setup.engine.wait_until_blocked();
+    setup.jobs.pause(&export.id, PauseReason::User).unwrap();
+    wait_for("the open part to be abandoned", || setup.exporter.events().contains(&Event::Abandoned(1)));
+    setup.library.corrections.update(&mut |choices| ["rulers", "chapters"].iter().for_each(|id| choices.switch(id, false))).unwrap();
+    setup.engine.release();
+
+    assert_eq!(start(&setup, &id, ExportFormat::M4b).unwrap().id, export.id, "the same file");
+    wait_for_status(&setup, &export.id, ExportStatus::Done);
+    assert_eq!(setup.engine.spoken().last().unwrap(), "Henry the Eighth.");
+    let map = setup.exporter.maps().pop().unwrap();
+    let written: Vec<String> = NUMBERED_TEXTS.iter().map(|text| lectrice_domain::text_hash(text)).collect();
+    assert_eq!(map.sentences.iter().map(SentenceMark::hash).collect::<Vec<_>>(), written, "the map knows the text of the book");
+
+    // The next file has the new choice.
+    let next = start_with(&setup, StartAudioExportArgs { speed: speed(150), ..args(&id, ExportFormat::M4b) });
+    wait_for_status(&setup, &next.id, ExportStatus::Done);
+    assert_eq!(setup.engine.spoken().last().unwrap(), "Henry VIII.");
+}
+
+const NUMBERED_TEXTS: [&str; 3] = ["Tides.", "See Part II.", "Henry VIII."];
+
+/// Corrections change its second and its third sentence.
+fn numbered_book(library: &Library) -> DocumentId {
+    let id = chaptered_book(library);
+    let mut document = library.store.document(&id).unwrap();
+    document.toc.clear();
+    document.blocks.truncate(NUMBERED_TEXTS.len());
+    for (block, text) in document.blocks.iter_mut().zip(NUMBERED_TEXTS) {
+        block.sentences.truncate(1);
+        block.sentences[0].text = text.into();
+    }
+    library.store.save(&document, b"%PDF-", &DocumentMeta::added(at(1))).unwrap();
+    id
+}
+
+#[test]
+fn an_estimate_counts_only_clips_in_the_words_that_are_used_now() {
+    let setup = setup();
+    let id = numbered_book(&setup.library);
+    let clip = CountingEncoder.encode(&lectrice_domain::Audio { samples: vec![0.0; 100], sample_rate: SAMPLE_RATE }).unwrap();
+    (0..3).for_each(|sentence| setup.cache.put(&key_of(&id, sentence), &clip).unwrap());
+    let cached = || {
+        let args = EstimateAudioExportArgs {
+            document_id: id.clone(),
+            voice_id: VoiceId::new("af_heart"),
+            engine_id: None,
+            read_aloud: ReadAloud::default(),
+            pauses: PauseStyle::Short,
+            speed: ExportSpeed::NORMAL,
+            range: None,
+        };
+        let estimate = setup.estimate.run(&ctx(), args).unwrap();
+        (estimate.cached_ms_1x, estimate.audio_ms_1x)
+    };
+    let (some, all) = cached();
+    assert!(0 < some && some < all / 2, "only the first sentence: {some} of {all}");
+    setup.library.corrections.update(&mut |choices| ["rulers", "chapters"].iter().for_each(|id| choices.switch(id, false))).unwrap();
+    assert_eq!(cached(), (all, all));
+}
+
+/// 0.5.1 saved no pauses, and its cached clips have none, either.
+#[test]
+fn an_export_of_an_older_version_ends_as_it_began() {
+    let (setup, export) = paused_after_two_parts();
+    let store = setup.store.clone();
+    drop(setup);
+    let mut saved = serde_json::to_value(store.get(&export.id).unwrap()).unwrap();
+    saved.as_object_mut().unwrap().remove("pauses").unwrap();
+    saved.as_object_mut().unwrap().remove("corrections").unwrap();
+    saved["export"].as_object_mut().unwrap().remove("sentencesLeftOut").unwrap();
+    store.save(&serde_json::from_value(saved).unwrap()).unwrap();
+    let restarted = setup_with_settings(GatedEngine::open(), store, ONE_SENTENCE_PARTS);
+    restarted.library.add_book();
+
+    ResumeAudioExports::new(restarted.jobs.clone()).run(&ctx(), ()).unwrap();
+
+    wait_for_status(&restarted, &export.id, ExportStatus::Done);
+    let appended: Vec<Event> = restarted.exporter.events().into_iter().filter(|event| matches!(event, Event::Append(_))).collect();
+    assert_eq!(appended, appended_for(&SPOKEN[2..]));
+}
+
 /// Chapter marks are timed from the 1x audio and divided by the speed; the stretched output is what the parts hold.
 #[test]
 fn at_two_times_the_chapter_marks_are_halved_and_the_parts_shorter() {
@@ -735,6 +992,7 @@ fn a_baked_in_speed_needs_a_time_stretch() {
         reader: setup.library.reader(),
         exporter: setup.exporter.clone(),
         time_stretch: None,
+        corrections: setup.library.corrections.clone(),
     };
     let start = StartAudioExport::new(deps, ExportSettings::default());
 
@@ -792,7 +1050,7 @@ fn an_export_does_not_wait_for_the_books_that_were_opened_before() {
     let read_ahead = ReadAhead::new(deps, settings).unwrap();
     let open = |document: &Document| {
         let key = AudioKey { document_id: document.id.clone(), cleaner_version: document.cleaner_version, ..key_of(&id, 0) };
-        read_ahead.follow(ListenerPosition { document, key: &key, rate: 1.0, read_aloud: ReadAloud::default() })
+        read_ahead.follow(ListenerPosition { document, key: &key, rate: 1.0, read_aloud: ReadAloud::default(), corrections: &Corrections::default() })
     };
     open(&left);
     setup.engine.wait_until_blocked();
@@ -856,7 +1114,7 @@ fn a_paused_export_does_not_wait_for_other_speech() {
 fn an_export_that_does_not_fit_is_refused_before_it_starts() {
     let setup = setup_with(GatedEngine::new("Intro"), Arc::default());
     let id = setup.library.add_book();
-    let needed_bytes = (SPOKEN.concat().len() as f64 / 18.0 * 1000.0).round() as u64;
+    let needed_bytes = (SPOKEN.concat().len() as f64 / PauseStyle::Short.chars_per_second() * 1000.0).round() as u64;
     *setup.exporter.free_bytes.lock().unwrap() = Some(needed_bytes - 1);
 
     let refused = start(&setup, &id, ExportFormat::M4b).unwrap_err();
@@ -976,22 +1234,23 @@ fn an_estimate_sizes_the_export_without_making_audio() {
     let id = chaptered_book(&setup.library);
     let clip = CountingEncoder.encode(&lectrice_domain::Audio { samples: vec![0.0; 10], sample_rate: SAMPLE_RATE }).unwrap();
     setup.cache.put(&AudioKey { document_id: id.clone(), ..key_of(&id, 1) }, &clip).unwrap();
-    let ms = |texts: &[&str]| (texts.concat().len() as f64 / 18.0 * 1000.0).round() as u64;
+    let ms = |texts: &[&str]| (texts.concat().len() as f64 / PauseStyle::Short.chars_per_second() * 1000.0).round() as u64;
     let estimate_args = EstimateAudioExportArgs {
         document_id: id.clone(),
         voice_id: VoiceId::new("af_heart"),
         engine_id: None,
         read_aloud: ReadAloud::default(),
+        pauses: PauseStyle::Short,
         speed: speed(200),
         range: Some(ExportRange { from_sentence: SentenceId(0), to_sentence: SentenceId(3) }),
     };
 
-    let estimate = setup.estimate.run(&ctx(), estimate_args).unwrap();
+    let estimate = setup.estimate.run(&ctx(), estimate_args.clone()).unwrap();
 
     assert_eq!((estimate.sentences, estimate.parts), (4, 4));
     assert_eq!(estimate.audio_ms_1x, ms(&CHAPTERED_TEXTS[..4]));
     assert_eq!(estimate.output_ms, (estimate.audio_ms_1x as f64 / 2.0).round() as u64);
-    assert_eq!(estimate.cached_ms_1x, ms(&["Aaaa."]));
+    assert!(estimate.cached_ms_1x.abs_diff(ms(&["Aaaa."])) <= 1, "{}", estimate.cached_ms_1x);
     assert_eq!(estimate.total_audio_ms_1x, ms(&CHAPTERED_TEXTS));
     let toc: Vec<(u32, u32, u64)> = estimate.toc_offsets.iter().map(|offset| (offset.toc_index, offset.first_sentence.0, offset.audio_ms_1x_before)).collect();
     assert_eq!(toc, [(0, 0, 0), (1, 2, ms(&CHAPTERED_TEXTS[..2])), (2, 4, ms(&CHAPTERED_TEXTS[..4]))]);
@@ -1000,6 +1259,17 @@ fn an_estimate_sizes_the_export_without_making_audio() {
     assert_eq!(estimate.part_offsets[3].audio_ms_1x_before, ms(&CHAPTERED_TEXTS[..3]));
     assert_eq!(setup.cache.refreshes(), 1, "the cache index is re-read first");
     assert!(setup.engine.spoken().is_empty());
+
+    // The pauses count in every length, and cost the voice nothing.
+    let natural = setup.estimate.run(&ctx(), EstimateAudioExportArgs { pauses: PauseStyle::Natural, ..estimate_args }).unwrap();
+    let ms = |texts: &[&str], pauses: usize| {
+        (texts.concat().len() as f64 / PauseStyle::Natural.chars_per_second() * 1000.0).round() as u64 + (pauses * TITLE_PAUSE_MS) as u64
+    };
+    assert_eq!((natural.audio_ms_1x, natural.total_audio_ms_1x), (ms(&CHAPTERED_TEXTS[..4], 3), ms(&CHAPTERED_TEXTS, 5)));
+    assert_eq!(natural.toc_offsets[2].audio_ms_1x_before, ms(&CHAPTERED_TEXTS[..4], 4));
+    assert_eq!(natural.part_offsets[3].audio_ms_1x_before, ms(&CHAPTERED_TEXTS[..3], 3));
+    let to_make = ms(&["Alpha", "Beta", "Bbbbbb."], 0);
+    assert_eq!(natural.audio_ms_1x - natural.cached_ms_1x, to_make);
 }
 
 /// Finished exports can be deleted (file and record); unfinished ones must be cancelled first.

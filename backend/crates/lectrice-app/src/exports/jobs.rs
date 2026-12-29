@@ -4,7 +4,10 @@
 //! States: `queued → running → done | failed | cancelled`, `queued | running → paused → queued` (pause, resume) and
 //! `queued | paused → cancelled`. A paused job keeps its finished parts; resuming continues at the first unfinished
 //! one. Jobs found queued or running when the registry starts were interrupted by a stop, so they become paused
-//! (`System`). Running out of space at any step pauses (`StorageFull`) instead of failing, so no part is lost.
+//! (`System`). Running out of space at any step pauses (`StorageFull`) instead of failing, so no part is lost. So does a
+//! voice that is gone (`EngineSwitch`: the shell calls [`ExportJobs::resume_all`] when one works again, as after a change of
+//! the model) and one that couldn't read several sentences in a row (`User`). A single sentence that it can't read is left
+//! out and counted.
 //! Only jobs for the loaded engine run; the others wait in the queue.
 
 use std::collections::hash_map::RandomState;
@@ -15,9 +18,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
 use lectrice_domain::{
-    AppError, AppResult, AudioCache, AudioDecoder, AudioExport, AudioExporter, Clock, DocumentId, DocumentReader, ErrorName, ExportFormat, ExportId,
-    ExportLocation, ExportRange, ExportRecord, ExportRecordStore, ExportSpeed, ExportStage, ExportStatus, ExportedText, PauseReason, ReadAloud, SpeechEngine,
-    TimeStretch, VoiceId,
+    AppError, AppResult, AudioCache, AudioDecoder, AudioExport, AudioExporter, Clock, Corrections, DocumentId, DocumentReader, ErrorName, ExportFormat,
+    ExportId, ExportLocation, ExportRange, ExportRecord, ExportRecordStore, ExportSpeed, ExportStage, ExportStatus, ExportedText, PauseReason, PauseStyle,
+    ReadAloud, SpeechEngine, TimeStretch, VoiceId,
 };
 use tracing::{error, info, warn};
 
@@ -74,6 +77,8 @@ pub struct NewExport {
     pub range: Option<ExportRange>,
     pub range_label: Option<String>,
     pub read_aloud: ReadAloud,
+    pub pauses: PauseStyle,
+    pub corrections: Corrections,
     pub sentences_total: u32,
     pub parts_total: u32,
     pub text: ExportedText,
@@ -234,6 +239,7 @@ impl ExportJobs {
             error: None,
             sentences_done: 0,
             sentences_total: new.sentences_total,
+            sentences_left_out: 0,
             parts_done: 0,
             parts_total: new.parts_total,
             estimated_seconds_left: None,
@@ -246,6 +252,8 @@ impl ExportJobs {
         let record = ExportRecord {
             export: export.clone(),
             read_aloud: new.read_aloud,
+            pauses: new.pauses,
+            corrections: new.corrections,
             created_at,
             file: None,
             parts: Vec::new(),
@@ -652,9 +660,9 @@ impl Shared {
         if starts_again {
             self.discard_parts(&mut job.record);
         }
-        let AudioExport { range, stage, sentences_done, sentences_total, parts_done, parts_total, .. } = carried.export;
+        let AudioExport { range, stage, sentences_done, sentences_total, sentences_left_out, parts_done, parts_total, .. } = carried.export;
         let export = &mut job.record.export;
-        (export.range, export.stage) = (range, stage);
+        (export.range, export.stage, export.sentences_left_out) = (range, stage, sentences_left_out);
         (export.sentences_done, export.sentences_total, export.parts_done, export.parts_total) = (sentences_done, sentences_total, parts_done, parts_total);
         job.record.sentences.clone_from(&carried.sentences);
         job.record.text.clone_from(&carried.text);
@@ -671,6 +679,7 @@ impl Shared {
         job.record.sentences.extend(finished.sentences);
         job.record.marked_parts += 1;
         job.record.source_samples = finished.source_samples;
+        job.record.export.sentences_left_out = finished.sentences_left_out;
         job.record.export.parts_done = u32::try_from(job.record.parts.len()).unwrap_or(u32::MAX);
         self.save_or_stop(job);
     }
@@ -738,6 +747,12 @@ impl Shared {
             Completion::PausedForSpace(None) => {
                 pause_for_space(record);
                 warn!(service = NAME, export_id = %id, parts_done = record.export.parts_done, "export paused, out of space saving its record");
+            }
+            Completion::PausedByVoice(reason, failure) => {
+                record.export.status = ExportStatus::Paused;
+                record.export.paused_by = Some(reason);
+                record.export.error = Some(failure.primary());
+                warn!(service = NAME, export_id = %id, reason = ?reason, parts_done = record.export.parts_done, error = %failure, "export paused, the voice failed");
             }
             Completion::PausedByShutdown => {
                 record.export.status = ExportStatus::Paused;
@@ -819,8 +834,7 @@ impl Shared {
     }
 }
 
-/// Keeps every finished part, so nothing is made again once there is room.
-/// What a run's end means for its export, decided in this order.
+/// What a run's end means for its export, decided in this order. Every pause keeps the finished parts, so nothing is made again.
 #[derive(Debug)]
 enum Completion {
     /// Cancelled while it ran: whatever it made (maybe a whole file) is thrown away.
@@ -834,6 +848,7 @@ enum Completion {
     PausedByShutdown,
     /// Stopped although nobody asked; it can be resumed.
     PausedUnasked,
+    PausedByVoice(PauseReason, AppError),
     Failed(AppError),
 }
 
@@ -847,7 +862,20 @@ fn completion(status: ExportStatus, outcome: RunOutcome, out_of_space: bool, shu
         RunOutcome::Stopped if out_of_space => Completion::PausedForSpace(None),
         _ if shutdown => Completion::PausedByShutdown,
         RunOutcome::Stopped => Completion::PausedUnasked,
-        RunOutcome::Failed(failure) => Completion::Failed(failure),
+        RunOutcome::Failed(failure) => match pause_of_voice(failure.primary()) {
+            Some(reason) => Completion::PausedByVoice(reason, failure),
+            None => Completion::Failed(failure),
+        },
+    }
+}
+
+/// Who continues an export that the voice ended: it goes on without the listener when the voice was gone, and the listener decides when it is
+/// there and can't read the text.
+const fn pause_of_voice(failure: ErrorName) -> Option<PauseReason> {
+    match failure {
+        ErrorName::SpeechEngineUnavailable => Some(PauseReason::EngineSwitch),
+        ErrorName::SpeechSynthesisFailed => Some(PauseReason::User),
+        _ => None,
     }
 }
 
@@ -913,7 +941,7 @@ mod completion_tests {
     #[test]
     fn a_runs_end_maps_to_its_completion() {
         use ExportStatus::{Cancelled, Paused, Running};
-        let cases: [(ExportStatus, RunOutcome, bool, bool, &str); 11] = [
+        let cases: [(ExportStatus, RunOutcome, bool, bool, &str); 15] = [
             (Cancelled, done(), false, false, "StoppedAfterCancel(Some"),
             (Cancelled, RunOutcome::Stopped, true, true, "StoppedAfterCancel(None)"),
             (Paused, done(), false, true, "Done("),
@@ -925,6 +953,10 @@ mod completion_tests {
             (Running, failed(ErrorName::Internal), false, true, "PausedByShutdown"),
             (Running, RunOutcome::Stopped, false, false, "PausedUnasked"),
             (Running, failed(ErrorName::Internal), false, false, "Failed("),
+            (Running, failed(ErrorName::SpeechEngineUnavailable), false, false, "PausedByVoice(EngineSwitch"),
+            (Running, failed(ErrorName::SpeechSynthesisFailed), false, false, "PausedByVoice(User"),
+            (Running, failed(ErrorName::SpeechEngineUnavailable), false, true, "PausedByShutdown"),
+            (Paused, failed(ErrorName::SpeechEngineUnavailable), false, false, "StoppedAfterPause"),
         ];
         for (status, outcome, out_of_space, shutdown, expected) in cases {
             let completion = format!("{:?}", completion(status, outcome, out_of_space, shutdown));

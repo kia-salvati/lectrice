@@ -6,11 +6,13 @@
 mod support;
 
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use lectrice_link::client::{ClientEvent, ClosedReason, Session};
+use lectrice_link::server::ServerEvent;
 use lectrice_link::testing::{Direction, Faults, FaultyLink};
-use lectrice_link::{Make, pcm16_from_f32};
+use lectrice_link::{ByeReason, Make, pcm16_from_f32};
 use support::*;
 
 const IN_FLIGHT: usize = 6;
@@ -175,6 +177,37 @@ fn a_stalled_link_is_noticed_within_the_dead_time() {
     assert_eq!(reason, ClosedReason::Silent);
     let noticed = stalled_at.elapsed();
     assert!(noticed <= timing().dead_after + Duration::from_millis(600), "noticed after {noticed:?}");
+}
+
+/// The computer hears of the old session's end only when the phone is back already.
+#[test]
+fn a_phone_that_comes_back_from_a_dead_line_is_known_as_connected_until_it_leaves() {
+    let (computer, phone, link) = paired_through_proxy(Duration::ZERO);
+    let _old = phone.open_session(link.address());
+    link.set(Faults { stall: true, ..Faults::default() });
+
+    let session = phone.open_session(computer.address);
+    assert!(wait_until(Duration::from_secs(5), || computer.server().sessions().len() == 1));
+    let is_gone = || computer.events.connected().is_empty();
+    assert!(!wait_until(Duration::from_millis(500), is_gone), "it is connected and shown as gone");
+
+    session.close(ByeReason::Idle);
+    assert!(wait_until(Duration::from_secs(5), is_gone));
+}
+
+/// The computer's app writes down when it saw the phone, so it needs a moment for each event.
+#[test]
+fn a_phone_that_says_goodbye_and_comes_right_back_is_known_as_connected() {
+    let (computer, phone, _link) = paired_through_proxy(Duration::ZERO);
+    let old = phone.open_session(computer.address);
+    computer.events.ending_ms.store(300, Ordering::SeqCst);
+
+    old.close(ByeReason::Idle);
+    assert!(wait_until(Duration::from_secs(5), || computer.server().sessions().is_empty()));
+    let _session = phone.open_session(computer.address);
+
+    assert!(wait_until(Duration::from_secs(5), || computer.events.any(|event| matches!(event, ServerEvent::SessionEnded { .. }))));
+    assert!(wait_until(Duration::from_secs(1), || !computer.events.connected().is_empty()), "it is connected and shown as gone");
 }
 
 #[test]

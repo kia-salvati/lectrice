@@ -28,13 +28,17 @@ export interface DesktopExportPanelProps {
   voiceName: string;
   modelName: string;
   readAloud: ReadAloud;
-  /** Length of the audio: "8 h 10 min". */
+  /** Length of the audio: "8 h 10 min"; empty when it isn't known. */
   durationText: string;
   /** The finished (or latest) job. */
   fileVoiceName: string;
   fileBytes: number | null;
   sentencesDone: number;
   sentencesTotal: number;
+  /** Why the export paused by itself (`pauseReasonText`). */
+  pauseReason: string | null;
+  /** What the finished file lacks (`unreadText`). */
+  unreadText: string | null;
   timeLeftText: string | null;
   /** About the computer's sleep, while the export runs; null when there is nothing to say. */
   awakeText: string | null;
@@ -120,7 +124,15 @@ const PHASE_VIEW: Record<DesktopExportPhase, (props: DesktopExportPanelProps, as
   paused: (props, askCancel) => (
     <>
       <ExportProgress label="Paused" timeLeftText={null} sentencesDone={props.sentencesDone} sentencesTotal={props.sentencesTotal} />
+      {props.pauseReason !== null && <p>{props.pauseReason} The finished parts are kept.</p>}
       <div className={desktop.actions}><button type="button" className={`${controls.button} ${controls.primary}`} disabled={!props.canStart} onClick={props.onContinue}>Continue</button><CancelButton onAsk={askCancel} /></div>
+    </>
+  ),
+  waitingForVoice: (props, askCancel) => (
+    <>
+      <ExportProgress label="Paused" timeLeftText={null} sentencesDone={props.sentencesDone} sentencesTotal={props.sentencesTotal} />
+      <p className={desktop.meta}>It goes on by itself when there is a voice again.</p>
+      <div className={desktop.actions}><CancelButton onAsk={askCancel} /></div>
     </>
   ),
   noSpace: (props) => (
@@ -144,7 +156,8 @@ const PHASE_VIEW: Record<DesktopExportPhase, (props: DesktopExportPanelProps, as
   done: (props) => (
     <>
       <Ok>Audiobook ready</Ok>
-      <p>{props.durationText}{props.fileBytes === null ? '' : ` · ${formatMb(props.fileBytes)}`} · M4B · {props.fileVoiceName}</p>
+      <p>{[props.durationText, props.fileBytes !== null && formatMb(props.fileBytes), 'M4B', props.fileVoiceName].filter(Boolean).join(' · ')}</p>
+      {props.unreadText !== null && <p>{props.unreadText}</p>}
       <div className={desktop.actions}>
         <button type="button" className={`${controls.button} ${controls.primary}`} onClick={props.onSaveAs}>Save as…</button>
         <button type="button" className={controls.button} onClick={props.onReveal}>Show in folder</button>
@@ -158,6 +171,7 @@ const PHASE_VIEW: Record<DesktopExportPhase, (props: DesktopExportPanelProps, as
     <>
       <Ok>Saved to {props.savedPath === null ? '' : folderNameOf(props.savedPath)}</Ok>
       {props.savedPath !== null && <PathText path={props.savedPath} />}
+      {props.unreadText !== null && <p>{props.unreadText}</p>}
       <div className={desktop.actions}>
         <button type="button" className={`${controls.button} ${controls.primary}`} onClick={props.onReveal}>Show in folder</button>
         <ExportAgainButton onStart={props.onStart} />

@@ -1,0 +1,14 @@
+.row { padding: .75rem 0; border-bottom: 1px solid var(--line); }
+.line, .controls { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1rem; }
+.line { justify-content: space-between; }
+.controls { gap: .5rem; margin-left: auto; }
+.name { font-weight: 600; }
+.note { color: var(--fg2); font-size: .8125rem; }
+/* One in the place of the other, so nothing moves. */
+.notes { display: grid; }
+.notes > * { grid-area: 1 / 1; }
+.away { visibility: hidden; }
+/* As wide with either word, so nothing moves under the pointer. */
+.hear { display: inline-flex; align-items: center; justify-content: center; gap: .35rem; min-width: 6.25rem; }
+.heard { color: var(--accent); border-color: currentColor; }
+.failed { margin: .35rem 0 0; color: var(--err-fg); font-size: .8125rem; }

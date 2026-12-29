@@ -19,5 +19,5 @@
   background: linear-gradient(var(--bg), transparent);
   pointer-events: none;
 }
-.chapters { display: contents; }
-.settings { margin-left: auto; }
+.slot { display: contents; }
+.atEnd { display: flex; gap: .15rem; margin-left: auto; }

@@ -3,7 +3,8 @@
 Status: **decided by Opus 2026-11-13, for the user's review** (the user asked for the feature on 2026-11-13 and said to
 build it as recommended without waiting; every open point in §8 has a recommended answer that is followed unless the user
 overrules it). UI: option **B** of `design/2026-11-13-audiobook-source-options.html` (picked by Opus, §10; the user may
-change it). Build notes: `lectrice-android/docs/progress/F23-audiobook-source.md`.
+change it). Build notes: `lectrice-android/docs/progress/F23-audiobook-source.md`. **Built:** sentence mode. **Not built:** chapter mode
+(§2 C, §3.4): a file without a Lectrice map is refused.
 
 Change ids: **C35–C39** (file 24 uses C40–C52).
 
@@ -20,26 +21,31 @@ previous/next sentence, the slider, chapters, speed, the sleep timer, the Listen
 ## 2. User flow
 
 **A. An audiobook this phone made (the common case).** Export finishes (E4 "done"). E4 gets one more action:
-**"Listen from this file"**. Tapping it links the file to the book and switches the book's audio source to it. The file
-stays where it is (app storage, or `Audiobooks/Lectrice/` after "Save to Audiobooks", which keeps the link because the
-app owns that MediaStore entry).
+**"Listen from this file"**. Tapping it links the file to **its** book and switches that book's audio source to it, whichever book
+is heard. The file stays where it is (app storage, or `Audiobooks/Lectrice/` after "Save to Audiobooks", which keeps the link because
+the app owns that MediaStore entry). Then the page closes:
+- In the player sheet, back to the sheet. Playing or paused stays as it was.
+- On the page that was opened from the Library (file 10 §3.13), the book is also **listened to:** its reader opens and it plays. A book
+  that is read meanwhile gives way as with "Listen to …" and waits for "Go back" (file 25 §3.3).
 
 **B. An audiobook from the desktop (or any Lectrice-made M4B).** The user opens the `.m4b` with Lectrice ("Open with",
-"Share", or **Import… → Audiobook file** in the library's ⋯/FAB menu). Lectrice reads the file's **Lectrice map** (§3.1):
-- The book is in the library (same PDF SHA-256) → linked to it at once; snackbar "Linked to *The Long Book*. Listen from
-  the audiobook?" [Listen] (switches the source and opens the book).
-- The book is not in the library → sheet "This audiobook belongs to *The Long Book*. Open its PDF to read along."
-  [Open PDF…] (system picker; after the import the link is made) · [Not now] (the file is remembered as pending for 30 days;
-  importing that PDF later links it by itself).
+"Share", or **Audiobook file (M4B)** in the menu of the library's round button). Lectrice reads the file's **Lectrice map** (§3.1):
+- The book is in the library (same PDF SHA-256, or a book whose text the file follows) → linked to it at once; snackbar
+  "Linked to “The Long Book”." [Listen]. **"Listen" is a takeover** (file 25 §3.1): it switches that book's source, opens its reader
+  and plays it; a book that is read meanwhile reads on until then and waits for "Go back". Linking alone changes nothing that is
+  heard.
+- The book is not in the library → sheet "This audiobook belongs to another book" / "Open that book’s PDF to read along."
+  [Open PDF…] (system picker) · [Not now]. **Not built:** remembering the file; it is added again after the PDF.
 
-**C. A foreign audiobook (no Lectrice map).** Sheet "Which book is this audiobook for?" listing library books, best
+**C. A foreign audiobook (no Lectrice map).** It is refused: "This audiobook wasn’t made by Lectrice, so it can’t follow the text.
+Playing it comes in a later version." **Not built:** sheet "Which book is this audiobook for?" listing library books, best
 chapter-title match first with "Chapters match" under it (§3.6). Picking one links it in **chapter mode** (the text
 follows chapters, not sentences; the sheet and Listen view say so). [Cancel] drops it.
 
-**Switching back and forth.** In the player sheet, under Voice, a row **"Audio"** with two choices:
-**Made on this phone** · **Audiobook file** (only shown when the book has a linked audiobook). The pill shows a small
-`audiobook` mark while the file plays. Removing the link: book sheet (library long-press) → "Remove audiobook link"; the
-file itself is never deleted by this.
+**Switching back and forth.** In the player sheet, under Voice, a row **"Audio"** › opens "Listen with" with two choices:
+**Made on this phone** · **Audiobook file** (only shown when the book has a linked audiobook), "Use another file…" and "Remove link"
+(the file itself is never deleted by this). The pill shows a small `audiobook` mark while the file plays. The sheet belongs to the
+heard book, so the source of a book that is only shown can't be changed in its reader.
 
 ## 3. Rules & logic
 
@@ -118,13 +124,19 @@ written to the audio cache.
   (e.g. 1.5× file, 1.5× wanted → 1.0; 1× wanted → 0.67). The speed control keeps showing the listening speed.
 - **Highlight, follow-scroll, jump, prev/next, slider, sleep timer, chapters, lock screen title = sentence:** unchanged,
   because items are still sentences with the same ids.
-- **Read code & tables aloud** has no effect in file mode (the file has what it has); the switch shows "Set by the
-  audiobook" and is disabled.
-- **Voice** row shows the file's voice (from the map) and is disabled; "Made on this phone" re-enables it.
+- **What is read aloud** has no effect in file mode (the file has what it has); the row "Read aloud" says "From the audiobook" and
+  is disabled. **Other pauses and switched words** change nothing either: the file has the pauses and the words it was made with, and
+  nothing is added between its sentences.
+- **The time that is left comes from the file:** from where the current sentence begins in it to its end, or to the end of the chapter, at
+  the speed that is set. So it is exact, whatever pauses the file has. A sentence that isn't in the file counts as the next one that is.
+  In the Library this holds for the heard book's row; the other rows and the card go by the settings (file 02 §3.3).
+- **Voice** row: the same; "Made on this phone" re-enables both.
 - **Read-ahead, the governor, Prepare, the helper:** off for a book in file mode (nothing to make). The slow-phone tip
-  never shows in file mode; on a slow phone the tip gains "Listen from the audiobook" when the book has one (file 24 §3.6).
+  never shows in file mode; on a slow phone the tip gains "Listen from the audiobook" when the book has one (file 24 §3.6; not
+  built).
+- A voice model isn't loaded for a book in file mode, and "Use this" (file 16 §3.5) isn't heard.
 
-**Chapter mode (no map).** ExoPlayer plays the file itself (progressive, one `MediaItem` per chapter with
+**Chapter mode (no map, not built).** ExoPlayer plays the file itself (progressive, one `MediaItem` per chapter with
 `ClippingConfiguration`), so memory stays flat. The reader highlights the **chapter heading** of the current chapter and
 follow-scroll goes to it; prev/next = previous/next chapter; the slider seeks in time; tap-to-jump on a sentence jumps to
 its chapter's start. The Listen view shows the chapter title in the current slot. Lock-screen title = chapter title.
@@ -136,8 +148,10 @@ follow the text".
 - Sentence mode saves the reading position as today (sentence id), so switching sources keeps the place exactly.
 - Chapter mode saves the chapter's first sentence plus a file offset (`audiobookOffsetMs` per book in preferences), so
   re-opening continues mid-chapter in file mode and at the chapter start in generated mode.
-- Switching source keeps playing state: pause, swap the playlist around the current sentence (or the current chapter's
-  start), play if it was playing.
+- **The source belongs to a book,** and is set for that book by its id. For the heard book it changes in place: nothing is paused, the
+  current sentence begins again in the other sound (during a call after the call). For any other book it is only stored and counts as
+  soon as that book is heard. A source that was chosen while its book is on its way comes with it.
+- Another book, or the phone's own voice, lets go of the file and the phone's decoder.
 
 ### 3.6 Linking and storage
 
@@ -146,12 +160,21 @@ follow the text".
   new link replaces the old one (the old file is not deleted).
 - **No copy of an imported file.** Lectrice keeps a persisted read permission (`takePersistableUriPermission`) on the
   user's file. The app's own exports are read by path (app storage) or by the MediaStore URI it created.
-- The timeline is computed when the link is made and again when the book's cleaner version changes or the file's size /
-  last-modified changes; it is cached in `filesDir/lectrice/audiobook-maps/<documentId>.json` (sentence ids and times only).
-- Storage screen (file 20): a book's row shows "+ audiobook" when linked; the file's size is not counted (it isn't ours)
-  unless it's an app-storage export (already counted under Exports).
-- Removing the book from the library removes the link (not the file). Deleting an export that is linked asks first:
-  "*The Long Book* listens from this file. Delete it anyway?"; afterwards the book goes back to Made on this phone.
+- **Where a copy has to be made** (§3.9) it has a name of its own until the file is matched and linked. If the user leaves meanwhile, if it
+  doesn't match, or if the app is ended, **nothing of it stays:** it is deleted at once, or at the next start of the app.
+- **The timeline** (which sentence is heard when) is made when the link is made and kept in
+  `filesDir/lectrice/audiobook-maps/<documentId>.json`: sentence ids, times, and the version of the cleaning rules (`cleanerVersion`)
+  of the text it was made for. It is right for that text only: cleaned by other rules, the same number can mean another sentence.
+- **It is made again,** without a word, when the book comes into the player and
+  - the file's size or last-modified has changed, or
+  - the book's text comes from other rules than those of the timeline, or
+  - the timeline doesn't say its rules: one of version 0.2, and a new one the first time the book is listened to from the file.
+
+  The link keeps its file, its name and its date. If the book has another file by then, or none, nothing is written.
+- Storage screen (file 20): the file's size is not counted (it isn't ours) unless it's an app-storage export (already counted
+  under Exports).
+- Removing the book from the library for good removes the link (not the file); within the undo time it stays. **Not built:** a
+  question before an export that is linked is deleted ("*The Long Book* listens from this file. Delete it anyway?").
 
 ### 3.7 Errors
 
@@ -159,10 +182,10 @@ follow the text".
 |---|---|---|
 | Not an M4B / damaged / no audio (`AudiobookUnreadable` 3103) | snackbar "This file isn't an audiobook Lectrice can play." | nothing linked |
 | Lectrice map of another book (`AudiobookOtherBook` 3102) | §2 B sheet | open that PDF or not now |
-| File gone or permission lost when playing (`FileUnreadable` 4006) | pill status "File missing"; a banner in the reader with "Use this phone's voice"; Play says so, too; the export page offers to make the file again; sheet row "Find it again…" (picker) · "Use Made on this phone" | playback pauses at the current sentence; switching to generated continues from there |
-| File changed since linking (size or date) | re-read silently; if the match gets worse (Exact → Chapters), snackbar "The audiobook changed; the text follows chapters now." | |
-| Remapped below 90 % | the link is made in chapter mode; sheet note "Made from an older version of this book's text, so the text follows chapters." | |
-| A sentence slice can't be decoded | that sentence is skipped (like a failed synthesis, file 09 §3.5); 3 in a row → as "file missing" | |
+| File gone, permission lost, or a sentence of it can't be decoded, when playing (`FileUnreadable` 4006, `AudiobookUnreadable` 3103) | in the heard book's reader: pill status "File missing" and a banner with "Use this phone’s voice" (file 12 §3.1), which is in the open Listen view, too; Play says so, too. On other screens the small player says "The voice stopped". The export page offers to make the file again; in "Listen with": "File missing", "Find it again…" (picker) | playback stops at the current sentence, no sentence is left out, and the phone's voice never takes over by itself; switching to generated continues from there |
+| The file of a book that is **about to take over** is gone | that book comes all the same and stands there with its banner; the one before waits with "Go back" | |
+| File changed since linking (size or date), or the book was cleaned anew | matched again silently (§3.6); if the text can't follow the file sentence by sentence any more: as "File missing" | |
+| Remapped below 90 % | the link is made, but can't be played: "This audiobook can’t follow the text, so it can’t be played here yet." | |
 
 New registry names (C39): `AudiobookNotLectrice` 3101 (only logged: foreign files are fine), `AudiobookOtherBook` 3102,
 `AudiobookUnreadable` 3103. Kotlin `ErrorName` and `ErrorRegistryTest` follow.
@@ -203,11 +226,12 @@ An audiobook file is untrusted input, also when Lectrice's name is on it.
 
 ## 5. Edge cases
 
-- **Partial export (range):** only that range is in the timeline; past its end the player stops with "End of the
-  audiobook. Continue with Made on this phone?" [Continue] (switches source and plays on).
+- **Partial export (range):** only that range is in the timeline; at its end the player says "Finished". The book isn't finished by that:
+  the Library goes on showing its percent (file 13 §3.4). **Not built:** "End of the audiobook. Continue with Made on this phone?"
+  [Continue] (switches source and plays on).
 - **Two exports of the same book:** the newest linked one wins; E4's "Listen from this file" on another replaces it.
-- **Book re-cleaned (cleaner version bump):** Exact becomes Remapped (or Chapters) at the next open; positions are
-  sentence ids of the new version, as everywhere.
+- **Book re-cleaned (cleaner version bump):** Exact becomes Remapped (or Chapters, §3.7) before the book is heard from the file again
+  (§3.6); positions are sentence ids of the new version, as everywhere.
 - **Exports made with the speed baked in at 2× and listened at 0.75×:** rate 0.375; Sonic handles it (sounds stretched;
   the sheet shows the file's speed in the detail line "made at 2×").
 - **Desktop exports:** identical map, made by the same core; the desktop doesn't play from files in this version.
@@ -227,17 +251,19 @@ An audiobook file is untrusted input, also when Lectrice's name is on it.
 
 ## 7. Data and persistence
 
-`audiobooks.json` (links), `audiobook-maps/<doc>.json` (timelines), `audiobookOffsetMs` + `audioSource` per book in the
-book listening preferences. All excluded from backup like the rest of `filesDir` (file 17).
+`audiobooks.json` (links), `audiobook-maps/<doc>.json` (timelines, each with its `cleanerVersion`), `audiobookOffsetMs` +
+`audioSource` per book in the book listening preferences. All excluded from backup like the rest of `filesDir` (file 17).
 
 ## 8. Decisions (recommended, followed unless the user overrules)
 
 1. **Map format:** a top-level `uuid` box with JSON, appended (not an `ilst` freeform item): no rewrite of `moov`, any MP4
    tool skips it. ✔
 2. **Imported files are not copied** (persisted URI permission). ✔
-3. **Foreign files:** supported in chapter mode (attached to a book the user picks). ✔
-4. **Switching is never automatic** (the user picks the source; only the slow-phone tip suggests it). ✔
+3. **Foreign files:** supported in chapter mode (attached to a book the user picks). Not built yet.
+4. **Switching is never automatic** (the user picks the source). ✔
 5. **Desktop playing from files:** not in this version (the desktop makes speech fast enough).
+6. **The source is set for a book by its id,** also when another book is heard; "Listen" after linking takes over (2026-12-26), and so
+   does "Listen from this file" on the export page from the Library (2026-12-27). ✔
 
 ## 9. Done when
 
@@ -245,7 +271,12 @@ book listening preferences. All excluded from backup like the rest of `filesDir`
 - On the S10+: export a book, "Listen from this file", the highlight follows each sentence at 1× and 1.5× within one
   sentence for the whole book; prev/next, slider, chapters, sleep timer, lock screen work; CPU well under the generated
   path; a file deleted behind the app's back gives "File missing" without a crash.
-- A foreign M4B (made by ffmpeg from invented audio with chapters) links in chapter mode.
+- While one book is read, linking a file for another book changes nothing about what is heard; "Listen", and "Listen from this file" on
+  the export page from the Library, take over.
+- A book with a linked file is cleaned anew: the voice in the file and the highlight are still at the same sentence.
+- The time that is left fits the rest of the file, for a file with short pauses and one with long ones, whatever is set.
+- The app is left while a shared M4B is matched: the app's storage is as large as before.
+- A foreign M4B (made by ffmpeg from invented audio with chapters) links in chapter mode (once that is built).
 
 ## 10. Design
 

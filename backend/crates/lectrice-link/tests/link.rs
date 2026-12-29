@@ -167,6 +167,25 @@ fn unknown_voices_and_engine_failures_come_back_as_item_failures() {
     assert_eq!(results, vec![(1, "VoiceUnknown".into()), (2, "SpeechSynthesisFailed".into()), (3, "clip".into())]);
 }
 
+/// One thread makes the sentences of all phones: it has to go on.
+#[test]
+fn a_voice_that_panics_costs_one_sentence_and_nobody_else_notices() {
+    let computer = Computer::start(Duration::ZERO);
+    let mut phone = Phone::new("Test phone");
+    phone.pair_with(&computer, computer.address);
+    let session = phone.open_session(computer.address);
+    session.make(Make { batch_id: 1, items: vec![lectrice_link::Item { text: "PANIC".into(), ..item(1, false) }, item(2, false)] }).unwrap();
+    assert!(matches!(next_result(&session, WAIT), Some(ClientEvent::ItemFailed { item_id: 1, error }) if error.name == "SpeechSynthesisFailed"));
+    assert!(matches!(next_result(&session, WAIT), Some(ClientEvent::Clip { item_id: 2, .. })));
+
+    let breaking = Open { engine_id: "PANIC".into(), ..open_request() };
+    assert!(session.open(breaking, WAIT).is_err());
+    assert!(wait_until(WAIT, || computer.server().sessions().is_empty()), "the session has left the list");
+    let session = phone.open_session(computer.address);
+    session.make(Make { batch_id: 1, items: vec![item(3, false)] }).unwrap();
+    assert!(matches!(next_result(&session, WAIT), Some(ClientEvent::Clip { item_id: 3, .. })));
+}
+
 #[test]
 fn cancel_drops_queued_items_and_the_one_being_made() {
     let computer = Computer::start(Duration::from_millis(60));

@@ -3,6 +3,7 @@
 
 mod audio;
 mod bookmarks;
+mod corrections;
 mod documents;
 mod exports;
 mod extract;
@@ -18,6 +19,8 @@ use axum::http::{Method, Uri};
 use axum::routing::{delete, get, post, put};
 use lectrice_domain::{AppError, ErrorName};
 
+pub use audio::PAUSE_MS_HEADER;
+
 use crate::error::ApiError;
 use crate::running::RunningRequests;
 use crate::state::AppState;
@@ -25,11 +28,14 @@ use crate::state::AppState;
 pub const HEALTH_PATH: &str = "/api/health";
 pub const VOICES_PATH: &str = "/api/voices";
 pub const VOICE_SAMPLE_PATH: &str = "/api/voices/{voiceId}/sample";
+pub const CORRECTIONS_PATH: &str = "/api/corrections";
+pub const CORRECTION_PATH: &str = "/api/corrections/{correctionId}";
 /// Everything under it only needs `AppState::running`: see [`cancel_routes`].
 pub const REQUESTS_PREFIX: &str = "/api/requests/";
 pub const REQUEST_PATH: &str = "/api/requests/{requestId}";
 pub const DOCUMENTS_PATH: &str = "/api/documents";
-/// Never an id: those have 64 digits.
+/// Neither is ever an id: those have 64 digits.
+pub const FIND_DOCUMENTS_PATH: &str = "/api/documents/find";
 pub const DAMAGED_DOCUMENTS_PATH: &str = "/api/documents/damaged";
 pub const DOCUMENT_PATH: &str = "/api/documents/{id}";
 pub const DOCUMENT_SUMMARY_PATH: &str = "/api/documents/{id}/summary";
@@ -55,8 +61,11 @@ pub fn routes() -> Router<AppState> {
         .route(HEALTH_PATH, get(health::get_health))
         .route(VOICES_PATH, get(voices::list_voices))
         .route(VOICE_SAMPLE_PATH, get(voices::get_voice_sample))
+        .route(CORRECTIONS_PATH, get(corrections::list_corrections))
+        .route(CORRECTION_PATH, put(corrections::switch_correction))
         .route(REQUEST_PATH, delete(requests::cancel_request))
         .route(DOCUMENTS_PATH, documents)
+        .route(FIND_DOCUMENTS_PATH, post(documents::find_documents))
         .route(DAMAGED_DOCUMENTS_PATH, get(documents::list_damaged))
         .route(DOCUMENT_PATH, get(documents::get_document).delete(documents::remove_document))
         .route(DOCUMENT_SUMMARY_PATH, get(documents::get_summary))

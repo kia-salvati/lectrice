@@ -37,6 +37,16 @@ const placeSigns = ({ signs, places }: PlacedBlock): void => {
 let blocks: ResizeObserver | null = null;
 const observer = (): ResizeObserver => (blocks ??= new ResizeObserver((entries) => entries.map(({ target }) => measure(target as HTMLElement)).forEach(placeSigns)));
 
+const blocksWithSigns = new Set<HTMLElement>();
+
+/** Other letters or more room between the words: a sentence may begin in another line although its block is as large as before. */
+export const placeSignsAgain = (section: HTMLElement): void => blocksWithSigns.forEach((block) => {
+  if (!section.contains(block)) return;
+  // Whatever is observed anew is handed over once, after the next layout.
+  observer().unobserve(block);
+  observer().observe(block);
+});
+
 /**
  * Puts the bookmark signs of a block beside their lines, before it is painted, and again when its lines may break elsewhere.
  * Measured, because anything in the text that would hold a sign to its line moves the words beside it a little.
@@ -47,6 +57,10 @@ export const usePlacedSigns = (blockRef: RefObject<HTMLElement | null>, hasSigns
     const block = blockRef.current;
     if (!block || !hasSigns) return;
     observer().observe(block);
-    return () => observer().unobserve(block);
+    blocksWithSigns.add(block);
+    return () => {
+      observer().unobserve(block);
+      blocksWithSigns.delete(block);
+    };
   });
 };

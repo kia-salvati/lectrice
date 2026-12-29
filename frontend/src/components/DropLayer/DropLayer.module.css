@@ -1,0 +1,22 @@
+/* The drag goes through it, to whatever is below. */
+.sign {
+  position: fixed;
+  inset: 10px;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 1rem;
+  border: 2px dashed var(--accent);
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--fg);
+  opacity: .96;
+  z-index: var(--z-overlay);
+  pointer-events: none;
+  display: grid;
+  place-content: center;
+  gap: .25rem;
+  text-align: center;
+  font-size: 1.125rem;
+}
+.stays { color: var(--fg2); font-size: .95rem; }

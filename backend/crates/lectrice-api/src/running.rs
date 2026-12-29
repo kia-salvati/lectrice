@@ -1,5 +1,5 @@
-//! The openings a page may cancel by the id it gave the request (`x-request-id`). A dropped connection cancels its request,
-//! too, but the desktop's bridge has no connection to drop.
+//! The requests a page may cancel by the id it gave them (`x-request-id`): openings, searches, page pictures and sounds. A dropped
+//! connection cancels its request, too, but the desktop's bridge has no connection to drop.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

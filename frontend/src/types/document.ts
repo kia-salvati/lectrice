@@ -70,11 +70,25 @@ export interface CleanDocument {
   blocks: Block[];
 }
 
+/** For what is drawn or counted from the text alone: a book with another name or place is another object, its `blocks` stay. */
+export type BookText = Pick<CleanDocument, 'blocks'>;
+
 /** GET /api/documents/{id}: the §5 document plus where the reader stopped (spec §7), used for "Continue". */
 export interface OpenedDocument extends CleanDocument {
   lastSentenceId: number | null;
   /** When that place was last read aloud (ISO 8601, UTC); null when the reader only moved there. */
   listenedAt: string | null;
+}
+
+/** How much there is to hear: characters of the spoken text, and how many pauses of each kind come after its sentences. */
+export interface SpokenLength { chars: number; sentenceBreaks: number; paragraphBreaks: number; titleBreaks: number; }
+
+/** What is left of a book from the start of the sentence it stands at, apart for what is read only on request. */
+export interface ReadingProgress {
+  /** No text comes after that sentence. */
+  isFinished: boolean;
+  /** `cues` stand in for `skipped` (code, tables, captions). */
+  left: Record<'text' | 'cues' | 'skipped' | 'footnotes', SpokenLength>;
 }
 
 export interface DocumentSummary {
@@ -93,6 +107,8 @@ export interface DocumentSummary {
   /** When its place was last read aloud; null when the reader only moved there. */
   listenedAt: string | null;
   lastSentenceId: number | null;
+  /** Null: not counted yet, in a book of an older version. `getDocumentSummary` counts it; null there, too: its text can't be read. */
+  reading: ReadingProgress | null;
 }
 
 /** GET /api/documents/damaged: a book the list leaves out because its saved data can't be read. What could still be found of its names. */

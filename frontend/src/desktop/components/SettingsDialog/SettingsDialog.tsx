@@ -3,13 +3,16 @@ import { ModalDialog } from '../../../components/ModalDialog/ModalDialog';
 import { ScrollBox } from '../../../components/ScrollBox/ScrollBox';
 import styles from './SettingsDialog.module.css';
 
-export type SettingsTab = 'reading' | 'model' | 'phone' | 'backup' | 'keys' | 'about';
+export type SettingsTab = 'reading' | 'words' | 'model' | 'phone' | 'backup' | 'keys' | 'about';
 
 interface SettingsDialogProps {
   initialTab: SettingsTab;
   onClose: () => void;
-  /** The tabs' contents: <ReadingTab/>, <VoiceModelTab/>, <PhoneTab/>, <BackupTab/>, <KeysPanel/> and <AboutTab/>. */
+  /** The book that is heard. */
+  player: React.ReactNode;
+  /** The tabs' contents: <ReadingTab/>, <LectriceWords/>, <VoiceModelTab/>, <PhoneTab/>, <BackupTab/>, <KeysPanel/> and <AboutTab/>. */
   readingTab: React.ReactNode;
+  wordsTab: React.ReactNode;
   modelTab: React.ReactNode;
   phoneTab: React.ReactNode;
   backupTab: React.ReactNode;
@@ -17,8 +20,8 @@ interface SettingsDialogProps {
   aboutTab: React.ReactNode;
 }
 
-const TAB_LABEL: Record<SettingsTab, string> = { reading: 'Reading', model: 'Voice model', phone: 'Phone', backup: 'Backup', keys: 'Keys', about: 'About' };
-const TABS: readonly SettingsTab[] = ['reading', 'model', 'phone', 'backup', 'keys', 'about'];
+const TAB_LABEL: Record<SettingsTab, string> = { reading: 'Reading', words: 'Words', model: 'Voice model', phone: 'Phone', backup: 'Backup', keys: 'Keys', about: 'About' };
+const TABS: readonly SettingsTab[] = ['reading', 'words', 'model', 'phone', 'backup', 'keys', 'about'];
 const PANEL_ID = 'settings-panel';
 const tabId = (tab: SettingsTab): string => `settings-tab-${tab}`;
 
@@ -33,9 +36,9 @@ const KEY_MOVES: Partial<Record<string, (at: number) => number>> = {
 };
 
 /** UX2-C: a modal over whatever is playing, with a list of tabs on the left (pill tabs on top in a narrow window). */
-export const SettingsDialog = ({ initialTab, onClose, readingTab, modelTab, phoneTab, backupTab, keysTab, aboutTab }: SettingsDialogProps) => {
+export const SettingsDialog = ({ initialTab, onClose, player, readingTab, wordsTab, modelTab, phoneTab, backupTab, keysTab, aboutTab }: SettingsDialogProps) => {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
-  const content: Record<SettingsTab, React.ReactNode> = { reading: readingTab, model: modelTab, phone: phoneTab, backup: backupTab, keys: keysTab, about: aboutTab };
+  const content: Record<SettingsTab, React.ReactNode> = { reading: readingTab, words: wordsTab, model: modelTab, phone: phoneTab, backup: backupTab, keys: keysTab, about: aboutTab };
 
   // The tab list is one Tab stop; the arrow keys move inside it, and the tab they land on is shown at once.
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -48,7 +51,7 @@ export const SettingsDialog = ({ initialTab, onClose, readingTab, modelTab, phon
   };
 
   return (
-    <ModalDialog title="Settings" size="tabbed" onClose={onClose}>
+    <ModalDialog title="Settings" size="tabbed" letsPlay player={player} onClose={onClose}>
       <ScrollBox className={styles.body}>
         <div className={styles.tabs} role="tablist" aria-label="Settings sections" aria-orientation="vertical" onKeyDown={handleKeyDown}>
           {TABS.map((candidate) => (

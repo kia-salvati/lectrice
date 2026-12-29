@@ -7,5 +7,7 @@
 }
 .sentence:hover { text-decoration: underline dotted; text-underline-offset: .15em; }
 .read { color: var(--fg2); }
+/* There the paragraph has one colour, so nothing changes from sentence to sentence. */
+:global([data-quiet]) .read { color: inherit; }
 .active { background: var(--hl); color: var(--hl-fg); }
 .activePreparing { border-bottom: 2px dotted var(--fg2); }

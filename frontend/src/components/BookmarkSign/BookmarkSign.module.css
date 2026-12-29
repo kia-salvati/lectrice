@@ -28,6 +28,4 @@
 .saved { color: var(--accent); }
 /* The one that is read lies on top where lines are lower than a sign. */
 .sign[data-sign="empty"] { z-index: 1; }
-@media (max-width: 720px) {
-  .sign { --middle: 16px; --step: 19px; }
-}
+:global([data-text-section][data-narrow]) .sign { --middle: 16px; --step: 19px; }

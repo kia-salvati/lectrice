@@ -3,9 +3,9 @@ import { api } from '../api';
 import { isAbortError, toAppError } from '../api/errors';
 import { useAnnounce } from '../components/Announcer/useAnnounce';
 import type { Bookmark } from '../types/api';
-import type { DocumentId } from '../types/document';
+import type { Block, DocumentId } from '../types/document';
 import { NOTE_NOT_SAVED, notSavedText } from '../utils/notSavedText';
-import { changesArrived, keepLeftNote, trackChange } from './leftNotes';
+import { changesArrived, keepUntilSaved, trackChange } from './leftNotes';
 
 export const UNDO_DELETE_MS = 8000;
 
@@ -43,8 +43,8 @@ type Sent<Answer> = { problem: null; answer: Answer } | { problem: string };
 const inOrder = (items: readonly Bookmark[], added: Bookmark): Bookmark[] => [...items.filter((item) => item.sentenceId !== added.sentenceId), added].sort((a, b) => a.sentenceId - b.sentenceId);
 const without = (items: readonly Bookmark[], sentenceId: number): Bookmark[] => items.filter((item) => item.sentenceId !== sentenceId);
 
-/** The book's bookmarks. Another `version` reads them again: they changed elsewhere. A change shows at once and is taken back if the server refuses it. */
-export const useBookmarks = (documentId: DocumentId, version = 0): Bookmarks => {
+/** The book's bookmarks. Another text (`blocks`) or `version` reads them again: they were moved with it, or changed elsewhere. A change shows at once and is taken back if the server refuses it. */
+export const useBookmarks = (documentId: DocumentId, blocks: readonly Block[], version = 0): Bookmarks => {
   const announce = useAnnounce();
   const [items, setItems] = useState<readonly Bookmark[]>([]);
   const [deleted, setDeleted] = useState<Bookmark | null>(null);
@@ -75,7 +75,7 @@ export const useBookmarks = (documentId: DocumentId, version = 0): Bookmarks => 
       setProblem('Your bookmarks could not be loaded.');
     });
     return () => controller.abort();
-  }, [load, version]);
+  }, [load, blocks, version]);
 
   useEffect(() => {
     if (deleted === null) return;
@@ -147,8 +147,7 @@ export const useBookmarks = (documentId: DocumentId, version = 0): Bookmarks => 
       await mark(sentenceId);
       return;
     }
-    const why = await saveNote(sentenceId, note);
-    if (why !== null) keepLeftNote({ documentId, sentenceId, before: '', note, problem: why });
+    await keepUntilSaved(() => ({ documentId, sentenceId, before: '', note }), saveNote(sentenceId, note));
   }, [documentId, mark, saveNote, announce]);
 
   const remove = useCallback(async (sentenceId: number) => {

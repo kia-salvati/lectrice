@@ -8,3 +8,5 @@ button, select, input { font: inherit; color: inherit; }
 /* Scrolling works everywhere, but no scrollbar is drawn. */
 * { scrollbar-width: none; }
 *::-webkit-scrollbar { display: none; }
+/* The browser's own grey is too pale on Cream and on the strong papers. Light and Dark stay as they were. */
+[data-paper]:not([data-paper="light"], [data-paper="dark"]) ::placeholder { color: var(--fg2); opacity: 1; }

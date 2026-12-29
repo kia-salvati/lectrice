@@ -1,6 +1,6 @@
 use lectrice_domain::{
-    AudioExport, ChapterMark, DocumentId, ErrorName, ExportFormat, ExportId, ExportPart, ExportRange, ExportRecord, ExportRecordStore, ExportSpeed,
-    ExportStage, ExportStatus, PauseReason, ReadAloud, SentenceId, Timestamp, VoiceId,
+    AudioExport, ChapterMark, CorrectionChoices, Corrections, DocumentId, ErrorName, ExportFormat, ExportId, ExportPart, ExportRange, ExportRecord,
+    ExportRecordStore, ExportSpeed, ExportStage, ExportStatus, PauseReason, PauseStyle, ReadAloud, SentenceId, Timestamp, VoiceId,
 };
 use lectrice_infra::FsExportRecordStore;
 use tempfile::TempDir;
@@ -23,6 +23,7 @@ fn record(id: &str, status: ExportStatus) -> ExportRecord {
             error: Some(ErrorName::StorageFull),
             sentences_done: 4,
             sentences_total: 9,
+            sentences_left_out: 1,
             parts_done: 0,
             parts_total: 2,
             estimated_seconds_left: None,
@@ -33,6 +34,8 @@ fn record(id: &str, status: ExportStatus) -> ExportRecord {
             waiting_for_other_speech: false,
         },
         read_aloud: ReadAloud { skipped_blocks: true, footnotes: false },
+        corrections: Corrections::chosen(&CorrectionChoices::default()),
+        pauses: PauseStyle::Natural,
         created_at: Timestamp::from_timestamp(1_000, 0).unwrap(),
         file: None,
         parts: Vec::new(),

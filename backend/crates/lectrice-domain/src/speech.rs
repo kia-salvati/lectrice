@@ -3,6 +3,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{DocumentId, SentenceId, VoiceId};
+use crate::spoken::{SpokenForm, SpokenHash};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,6 +65,15 @@ pub struct AudioKey {
     pub engine_id: String,
     pub voice_id: VoiceId,
     pub sentence_id: SentenceId,
+    /// The words that are spoken, when corrections changed them. `None` for all other sentences, so their clips are named as they always were.
+    pub correction: Option<SpokenHash>,
+}
+
+impl AudioKey {
+    /// The clip of `form`, from the same book and in the same voice as this one.
+    pub fn saying(&self, form: &SpokenForm<'_>) -> Self {
+        Self { sentence_id: form.sentence_id(), correction: form.correction(), ..self.clone() }
+    }
 }
 
 /// One stored voice sample. Raising `version` (when the sample text changes) makes older samples unused.
@@ -71,7 +81,17 @@ pub struct AudioKey {
 pub struct VoiceSampleKey {
     pub engine_id: String,
     pub voice_id: VoiceId,
+    pub text: SampleText,
     pub version: u32,
+}
+
+/// Which of the app's own texts a sample says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SampleText {
+    /// The sentence that lets a voice be heard.
+    Voice,
+    /// A sentence of the text that lets the pauses be heard.
+    Pauses(SentenceId),
 }
 
 #[cfg(test)]

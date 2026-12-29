@@ -1,1 +1,4 @@
-.model { margin: 0; color: var(--fg2); font-size: .8125rem; }
+.voice { display: flex; align-items: center; gap: .5rem; text-align: left; cursor: pointer; }
+.voice:disabled { opacity: .45; cursor: default; }
+.name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.voice svg { flex: none; }

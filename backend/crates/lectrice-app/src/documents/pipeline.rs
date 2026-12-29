@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lectrice_domain::{
-    AppError, AppResult, AudioRetention, BlockKind, Cancellation, Deadline, Document, DocumentCleaner, DocumentId, DocumentMeta, DocumentReader,
+    AppError, AppResult, AudioRetention, BlockKind, BookLength, Cancellation, Deadline, Document, DocumentCleaner, DocumentId, DocumentMeta, DocumentReader,
     DocumentSummary, DocumentWriter, EncodedImage, ErrorName, FailedUpdate, FigureImage, FigureRegion, PdfFigureSource, PdfTextSource, PendingFigure,
     PendingFigures, PlaceFinder, SentenceSplitter, WorkLimits,
 };
@@ -246,6 +246,7 @@ pub(crate) fn summarize(document: &Document, meta: &DocumentMeta) -> DocumentSum
         last_opened_at: meta.last_opened_at,
         last_sentence_id: meta.last_sentence_id,
         listened_at: meta.listened_at,
+        reading: Some(BookLength::of(document).progress_at(meta.last_sentence_id)),
     }
 }
 

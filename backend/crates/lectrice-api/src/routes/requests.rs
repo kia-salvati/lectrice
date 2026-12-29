@@ -8,7 +8,7 @@ use crate::running::RunningRequests;
 /// A UUID with room to spare; the ids of cancelled requests are kept for a while.
 const MAX_ID_LENGTH: usize = 64;
 
-/// `DELETE /api/requests/{requestId}` → 204: cancels the import or the opening that was sent with this `x-request-id`.
+/// `DELETE /api/requests/{requestId}` → 204: cancels the import, opening, search, page picture or sound that was asked for with this `x-request-id`.
 /// Answers once it has ended, also when it had ended before.
 pub async fn cancel_request(State(running): State<RunningRequests>, Path(request_id): Path<String>) -> Result<StatusCode, ApiError> {
     if request_id.len() > MAX_ID_LENGTH {

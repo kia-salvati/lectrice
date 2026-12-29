@@ -30,8 +30,8 @@ pub use export::FfmpegExporter;
 pub use memory::LinuxMemory;
 #[cfg(feature = "pdfium")]
 pub use pdf::{IsolatedPdfReader, PdfLimits, PdfReader, PdfiumTextSource};
-pub use speech::{DeferredEngineInfo, DeferredSpeechEngine, WavDecoder, WavEncoder};
 #[cfg(feature = "kokoro")]
-pub use speech::{KokoroSettings, KokoroSpeechEngine, KokoroVariant};
-pub use storage::{CachedLibrary, FsAudioCache, FsDocumentRepository, FsExportRecordStore, FsVoiceSampleCache, FsWaitingPlaces};
+pub use speech::KokoroSpeechEngine;
+pub use speech::{DeferredEngineInfo, DeferredSpeechEngine, KokoroSettings, KokoroVariant, WavDecoder, WavEncoder, kokoro_facts};
+pub use storage::{CachedLibrary, FsAudioCache, FsCorrectionStore, FsDocumentRepository, FsExportRecordStore, FsVoiceSampleCache, FsWaitingPlaces};
 pub use text::{SentencexSplitter, Sha256ContentHasher};

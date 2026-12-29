@@ -8,9 +8,6 @@ export const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
 /** Sentences fetched ahead of the one playing. */
 export const PREFETCH_AHEAD = 2;
 
-/** Measured Kokoro rate at 1× (spec §4: ≈ 18 characters per second). Used only for "time left". */
-export const SECONDS_PER_CHAR = 1 / 18;
-
 /** A place is saved as soon as the reader is there, but not more often than this. */
 export const POSITION_SAVE_INTERVAL_MS = 500;
 
@@ -35,6 +32,7 @@ export const EXPORT_POLL_MAX_MS = 30_000;
 export const WIDE_SCREEN_QUERY = '(min-width: 1200px)';
 /** Phone layout: the chapters sheet becomes a full-width modal. */
 export const NARROW_SCREEN_QUERY = '(max-width: 720px)';
+export const DARK_QUERY = '(prefers-color-scheme: dark)';
 /** A device without a mouse, and most likely without a keyboard. */
 export const TOUCH_ONLY_QUERY = '(hover: none) and (pointer: coarse)';
 
@@ -45,3 +43,6 @@ export const RAIL_OPEN_STORAGE_KEY = 'lectrice.chaptersRailOpen';
 export const FILE_DIALOG_SETTLE_MS = 250;
 /** The wait ends by then even if the window never reports focus again. */
 export const FILE_DIALOG_SETTLE_MAX_MS = 1000;
+
+/** How long a message that only tells something stays. */
+export const MESSAGE_MS = 8000;

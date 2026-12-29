@@ -263,11 +263,28 @@ fn spaced_backwards(sentence: &Sentence) -> impl Iterator<Item = char> {
     std::iter::once(' ').chain(sentence.text.chars().rev())
 }
 
+/// Words to look for in the names of books, by the same rule as in their text.
+pub struct NameQuery(String);
+
+impl NameQuery {
+    pub fn new(query: &str) -> Self {
+        Self(fold_query(query))
+    }
+
+    /// Always true for a query that has nothing to look for.
+    pub fn is_in(&self, name: &str) -> bool {
+        fold(name).contains(&self.0)
+    }
+}
+
 fn fold_query(query: &str) -> String {
-    let cut: String = query.trim().chars().take(MAX_QUERY_CHARS).collect();
+    fold(&query.trim().chars().take(MAX_QUERY_CHARS).collect::<String>())
+}
+
+fn fold(text: &str) -> String {
     let mut folded = String::new();
     let mut after_space = true;
-    cut.chars().for_each(|character| fold_next(character, &mut after_space, |character| folded.push(character)));
+    text.chars().for_each(|character| fold_next(character, &mut after_space, |character| folded.push(character)));
     folded.truncate(folded.trim_end().len());
     folded
 }
@@ -416,6 +433,17 @@ mod tests {
             toc: Vec::new(),
             blocks: blocks.collect(),
         }
+    }
+
+    #[test]
+    fn a_name_is_found_as_words_in_a_book_are() {
+        let is_in = |query: &str, name: &str| NameQuery::new(query).is_in(name);
+        for query in ["field guide", "FIELD  Guide", " caf\u{e9} ", "cafe\u{301}", "\u{201c}quiet\u{201d}", "\"Quiet\"", "guide to", "e"] {
+            assert!(is_in(query, "A Field\u{a0}Guide to the \u{201e}Quiet\u{201c} Caf\u{e9}"), "{query}");
+        }
+        assert!(!is_in("guide field", "A Field Guide") && !is_in("fieldguide", "A Field Guide"));
+        assert!(is_in("", "A Field Guide") && is_in(" \u{ad} ", "") && !is_in("a", ""));
+        assert!(is_in(&"a".repeat(300), &"a".repeat(201)), "a longer query is cut");
     }
 
     fn search(document: &Document, query: &str, offset: usize, limit: usize) -> SearchPage {

@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use lectrice_domain::{
-    AudioCache, AudioExport, AudioKey, BackupBook, BackupBookmark, BackupPlace, ContentHasher, DocumentId, DocumentWriter, ErrorName, ExportFormat, ExportId,
-    ExportLocation, ExportRecord, ExportRecordStore, ExportSpeed, ExportStage, ExportStatus, PlaceAnchor, ReadAloud, SentenceId, VoiceId, WaitingPlaces,
+    AudioCache, AudioExport, AudioKey, BackupBook, BackupBookmark, BackupPlace, ContentHasher, Corrections, DocumentId, DocumentWriter, ErrorName,
+    ExportFormat, ExportId, ExportLocation, ExportRecord, ExportRecordStore, ExportSpeed, ExportStage, ExportStatus, PauseStyle, PlaceAnchor, ReadAloud,
+    SentenceId, VoiceId, WaitingPlaces,
 };
 
 use super::*;
@@ -14,7 +15,7 @@ use crate::exports::fakes::{CountingDecoder, FakeExporter, MemoryRecordStore};
 use crate::exports::{ExportDeps, ExportJobs, ExportSettings};
 use crate::services::{Adapters, Settings, assemble, purge_removed_at_start};
 use crate::speech::ReadAheadSettings;
-use crate::speech::fakes::{CountingEncoder, MemoryCache};
+use crate::speech::fakes::{CountingEncoder, MemoryCache, NoSamples};
 use crate::{RequestContext, UseCase};
 
 struct Setup {
@@ -57,6 +58,7 @@ fn clip_key(document_id: &DocumentId, sentence: u32) -> AudioKey {
         engine_id: "engine".into(),
         voice_id: VoiceId::new("af_heart"),
         sentence_id: SentenceId(sentence),
+        correction: None,
     }
 }
 
@@ -80,6 +82,7 @@ fn record(id: &str, document_id: DocumentId, status: ExportStatus, file_bytes: O
             error: None,
             sentences_done: 0,
             sentences_total: 4,
+            sentences_left_out: 0,
             parts_done: 0,
             parts_total: 1,
             estimated_seconds_left: None,
@@ -90,6 +93,8 @@ fn record(id: &str, document_id: DocumentId, status: ExportStatus, file_bytes: O
             waiting_for_other_speech: false,
         },
         read_aloud: ReadAloud::default(),
+        pauses: PauseStyle::Short,
+        corrections: Corrections::default(),
         created_at: at(10),
         file: done.then(|| path.into()),
         parts: Vec::new(),
@@ -269,6 +274,7 @@ fn removed_books_are_purged_at_app_start_but_not_by_assembling() {
         writer: library.writer(),
         openings: library.openings(),
         waiting_places: library.waiting.clone(),
+        corrections: library.corrections.clone(),
         clock: library.clock(),
         speech_engine: None,
         speech_engine_load_ms: None,
@@ -298,18 +304,6 @@ fn removed_books_are_purged_at_app_start_but_not_by_assembling() {
     assert!(services.speech.is_none() && services.exports.is_none());
     assert_eq!(services.documents.current_cleaner_version(), 1);
     assert_eq!(services.library.list_all_exports.run(&ctx(), ()).unwrap().len(), 1);
-}
-
-struct NoSamples;
-
-impl lectrice_domain::VoiceSampleCache for NoSamples {
-    fn get(&self, _key: &lectrice_domain::VoiceSampleKey) -> lectrice_domain::AppResult<Option<Vec<u8>>> {
-        Ok(None)
-    }
-
-    fn put(&self, _key: &lectrice_domain::VoiceSampleKey, _bytes: &[u8]) -> lectrice_domain::AppResult<()> {
-        Ok(())
-    }
 }
 
 fn rename(setup: &Setup, id: &DocumentId, title: Option<&str>) -> lectrice_domain::AppResult<lectrice_domain::DocumentSummary> {

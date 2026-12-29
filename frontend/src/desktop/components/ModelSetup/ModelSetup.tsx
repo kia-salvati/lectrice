@@ -1,17 +1,17 @@
 import { LibraryHeader } from '../../../components/LibraryHeader/LibraryHeader';
 import { NoticeBox } from '../../../components/NoticeBox/NoticeBox';
+import { PlayerRoom } from '../../../components/PlayerRoom/PlayerRoom';
 import { useEscapeKey } from '../../../hooks/useEscapeKey';
 import controls from '../../../styles/controls.module.css';
 import type { LinkId, ModelBundle, ModelBundleId, ModelImportKind, ModelStatus } from '../../commands/types';
 import { RECOMMENDED_VARIANT, VARIANT_NOTE } from '../../config';
 import desktop from '../../styles/controls.module.css';
-import { ENGINE_FAILED_HEADING, engineFailedAdvice } from '../../utils/engineText';
+import { NO_VOICE_HEADING, downloadHelps, voiceTroubleText } from '../../utils/engineText';
 import { formatMb, formatSpace } from '../../utils/format';
 import { modelBuildLine } from '../../utils/modelName';
 import { bundleById, installPhase, isTransferBusy, setupNeedsWayBack, sharedVoiceCount } from '../../utils/modelSetup';
 import type { InstallPhase } from '../../utils/modelSetup';
-import { SampleCard } from '../SampleCard/SampleCard';
-import type { SampleState } from '../SampleCard/SampleCard';
+import { DefaultVoiceSample } from '../SampleCard/DefaultVoiceSample';
 import styles from './ModelSetup.module.css';
 import { ActiveModel, ImportControl } from './SetupPieces';
 import { primary, transferParts } from './transferParts';
@@ -38,12 +38,6 @@ export interface ModelSetupProps {
   /** Back to the choice after a failed start. */
   onDownloadAgain: () => void;
   onOpenLink: (linkId: LinkId) => void;
-  /** "Heart · American English" */
-  voiceLabel: string;
-  sample: SampleState;
-  /** The last try to play the sample failed. */
-  sampleFailed: boolean;
-  onToggleSample: () => void;
 }
 
 const INTRO = "Lectrice reads with a natural voice that runs on this computer. It's a one-time download. After that everything works offline, and your books never leave this computer.";
@@ -93,15 +87,17 @@ const choosingParts = (props: ModelSetupProps): SetupParts => {
 
 const PHASE_PARTS: Record<InstallPhase, (props: ModelSetupProps) => SetupParts> = {
   choosing: choosingParts,
-  engineLoading: (props) => ({ heading: 'Starting the voice…', main: <><ActiveModel status={props.status} /><SampleCard voiceLabel={props.voiceLabel} state="engineLoading" failed={false} onToggle={props.onToggleSample} /></> }),
+  engineLoading: (props) => ({ heading: 'Starting the voice…', main: <><ActiveModel status={props.status} /><DefaultVoiceSample isStarting /></> }),
   engineFailed: (props) => ({
-    heading: ENGINE_FAILED_HEADING,
-    main: <><ActiveModel status={props.status} /><NoticeBox kind="error"><p>{engineFailedAdvice(props.status.engineMemory)}</p></NoticeBox></>,
-    actions: <><button type="button" className={primary} onClick={props.onRetryEngine}>Try again</button>{props.status.engineMemory === null && <button type="button" className={desktop.textButton} onClick={props.onDownloadAgain}>Download again</button>}</>,
+    heading: NO_VOICE_HEADING,
+    main: <><ActiveModel status={props.status} /><NoticeBox kind="error"><p>{voiceTroubleText(props.status.engineTrouble)}</p></NoticeBox></>,
+    actions: downloadHelps(props.status.engineTrouble) === 'first'
+      ? <><button type="button" className={primary} onClick={props.onDownloadAgain}>Download the voice again</button><button type="button" className={desktop.textButton} onClick={props.onRetryEngine}>Try again</button></>
+      : <><button type="button" className={primary} onClick={props.onRetryEngine}>Try again</button>{downloadHelps(props.status.engineTrouble) === 'maybe' && <button type="button" className={desktop.textButton} onClick={props.onDownloadAgain}>Download the voice again</button>}</>,
   }),
   ready: (props) => ({
     heading: 'The voice is ready',
-    main: <><ActiveModel status={props.status} /><SampleCard voiceLabel={props.voiceLabel} state={props.sample} failed={props.sampleFailed} onToggle={props.onToggleSample} /></>,
+    main: <><ActiveModel status={props.status} /><DefaultVoiceSample isStarting={false} /></>,
     actions: <><button type="button" className={primary} onClick={props.onOpenPdf}>Open a PDF…</button><button type="button" className={controls.button} onClick={props.onGoToLibrary}>Go to library</button></>,
   }),
 };
@@ -127,9 +123,9 @@ export const FirstRunPage = (props: ModelSetupProps) => {
   useEscapeKey(onGoToLibrary, needsWayBack);
 
   return (
-    <div className={styles.page}>
+    <PlayerRoom className={styles.page}>
       <LibraryHeader actions={needsWayBack ? <button type="button" className={controls.button} onClick={onGoToLibrary}>Back to library</button> : undefined} />
       <ModelSetup {...props} />
-    </div>
+    </PlayerRoom>
   );
 };

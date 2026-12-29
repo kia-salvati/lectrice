@@ -2,11 +2,13 @@ use super::*;
 use crate::RequestContext;
 use crate::UseCase;
 use crate::documents::fakes::{Library, id_for};
+use crate::exports::fakes::CountingDecoder;
 use crate::speech::fakes::{CountingEncoder, ENGINE_ID, FakeHelper, GatedEngine, MemoryCache, REVISION, SAMPLE_RATE};
 use crate::speech::read_ahead::{ReadAheadDeps, ReadAheadSettings};
+use crate::speech::read_ahead_plan::CHARS_PER_SECOND;
 use crate::speech::speak_sentence::{SpeakSentence, SpeakSentenceArgs, SpeakSentenceDeps};
 use crate::speech::worker::SpeechWorker;
-use lectrice_domain::{Block, BlockKind, Clock, Document, DocumentMeta, DocumentWriter, ReadAloud, Sentence, VoiceId};
+use lectrice_domain::{Block, BlockKind, Clock, CorrectionStore, Document, DocumentMeta, DocumentWriter, PauseStyle, ReadAloud, Sentence, SentenceId, VoiceId};
 
 const WAIT_LIMIT: Duration = Duration::from_secs(5);
 
@@ -26,6 +28,10 @@ fn setup_with(engine: GatedEngine, grace: Duration) -> Setup {
 }
 
 fn setup_waiting(engine: GatedEngine, wait: HelperWait) -> Setup {
+    setup_asking_again_after(HELPER_ASK_AGAIN_AFTER, engine, wait)
+}
+
+fn setup_asking_again_after(ask_again_after: Duration, engine: GatedEngine, wait: HelperWait) -> Setup {
     let HelperWait { grace, cold_grace } = wait;
     let library = Library::new(1);
     let engine = Arc::new(engine);
@@ -37,7 +43,7 @@ fn setup_waiting(engine: GatedEngine, wait: HelperWait) -> Setup {
     let read_ahead_deps =
         ReadAheadDeps { worker: worker.clone(), reader: library.reader(), cache: cache.clone(), retention: cache.clone(), encoder: encoder.clone() };
     let read_ahead = Arc::new(ReadAhead::new(read_ahead_deps, settings).unwrap());
-    let fill = HelperFill::new(HelperFillDeps {
+    let deps = HelperFillDeps {
         helper: helper.clone(),
         engine: engine.clone(),
         reader: library.reader(),
@@ -45,13 +51,16 @@ fn setup_waiting(engine: GatedEngine, wait: HelperWait) -> Setup {
         retention: cache.clone(),
         encoder: encoder.clone(),
         read_ahead: read_ahead.clone(),
-    });
+    };
+    let fill = HelperFill::asking_again_after(deps, ask_again_after);
     let speak = SpeakSentence::new(SpeakSentenceDeps {
         engine: engine.clone(),
         worker: worker.clone(),
         reader: library.reader(),
         cache: cache.clone(),
         encoder,
+        decoder: Arc::new(CountingDecoder),
+        corrections: library.corrections.clone(),
         read_ahead: read_ahead.clone(),
         helper: Some(fill.clone()),
         helper_wait: HelperWait { grace, cold_grace },
@@ -66,7 +75,12 @@ fn connected() -> Setup {
     setup
 }
 
-/// `sentences` sentences of `seconds` estimated seconds each (18 characters per second).
+/// A sentence of `seconds` estimated seconds that begins with its number.
+fn text_of(id: u32, seconds: usize) -> String {
+    format!("{id:04}{}.", "a".repeat(CHARS_PER_SECOND as usize * seconds - 5))
+}
+
+/// `sentences` sentences of `seconds` estimated seconds each.
 fn book(setup: &Setup, number: u8, sentences: u32, seconds: usize) -> Document {
     let blocks = (0..sentences)
         .map(|id| Block {
@@ -76,7 +90,7 @@ fn book(setup: &Setup, number: u8, sentences: u32, seconds: usize) -> Document {
             page_index: 1,
             spoken: true,
             text: None,
-            sentences: vec![Sentence { id: SentenceId(id), text: format!("{id:04}{}.", "a".repeat(18 * seconds - 5)), page_index: 1, speech_text: None }],
+            sentences: vec![Sentence { id: SentenceId(id), text: text_of(id, seconds), page_index: 1, speech_text: None }],
             cue: None,
             image: None,
         })
@@ -103,6 +117,7 @@ fn key(document: &Document, sentence: u32) -> AudioKey {
         engine_id: ENGINE_ID.into(),
         voice_id: VoiceId::new("af_heart"),
         sentence_id: SentenceId(sentence),
+        correction: None,
     }
 }
 
@@ -112,7 +127,8 @@ fn follow(setup: &Setup, document: &Document, sentence: u32) {
     if !setup.cache.contains(&key).unwrap() {
         setup.cache.put(&key, b"playing").unwrap();
     }
-    setup.fill.follow(ListenerPosition { document, key: &key, rate: 1.0, read_aloud: ReadAloud::default() });
+    let corrections = &Corrections::default();
+    setup.fill.follow(ListenerPosition { document, key: &key, rate: 1.0, read_aloud: ReadAloud::default(), corrections });
 }
 
 fn sentence_of(item: &HelperItem) -> u32 {
@@ -124,15 +140,236 @@ fn sentences(items: &[HelperItem]) -> Vec<u32> {
 }
 
 fn speak(setup: &Setup, document: &Document, sentence: u32) -> AppResult<Vec<u8>> {
+    speak_with(setup, document, sentence, true)
+}
+
+fn speak_with(setup: &Setup, document: &Document, sentence: u32, plan_ahead: bool) -> AppResult<Vec<u8>> {
     let args = SpeakSentenceArgs {
         document_id: document.id.clone(),
         sentence_id: SentenceId(sentence),
         voice_id: VoiceId::new("af_heart"),
         rate: 1.0,
         read_aloud: ReadAloud::default(),
-        plan_ahead: true,
+        plan_ahead,
+        pauses: PauseStyle::Short,
+        clip_gap_ms: 0,
     };
     setup.speak.run(&RequestContext::new("test"), args).map(|spoken| spoken.bytes)
+}
+
+/// A player that goes on loading while it is paused plans nothing ahead, so no plan has asked for its sentence.
+#[test]
+fn a_sentence_without_a_plan_goes_to_the_helper_too() {
+    let setup = connected();
+    let document = book(&setup, 2, 10, 1);
+
+    let spoken = std::thread::scope(|scope| {
+        let speaking = scope.spawn(|| speak_with(&setup, &document, 5, false));
+        wait_until(|| !setup.helper.made().is_empty());
+        let made = setup.helper.take_made();
+        assert_eq!((sentences(&made), made[0].urgent), (vec![5], true));
+        setup.helper.deliver(&made[0]);
+        speaking.join().unwrap()
+    });
+
+    assert!(spoken.is_ok() && setup.engine.spoken().is_empty(), "the phone's engine stays unused");
+    assert!(setup.helper.made().is_empty(), "nothing else is asked for");
+    assert_eq!(setup.fill.status().in_flight, 0);
+}
+
+/// The phone makes it at once instead of waiting for what won't come.
+#[test]
+fn a_sentence_that_the_helper_refused_is_not_waited_for() {
+    let setup = connected();
+    let document = book(&setup, 2, 3, 1);
+    follow(&setup, &document, 0);
+    let made = setup.helper.take_made();
+    setup.helper.emit(HelperEvent::ItemFailed { item_id: made[0].item_id, error: ErrorName::HelperBusy });
+
+    let started = Instant::now();
+    speak(&setup, &document, 1).unwrap();
+
+    assert!(started.elapsed() < WAIT_LIMIT / 2, "it waited {:?}", started.elapsed());
+    assert_eq!(setup.engine.spoken().len(), 1);
+    assert!(!sentences(&setup.helper.made()).contains(&1), "and it isn't asked for again");
+}
+
+fn refuse(setup: &Setup, item: &HelperItem, error: ErrorName) {
+    setup.helper.emit(HelperEvent::ItemFailed { item_id: item.item_id, error });
+}
+
+/// The listener hears `sentence`, which is ready, and the player plans from there.
+fn listen(setup: &Setup, document: &Document, sentence: u32) {
+    let key = key(document, sentence);
+    if !setup.cache.contains(&key).unwrap() {
+        setup.cache.put(&key, b"playing").unwrap();
+    }
+    speak(setup, document, sentence).unwrap();
+}
+
+/// The computer makes all but the sentences `refused`, until it is asked for nothing more.
+fn make_all_but(setup: &Setup, refused: &[u32]) {
+    loop {
+        let made = setup.helper.take_made();
+        if made.is_empty() {
+            return;
+        }
+        for item in &made {
+            if refused.contains(&sentence_of(item)) {
+                refuse(setup, item, ErrorName::SpeechSynthesisFailed);
+            } else {
+                setup.helper.deliver(item);
+            }
+        }
+    }
+}
+
+fn spoken_on_the_phone(setup: &Setup) -> Vec<u32> {
+    setup.worker.wait_until_idle();
+    setup.engine.spoken().iter().map(|text| text[..4].parse().unwrap()).collect()
+}
+
+/// The listener would stand before silence there, on a slow phone for minutes.
+#[test]
+fn what_the_helper_refuses_for_good_is_made_ahead_by_the_phone_and_nothing_else_is() {
+    let setup = connected();
+    let document = book(&setup, 2, 40, 1);
+
+    listen(&setup, &document, 0);
+    make_all_but(&setup, &[5, 12, 13]);
+
+    assert_eq!(spoken_on_the_phone(&setup), [5, 12, 13], "one after the other");
+    assert!((1..40).all(|sentence| setup.cache.contains(&key(&document, sentence)).unwrap()));
+    listen(&setup, &document, 1);
+    assert!(setup.helper.made().is_empty(), "and the helper isn't asked again");
+    assert_eq!(spoken_on_the_phone(&setup).len(), 3);
+}
+
+/// Ten minutes ahead, as always, and not half an hour: a phone that rests costs no battery.
+#[test]
+fn a_refused_sentence_is_made_when_the_listener_comes_near_also_after_a_break_of_the_link() {
+    let setup = connected();
+    let document = book(&setup, 2, 80, 30);
+    listen(&setup, &document, 0);
+    make_all_but(&setup, &[25]);
+    assert!(spoken_on_the_phone(&setup).is_empty(), "too far away");
+
+    setup.helper.emit(HelperEvent::State(HelperState::Lost));
+    setup.helper.connect();
+    listen(&setup, &document, 4);
+    make_all_but(&setup, &[]);
+    assert!(spoken_on_the_phone(&setup).is_empty());
+
+    listen(&setup, &document, 5);
+    assert_eq!(spoken_on_the_phone(&setup), [25]);
+}
+
+/// When the reading is paused and the app closed, the shell stops the read-ahead, then the helper.
+#[test]
+fn nothing_is_made_on_the_phone_once_the_read_ahead_is_stopped() {
+    let text = text_of(3, 1);
+    let setup = setup_with(GatedEngine::new(&text), WAIT_LIMIT);
+    setup.helper.connect();
+    let document = book(&setup, 2, 40, 1);
+    listen(&setup, &document, 0);
+    let made = setup.helper.take_made();
+    for item in &made[2..6] {
+        refuse(&setup, item, ErrorName::SpeechSynthesisFailed);
+    }
+    setup.engine.wait_until_blocked();
+
+    assert_eq!(setup.read_ahead.stop(&document.id), 3, "the one that is being made is finished");
+    refuse(&setup, &made[6], ErrorName::SpeechSynthesisFailed);
+    setup.fill.stop_document(&document.id);
+    refuse(&setup, &made[7], ErrorName::SpeechSynthesisFailed);
+
+    setup.engine.release();
+    assert_eq!(spoken_on_the_phone(&setup), [3]);
+}
+
+#[test]
+fn who_waits_for_a_sentence_hears_at_once_that_the_helper_refused_it() {
+    for error in [ErrorName::SpeechSynthesisFailed, ErrorName::HelperBusy] {
+        let setup = connected();
+        let document = book(&setup, 2, 100, 1);
+        std::thread::scope(|scope| {
+            let speaking = scope.spawn(|| speak(&setup, &document, 50));
+            wait_until(|| setup.helper.made().iter().any(|item| item.urgent));
+            let refused = Instant::now();
+            refuse(&setup, setup.helper.made().iter().find(|item| item.urgent).unwrap(), error);
+            speaking.join().unwrap().unwrap();
+            assert!(refused.elapsed() < WAIT_LIMIT / 5, "{error:?}: it waited {:?}", refused.elapsed());
+        });
+        assert_eq!(spoken_on_the_phone(&setup), [50]);
+    }
+}
+
+/// `HelperBusy` is a matter of the moment. A computer that never has time is asked three times.
+#[test]
+fn a_sentence_refused_in_passing_is_asked_for_again_later_and_then_left_to_the_phone() {
+    const LATER: Duration = Duration::from_millis(200);
+    let grace = HelperWait { grace: WAIT_LIMIT, cold_grace: WAIT_LIMIT };
+    let setup = setup_asking_again_after(LATER, GatedEngine::open(), grace);
+    setup.helper.connect();
+    let document = book(&setup, 2, 10, 1);
+    listen(&setup, &document, 0);
+    let mut made = setup.helper.take_made();
+    made.drain(..4).for_each(|item| setup.helper.deliver(&item));
+
+    for (times, listener) in (1..=3).zip(1..) {
+        let refused = made.iter().find(|item| sentence_of(item) == 5).unwrap().clone();
+        assert!(!refused.urgent);
+        refuse(&setup, &refused, ErrorName::HelperBusy);
+        assert!(setup.helper.take_made().is_empty(), "not at once");
+        assert_eq!(spoken_on_the_phone(&setup).len(), usize::from(times == 3), "after {times} times");
+        std::thread::sleep(LATER);
+        listen(&setup, &document, listener);
+        made = setup.helper.take_made();
+        assert_eq!(sentences(&made), if times < 3 { vec![5] } else { vec![] }, "after {times} times");
+    }
+    assert_eq!(spoken_on_the_phone(&setup), [5]);
+}
+
+/// Nobody may be listening to a range, so nothing would ask for its last sentence later, and the phone would keep the link open for ever.
+#[test]
+fn a_prepare_range_asks_again_at_once_for_what_was_refused_in_passing_and_ends() {
+    let setup = connected();
+    let document = book(&setup, 3, 40, 1);
+    setup.fill.prepare(key(&document, 0), range(&document, 10, 11)).unwrap();
+    let mut made = setup.helper.take_made();
+    setup.helper.deliver(&made.remove(0));
+
+    for left in [true, true, false] {
+        assert!(setup.fill.prepare_progress(&document.id).unwrap().running);
+        refuse(&setup, &made[0], ErrorName::HelperBusy);
+        made = setup.helper.take_made();
+        assert_eq!(sentences(&made), if left { vec![11] } else { vec![] });
+    }
+
+    let progress = setup.fill.prepare_progress(&document.id).unwrap();
+    assert_eq!((progress.ready, progress.total, progress.running), (1, 2, false));
+    assert!(setup.engine.spoken().is_empty(), "nobody listens here");
+}
+
+/// The phone makes the refused sentence of a range when the listener is near. It counts as one that is ready, not twice.
+#[test]
+fn a_prepare_range_goes_on_until_all_is_made_also_when_the_phone_made_some_of_it() {
+    let setup = connected();
+    let document = book(&setup, 3, 4, 1);
+    listen(&setup, &document, 0);
+    setup.fill.prepare(key(&document, 0), range(&document, 1, 3)).unwrap();
+    let made = setup.helper.take_made();
+    assert_eq!(sentences(&made), [1, 2, 3]);
+
+    refuse(&setup, &made[0], ErrorName::SpeechSynthesisFailed);
+    assert_eq!(spoken_on_the_phone(&setup), [1]);
+    setup.helper.deliver(&made[1]);
+    let progress = setup.fill.prepare_progress(&document.id).unwrap();
+    assert_eq!((progress.ready, progress.total, progress.running), (2, 3, true));
+
+    setup.helper.deliver(&made[2]);
+    let progress = setup.fill.prepare_progress(&document.id).unwrap();
+    assert_eq!((progress.ready, progress.total, progress.running), (3, 3, false));
 }
 
 fn wait_until(mut condition: impl FnMut() -> bool) {
@@ -310,6 +547,22 @@ fn a_miss_while_connected_is_made_by_the_helper_within_the_grace() {
     assert_eq!(setup.helper.made().iter().filter(|item| item.urgent).count(), 1);
 }
 
+/// The plan asks for the listener's sentence, too, and a fast computer can answer that before the player has asked.
+#[test]
+fn a_clip_that_came_before_the_player_asked_is_not_made_twice() {
+    let setup = connected();
+    let document = book(&setup, 2, 100, 1);
+    let (key, corrections) = (key(&document, 50), &Corrections::default());
+    setup.fill.follow(ListenerPosition { document: &document, key: &key, rate: 1.0, read_aloud: ReadAloud::default(), corrections });
+    setup.helper.deliver(&setup.helper.take_made()[0]);
+    setup.helper.take_made();
+
+    let wait = setup.fill.urgent(&range(&document, 50, 50)[0]).unwrap();
+
+    assert!(wait.ready().unwrap().is_some());
+    assert!(setup.helper.made().is_empty());
+}
+
 /// After the grace the phone makes it; the helper's late clip changes nothing (first writer wins).
 #[test]
 fn after_the_grace_the_phone_makes_it_and_a_late_helper_clip_changes_nothing() {
@@ -329,8 +582,7 @@ fn after_the_grace_the_phone_makes_it_and_a_late_helper_clip_changes_nothing() {
 /// While the phone's engine works on it, a helper clip that arrives first is played and kept.
 #[test]
 fn a_helper_clip_that_beats_the_local_engine_wins() {
-    let document_text = format!("0050{}.", "a".repeat(13));
-    let setup = Arc::new(setup_with(GatedEngine::new(&document_text), Duration::from_millis(20)));
+    let setup = Arc::new(setup_with(GatedEngine::new(&text_of(50, 1)), Duration::from_millis(20)));
     setup.helper.connect();
     let document = book(&setup, 2, 100, 1);
     let speaking = {
@@ -456,7 +708,8 @@ fn the_listeners_sentence_goes_first_when_the_link_becomes_ready() {
     let setup = setup_with(GatedEngine::open(), WAIT_LIMIT);
     let document = book(&setup, 2, 100, 1);
     let waited_for = key(&document, 40);
-    setup.fill.follow(ListenerPosition { document: &document, key: &waited_for, rate: 1.0, read_aloud: ReadAloud::default() });
+    let corrections = &Corrections::default();
+    setup.fill.follow(ListenerPosition { document: &document, key: &waited_for, rate: 1.0, read_aloud: ReadAloud::default(), corrections });
 
     setup.helper.connect();
 
@@ -466,8 +719,39 @@ fn the_listeners_sentence_goes_first_when_the_link_becomes_ready() {
     assert_eq!(made.len(), HELPER_MAX_IN_FLIGHT_ITEMS);
 }
 
-fn range(document: &Document, from: u32, to: u32) -> Vec<(SentenceId, String)> {
-    document.blocks.iter().flat_map(|block| &block.sentences).filter(|sentence| (from..=to).contains(&sentence.id.0)).map(|s| (s.id, s.text.clone())).collect()
+/// The computer gets the words as they are to be read. After a switch it is asked again for the sentences that are read differently now, and
+/// what it has begun for the others counts.
+#[test]
+fn a_switched_correction_asks_the_computer_only_for_what_it_changes() {
+    let setup = connected();
+    let mut document = book(&setup, 2, 6, 1);
+    document.blocks[3].sentences[0].text = "0003 Henry VIII.".into();
+    let follow = |corrections: &Corrections| {
+        setup.fill.follow(ListenerPosition { document: &document, key: &key(&document, 0), rate: 1.0, read_aloud: ReadAloud::default(), corrections });
+    };
+    setup.cache.put(&key(&document, 0), b"playing").unwrap();
+    let on = Corrections::chosen(&setup.library.corrections.choices());
+
+    follow(&on);
+    let first = setup.helper.take_made();
+    assert_eq!(sentences(&first), [1, 2, 3, 4, 5]);
+    assert_eq!(first[2].text, "0003 Henry the Eighth.");
+    setup.helper.deliver(&first[0]);
+
+    follow(&Corrections::default());
+    assert_eq!(setup.helper.cancels(), 1);
+    let again = setup.helper.take_made();
+    assert_eq!(sentences(&again), [2, 4, 5, 3], "the computer can only drop its whole queue");
+    assert_eq!(again[3].text, "0003 Henry VIII.");
+    setup.helper.deliver(&first[2]);
+    assert_eq!(setup.fill.status().stats.dropped, 1, "in the old words");
+    again.iter().for_each(|item| setup.helper.deliver(item));
+    assert!((1..6).all(|sentence| setup.cache.contains(&key(&document, sentence)).unwrap()));
+}
+
+fn range(document: &Document, from: u32, to: u32) -> Vec<SpokenWords> {
+    let sentences = document.blocks.iter().flat_map(|block| &block.sentences).filter(|sentence| (from..=to).contains(&sentence.id.0));
+    sentences.map(|sentence| SpokenWords::of(sentence, &key(document, 0), &Corrections::default())).collect()
 }
 
 /// A Prepare range goes to the helper after the listener's plan, survives a lost link, and is
@@ -533,7 +817,7 @@ fn a_jump_keeps_the_prepare_items_and_a_refused_one_ends_the_range() {
 
     setup.helper.deliver(&made[0]);
     setup.helper.deliver(&made[1]);
-    setup.helper.emit(HelperEvent::ItemFailed { item_id: made[2].item_id, error: ErrorName::HelperBusy });
+    refuse(&setup, &made[2], ErrorName::SpeechSynthesisFailed);
 
     let progress = setup.fill.prepare_progress(&document.id).unwrap();
     assert_eq!((progress.ready, progress.total, progress.running), (2, 3, false));
@@ -551,6 +835,7 @@ fn prepare_jobs_send_the_range_to_the_helper_and_pin_it() {
         cache: setup.cache.clone(),
         retention: setup.cache.clone(),
         encoder: Arc::new(CountingEncoder),
+        corrections: setup.library.corrections.clone(),
         helper: Some(setup.fill.clone()),
     });
     let args = || PrepareArgs {

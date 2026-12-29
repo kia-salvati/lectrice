@@ -3,7 +3,7 @@ import { INTERNAL_ERROR, isRegistryErrorName } from '../../config/errorRegistry.
 import type { ErrorBody } from '../../types/errors.ts';
 import { readErrorBody } from '../../utils/errorBody.ts';
 import { DesktopError } from './errors.ts';
-import type { DesktopOs, ExportAvailability, ExportUse, FailedSwitch, MemoryShortage, ModelBundleId, ModelStatus, ModelTransfer, ModelVariant, TransferErrorName, TransferSource, TransferStep, WaitReason } from './types.ts';
+import type { DesktopOs, ExportAvailability, ExportUse, FailedSwitch, MemoryShortage, ModelBundleId, ModelStatus, ModelTransfer, ModelVariant, TransferErrorName, TransferSource, TransferStep, VoiceTroubleReason, WaitReason } from './types.ts';
 
 /*
  * What the desktop shell sends over IPC (lectrice-desktop's `docs/2026-10-24-desktop-model-contract.md`), and the
@@ -29,7 +29,7 @@ interface BundleDto {
 type EngineDto =
   | { state: 'missing' }
   | { state: 'loading' | 'ready'; bundleId: ModelBundleId | null }
-  | { state: 'failed'; bundleId: ModelBundleId | null; error: ErrorBody; memory: MemoryShortage | null };
+  | { state: 'failed'; bundleId: ModelBundleId | null; error: ErrorBody; reason?: string; memory: MemoryShortage | null };
 
 interface ProgressDto { bundleId: ModelBundleId; bytesDone: number; bytesTotal: number; }
 
@@ -88,6 +88,11 @@ const toTransfer = (download: DownloadDto): ModelTransfer => {
   }
 };
 
+const TROUBLE_REASONS: readonly VoiceTroubleReason[] = ['memory', 'voiceFiles', 'program', 'unknown'];
+
+/** A shell before desktop 0.4 gives no reason, only what memory was missing. */
+const troubleReason = (reason: string | undefined, memory: MemoryShortage | null): VoiceTroubleReason => TROUBLE_REASONS.find((known) => known === reason) ?? (memory === null ? 'unknown' : 'memory');
+
 export const toModelStatus = (dto: ModelStatusDto): ModelStatus => ({
   bundles: dto.bundles.map((bundle) => ({
     id: bundle.id,
@@ -105,7 +110,8 @@ export const toModelStatus = (dto: ModelStatusDto): ModelStatus => ({
     usedByExports: bundle.usedByExports,
   })),
   engine: dto.engine.state,
-  engineMemory: dto.engine.state === 'failed' ? dto.engine.memory : null,
+  engineTrouble: dto.engine.state === 'failed' ? { reason: troubleReason(dto.engine.reason, dto.engine.memory), memory: dto.engine.memory } : null,
+  engineBundleId: dto.engine.state === 'missing' ? null : dto.engine.bundleId,
   failedSwitch: dto.failedSwitch,
   transfer: toTransfer(dto.download),
   // A refused install says how much is free even when the overall number is unknown.

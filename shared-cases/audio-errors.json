@@ -1,0 +1,33 @@
+{
+  "about": "What the player does when a sentence that is to be heard can't be. While nobody listens nothing here happens: Play asks for the sentence again. `failure`: the name of the core's error, or one of two that the player finds itself: `AudioPlaybackFailed` (the sound of the sentence can't be opened) and `SoundOutputFailed` (the loudspeaker). `tried`: what was done already for this very sentence; another sentence begins with nothing. `leftOut`: how many sentences were left out in a row: it begins anew when one was heard to its end. Both begin anew when the listener presses Play or \"Try again\" or goes somewhere else. `does`: `tryAgain` (ask for the same sentence once more), `leaveOut` (go on with the next one, as if this one had been heard to its end), `readBookAgain` (read the book anew and go on at the place the core has now), `defaultVoice` (the same sentence in the default voice), `stop` (paused at this sentence). `says`: the text from `messages`, or null. A message with `stays` is a banner with \"Try again\" and lasts until the voice goes on; the others go by themselves. While another voice model is loaded, requests wait: that is no failure.",
+  "messages": {
+    "sentenceLeftOut": { "text": "One sentence couldn't be read. It was left out.", "stays": false },
+    "voiceStopped": { "text": "The voice stopped: three sentences in a row couldn't be read.", "stays": true },
+    "noVoice": { "text": null, "stays": true, "note": "what the app says when no voice works at all" },
+    "noSound": { "text": null, "stays": true, "note": "what the app says when the sound output doesn't work" }
+  },
+  "cases": [
+    { "name": "a sentence can't be made: once more", "tried": [], "leftOut": 0, "failure": "SpeechSynthesisFailed", "does": "tryAgain", "says": null },
+    { "name": "it fails again: it is left out", "tried": ["tryAgain"], "leftOut": 0, "failure": "SpeechSynthesisFailed", "does": "leaveOut", "says": "sentenceLeftOut" },
+    { "name": "the next one gets its second try, too", "tried": [], "leftOut": 1, "failure": "SpeechSynthesisFailed", "does": "tryAgain", "says": null },
+    { "name": "two in a row are left out", "tried": ["tryAgain"], "leftOut": 1, "failure": "SpeechSynthesisFailed", "does": "leaveOut", "says": "sentenceLeftOut" },
+    { "name": "the third in a row gets its second try, too", "tried": [], "leftOut": 2, "failure": "SpeechSynthesisFailed", "does": "tryAgain", "says": null },
+    { "name": "the third in a row stops", "tried": ["tryAgain"], "leftOut": 2, "failure": "SpeechSynthesisFailed", "does": "stop", "says": "voiceStopped" },
+    { "name": "the sound of a sentence can't be opened: once more", "tried": [], "leftOut": 0, "failure": "AudioPlaybackFailed", "does": "tryAgain", "says": null },
+    { "name": "it can't be opened again", "tried": ["tryAgain"], "leftOut": 0, "failure": "AudioPlaybackFailed", "does": "leaveOut", "says": "sentenceLeftOut" },
+    { "name": "another reason the second time makes no difference", "tried": ["tryAgain"], "leftOut": 0, "failure": "Internal", "does": "leaveOut", "says": "sentenceLeftOut" },
+    { "name": "an error that has no rule of its own", "tried": [], "leftOut": 0, "failure": "StorageFailed", "does": "tryAgain", "says": null },
+    { "name": "the voice doesn't work at all", "tried": [], "leftOut": 0, "failure": "SpeechEngineUnavailable", "does": "stop", "says": "noVoice" },
+    { "name": "the voice is gone when the sentence is tried again", "tried": ["tryAgain"], "leftOut": 1, "failure": "SpeechEngineUnavailable", "does": "stop", "says": "noVoice" },
+    { "name": "there is no voice model", "tried": [], "leftOut": 0, "failure": "ModelMissing", "does": "stop", "says": "noVoice" },
+    { "name": "the sentence isn't in the book any more", "tried": [], "leftOut": 0, "failure": "SentenceNotFound", "does": "readBookAgain", "says": null },
+    { "name": "the same after another failure", "tried": ["tryAgain"], "leftOut": 0, "failure": "SentenceNotFound", "does": "readBookAgain", "says": null },
+    { "name": "the book was read again, and the sentence still isn't there: no endless round", "tried": ["readBookAgain"], "leftOut": 0, "failure": "SentenceNotFound", "does": "leaveOut", "says": "sentenceLeftOut" },
+    { "name": "the same as the third in a row", "tried": ["readBookAgain"], "leftOut": 2, "failure": "SentenceNotFound", "does": "stop", "says": "voiceStopped" },
+    { "name": "after the book was read again the sentence can't be made: it still gets its second try", "tried": ["readBookAgain"], "leftOut": 0, "failure": "SpeechSynthesisFailed", "does": "tryAgain", "says": null },
+    { "name": "the voice isn't in the model", "tried": [], "leftOut": 0, "failure": "VoiceUnknown", "does": "defaultVoice", "says": null },
+    { "name": "the default voice isn't there either: no endless round", "tried": ["defaultVoice"], "leftOut": 0, "failure": "VoiceUnknown", "does": "stop", "says": "noVoice" },
+    { "name": "the sound output: the next sentence would fail, too, so none is left out", "tried": [], "leftOut": 0, "failure": "SoundOutputFailed", "does": "stop", "says": "noSound" },
+    { "name": "the sound output after a sentence that was left out", "tried": ["tryAgain"], "leftOut": 1, "failure": "SoundOutputFailed", "does": "stop", "says": "noSound" }
+  ]
+}

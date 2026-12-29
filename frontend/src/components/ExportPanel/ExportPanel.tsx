@@ -17,6 +17,10 @@ interface ExportPanelProps {
   fileVoiceName: string;
   sentencesDone: number;
   sentencesTotal: number;
+  /** Why the export paused by itself (`pauseReasonText`). */
+  pauseReason: string | null;
+  /** What the finished file lacks (`unreadText`). */
+  unreadText: string | null;
   /** From estimatedSecondsLeft; null if unknown. */
   timeLeftText: string | null;
   /** The voice the next export will use. */
@@ -29,6 +33,8 @@ interface ExportPanelProps {
   /** The speech engine is ready. */
   canStart: boolean;
   onStart: () => void;
+  /** Goes on with a paused export. */
+  onContinue: () => void;
   onCancel: () => void;
 }
 
@@ -60,8 +66,15 @@ const StartControls = (props: ExportPanelProps) => (
 
 const CancelButton = ({ onCancel }: Pick<ExportPanelProps, 'onCancel'>) => <button type="button" className={controls.button} onClick={onCancel}>Cancel export</button>;
 
+const PausedProgress = ({ sentencesDone, sentencesTotal }: Pick<ExportPanelProps, 'sentencesDone' | 'sentencesTotal'>) => (
+  <>
+    <progress className={styles.progress} aria-label="Export progress" value={sentencesDone} max={sentencesTotal} />
+    <p>Paused · {formatCount(sentencesDone)} of {formatCount(sentencesTotal)} sentences</p>
+  </>
+);
+
 /** The format can't change while a job is being started or is running. */
-const FORMAT_LOCKED: Record<ExportPhase, boolean> = { idle: false, starting: true, queued: true, running: true, done: false, failed: false, cancelled: false };
+const FORMAT_LOCKED: Record<ExportPhase, boolean> = { idle: false, starting: true, queued: true, running: true, paused: true, waitingForVoice: true, done: false, failed: false, cancelled: false };
 
 const PHASE_VIEW: Record<ExportPhase, (props: ExportPanelProps) => React.ReactNode> = {
   idle: (props) => <StartControls {...props} />,
@@ -84,12 +97,30 @@ const PHASE_VIEW: Record<ExportPhase, (props: ExportPanelProps) => React.ReactNo
       <div className={styles.row}><CancelButton onCancel={props.onCancel} /></div>
     </>
   ),
+  paused: (props) => (
+    <>
+      <PausedProgress {...props} />
+      {props.pauseReason !== null && <p>{props.pauseReason} The finished parts are kept.</p>}
+      <div className={styles.row}>
+        <button type="button" className={controls.button} disabled={!props.canStart} onClick={props.onContinue}>Continue</button>
+        <CancelButton onCancel={props.onCancel} />
+      </div>
+    </>
+  ),
+  waitingForVoice: (props) => (
+    <>
+      <PausedProgress {...props} />
+      <p>It goes on by itself when there is a voice again.</p>
+      <div className={styles.row}><CancelButton onCancel={props.onCancel} /></div>
+    </>
+  ),
   done: (props) => (
     <>
       <div className={styles.row}>
         <a className={`${controls.button} ${controls.primary}`} href={props.fileUrl ?? undefined} download={props.downloadName}>Download {EXPORT_FORMAT_EXTENSION[props.fileFormat].toUpperCase()}</a>
         <span className={styles.help}>Ready · {props.fileVoiceName} voice</span>
       </div>
+      {props.unreadText !== null && <p>{props.unreadText}</p>}
       <div className={styles.row}><button type="button" className={controls.button} onClick={props.onStart}>Export again</button></div>
     </>
   ),

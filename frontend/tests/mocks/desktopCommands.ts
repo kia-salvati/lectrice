@@ -42,7 +42,7 @@ const REJECTION_MESSAGES: Record<MockSaveAsError | MockRevealError, string> = {
 };
 const reject = (name: MockSaveAsError | MockRevealError): DesktopError => new DesktopError(name, ERROR_CODES[name], REJECTION_MESSAGES[name]);
 
-const LICENSE_TEXT_IDS: readonly LicenseTextId[] = ['lectrice', 'kokoro', 'sherpaOnnx', 'espeakNg', 'onnxruntime', 'pdfium', 'ffmpeg', 'tauri', 'react'];
+const LICENSE_TEXT_IDS: readonly LicenseTextId[] = ['lectrice', 'kokoro', 'sherpaOnnx', 'espeakNg', 'onnxruntime', 'pdfium', 'ffmpeg', 'tauri', 'react', 'atkinsonHyperlegible', 'openDyslexic'];
 const MOCK_LICENSE_TEXT = 'The full license text is shown here.';
 const MOCK_OTHER_PACKAGES = 412;
 
@@ -79,7 +79,8 @@ export const createMockDesktopCommands = ({ os = 'linux', freeBytes = 23.4 * GB,
   let status: ModelStatus = {
     bundles: BUNDLES.map((bundle) => ({ ...bundle, installed: false, active: false, usedByExports: usedBy(bundle.id) })),
     engine: 'missing',
-    engineMemory: null,
+    engineTrouble: null,
+    engineBundleId: null,
     failedSwitch: null,
     transfer: { kind: 'none' },
     freeBytes,
@@ -222,6 +223,7 @@ export const createMockDesktopCommands = ({ os = 'linux', freeBytes = 23.4 * GB,
     exportAvailability: async () => exportAvailability,
 
     takeOpenedFiles: async () => ({ files: [], leftOut: 0 }),
+    takeDroppedFiles: async () => ({ files: [], leftOut: 0 }),
     dropOpenedFiles: async () => {},
     onOpenedFiles: () => () => {},
     importOpenedFile: async () => { throw reject('Internal'); },

@@ -1,4 +1,4 @@
-interface Answer { status: number; body: BodyInit | null; contentType?: string; }
+interface Answer { status: number; body: BodyInit | null; contentType?: string; headers?: Record<string, string>; }
 type Handler = (request: { method: string; url: URL; init: RequestInit }) => Answer | Promise<Answer>;
 
 export const json = (body: unknown, status = 200): Answer => ({ status, body: JSON.stringify(body), contentType: 'application/json' });
@@ -16,6 +16,6 @@ export const serve = (handler: Handler): void => {
       signal?.addEventListener('abort', () => reject(aborted()), { once: true });
       Promise.resolve(handler({ method: init.method ?? 'GET', url, init })).then(resolve, reject);
     });
-    return new Response(answer.body, { status: answer.status, headers: answer.contentType ? { 'Content-Type': answer.contentType } : {} });
+    return new Response(answer.body, { status: answer.status, headers: { ...(answer.contentType ? { 'Content-Type': answer.contentType } : {}), ...answer.headers } });
   };
 };

@@ -6,9 +6,9 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use lectrice_domain::{
-    AppError, AppResult, BlockId, Bookmark, DamagedBook, DamagedDocument, Document, DocumentBytes, DocumentId, DocumentMeta, DocumentReader, DocumentSummary,
-    DocumentWriter, EncodedImage, ErrorName, FailedUpdate, FigureImage, ImageId, ListOptions, MAX_BOOK_NAME_CHARS, OriginalPdf, Page, PendingFigures,
-    SentenceId, Timestamp, book_title, clean_name,
+    AppError, AppResult, BlockId, BookLength, Bookmark, DamagedBook, DamagedDocument, Document, DocumentBytes, DocumentId, DocumentMeta, DocumentReader,
+    DocumentSummary, DocumentWriter, EncodedImage, ErrorName, FailedUpdate, FigureImage, ImageId, ListOptions, MAX_BOOK_NAME_CHARS, OriginalPdf, Page,
+    PendingFigures, SentenceId, Timestamp, book_title, clean_name,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,8 @@ const PLACE_FILE: &str = "place.json";
 /// A place is saved about once a sentence. Up to this size the whole `meta.json` is written each time. One with hundreds of long notes
 /// would write a gigabyte in an hour of listening, so there the place is saved alone.
 const MAX_META_BYTES_PER_PLACE: usize = 64 * 1024;
+/// How long the text of `document.json` is to hear ([`BookLength`]). A file of its own: `meta.json` is written with each place.
+const LENGTH_FILE: &str = "length.json";
 /// The last `meta.json` that couldn't be understood, kept when its book was made again.
 const DAMAGED_META_FILE: &str = "meta.damaged.json";
 const IMAGES_DIR: &str = "images";
@@ -110,12 +112,17 @@ impl StoredMeta {
         (self.custom_title, self.bookmarks, self.failed_update) = (custom_title, bookmarks, failed_update);
     }
 
+    fn shown_title(&self) -> &str {
+        self.custom_title.as_deref().unwrap_or(&self.title)
+    }
+
     fn is_same_but_for_the_place(&self, other: &Self) -> bool {
         Self { last_sentence_id: self.last_sentence_id, listened_at: self.listened_at, ..other.clone() } == *self
     }
 
-    fn into_summary(self, id: DocumentId, cleaner_version: u32) -> DocumentSummary {
+    fn into_summary(self, id: DocumentId, cleaner_version: u32, length: Option<BookLength>) -> DocumentSummary {
         DocumentSummary {
+            reading: length.map(|length| length.progress_at(self.last_sentence_id)),
             id,
             title: self.custom_title.unwrap_or_else(|| self.title.clone()),
             pdf_title: self.title,
@@ -178,8 +185,8 @@ struct StoredNames {
     source_file_name: String,
 }
 
-/// The library under `<data_dir>/library/<docId>/`: `original.pdf`, `document.json`, `meta.json`, sometimes `place.json`, and the figures
-/// in `images/`. After a save that was cut short the text can be in `document.next.json` ([`BookText`]).
+/// The library under `<data_dir>/library/<docId>/`: `original.pdf`, `document.json`, `meta.json`, `length.json`, sometimes `place.json`, and
+/// the figures in `images/`. After a save that was cut short the text can be in `document.next.json` ([`BookText`]).
 pub struct FsDocumentRepository {
     library_dir: PathBuf,
     /// Serializes read-modify-write of `meta.json` (opening and position saves can race), and keeps a document from being
@@ -274,7 +281,19 @@ impl FsDocumentRepository {
         if let Err(error) = text.settle(Some(&next)) {
             tracing::warn!(service = SERVICE, doc_id = %id, error = %error, "the new text takes its place with the next change of the book");
         }
+        if let Err(error) = write_json(&directory.join(LENGTH_FILE), &BookLength::of(document)) {
+            self.report(id, LENGTH_FILE, &error);
+        }
         Ok(())
+    }
+
+    /// The numbers of the saved text. What is left of an earlier one, and a file that can't be read, count as none: they are made again.
+    fn length(&self, id: &DocumentId, cleaner_version: u32, sentence_count: u32) -> Option<BookLength> {
+        let length: Option<BookLength> = read_json(&self.document_dir(id).join(LENGTH_FILE)).unwrap_or_else(|error| {
+            self.report(id, LENGTH_FILE, &error);
+            None
+        });
+        length.filter(|length| length.belongs_to(cleaner_version, sentence_count))
     }
 
     /// What the document saved before says, for a new one that takes its place. Damaged bookkeeping is put aside first.
@@ -301,7 +320,8 @@ impl FsDocumentRepository {
     fn summary(&self, id: DocumentId, meta: StoredMeta) -> DocumentSummary {
         // A text that can't be read counts as outdated: opening the document says what is wrong, and listing it fails for nobody.
         let cleaner_version = self.cleaner_version(&id, &meta);
-        meta.into_summary(id, cleaner_version)
+        let length = self.length(&id, cleaner_version, meta.sentence_count);
+        meta.into_summary(id, cleaner_version, length)
     }
 
     fn cleaner_version(&self, id: &DocumentId, meta: &StoredMeta) -> u32 {
@@ -368,11 +388,12 @@ impl FsDocumentRepository {
         if !lock(&self.reported).insert((id.clone(), file)) {
             return;
         }
-        if file == PLACE_FILE {
-            tracing::warn!(service = SERVICE, doc_id = %id, error = %error, "the file of the place can't be used; the book has the place saved before it");
-        } else {
-            tracing::warn!(service = SERVICE, doc_id = %id, error = %error, "a book can't be read; it is not listed, and nothing of it is deleted");
-        }
+        let costs = match file {
+            PLACE_FILE => "the file of the place can't be used; the book has the place saved before it",
+            LENGTH_FILE => "the numbers of a book can't be used; its text is counted again",
+            _ => "a book can't be read; it is not listed, and nothing of it is deleted",
+        };
+        tracing::warn!(service = SERVICE, doc_id = %id, error = %error, "{costs}");
     }
 
     /// Whether an import wrote to the document's folder in the last `duration`. A folder that is gone wasn't.
@@ -384,7 +405,7 @@ impl FsDocumentRepository {
     fn document_bytes(&self, id: &DocumentId) -> AppResult<u64> {
         let directory = self.document_dir(id);
         let mut bytes = 0;
-        for file in [ORIGINAL_PDF_FILE, DOCUMENT_FILE, NEXT_DOCUMENT_FILE, META_FILE, PLACE_FILE, DAMAGED_META_FILE, PENDING_FIGURES_FILE] {
+        for file in [ORIGINAL_PDF_FILE, DOCUMENT_FILE, NEXT_DOCUMENT_FILE, META_FILE, PLACE_FILE, LENGTH_FILE, DAMAGED_META_FILE, PENDING_FIGURES_FILE] {
             let path = directory.join(file);
             match fs::metadata(&path) {
                 Ok(metadata) => bytes += metadata.len(),
@@ -482,10 +503,11 @@ impl DocumentReader for FsDocumentRepository {
         read_json(&self.document_dir(id).join(PENDING_FIGURES_FILE))
     }
 
-    fn list_recent(&self, options: ListOptions) -> AppResult<Page<DocumentSummary>> {
+    fn list_named(&self, options: ListOptions, is_meant: &dyn Fn(&str, &str) -> bool) -> AppResult<Page<DocumentSummary>> {
         let limit = options.limit_or_default();
         let offset = options.offset.unwrap_or(0);
-        let mut metas: Vec<(DocumentId, StoredMeta)> = self.read_all_metas()?.into_iter().filter(|(_, meta)| meta.removed_at.is_none()).collect();
+        let is_meant = |meta: &StoredMeta| meta.removed_at.is_none() && is_meant(meta.shown_title(), &meta.source_file_name);
+        let mut metas: Vec<(DocumentId, StoredMeta)> = self.read_all_metas()?.into_iter().filter(|(_, meta)| is_meant(meta)).collect();
         metas.sort_by(|(a_id, a), (b_id, b)| b.last_opened_at.cmp(&a.last_opened_at).then_with(|| a_id.cmp(b_id)));
         let total = metas.len();
         let items = metas.into_iter().skip(offset).take(limit).map(|(id, meta)| self.summary(id, meta)).collect();
@@ -603,6 +625,16 @@ impl DocumentWriter for FsDocumentRepository {
             write_json(text.path(), &document)?;
         }
         self.save_pending_figures(id, pending)
+    }
+
+    /// Under the lock that `delete` holds, so a deleted document never comes back.
+    fn save_length(&self, id: &DocumentId, length: &BookLength) -> AppResult<()> {
+        let _guard = self.lock_meta();
+        let Some(meta) = self.read_meta(id)? else { return Ok(()) };
+        if !length.belongs_to(self.cleaner_version(id, &meta), meta.sentence_count) {
+            return Ok(());
+        }
+        write_json(&self.document_dir(id).join(LENGTH_FILE), length)
     }
 
     fn set_custom_title(&self, id: &DocumentId, title: Option<&str>) -> AppResult<()> {

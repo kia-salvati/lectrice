@@ -1,0 +1,12 @@
+.part {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  display: flex;
+  max-width: calc(100% - 2rem);
+  z-index: var(--z-pill);
+}
+.part .listen { display: flex; align-items: center; gap: .3em; min-width: 0; padding: .5rem .9rem .5rem .7rem; line-height: 1.4; }
+.listen svg, .fixed { flex: none; }
+.title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

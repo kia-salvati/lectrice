@@ -3,10 +3,13 @@
 
 use std::ops::Range;
 
-use lectrice_domain::{AppError, AppResult, Block, BlockKind, Document, ErrorName, ExportRange, ReadAloud, Sentence, SentenceId};
+use lectrice_domain::{
+    AppError, AppResult, Block, BlockKind, Document, ErrorName, ExportRange, PauseKind, ReadAloud, ReadingLength, Sentence, SentenceId, pauses_in,
+};
 
-use crate::speech::{CHARS_PER_SECOND, playable_in_order};
-use crate::units::SECONDS_PER_MINUTE;
+/// Where a part ends must never change: an export that was paused, also by an older version, goes on after its finished parts, and those are
+/// only counted. So this stays as it is when the speed of reading is measured again.
+const PART_CHARS_PER_MINUTE: u64 = 18 * 60;
 
 /// TOC entries and headings up to this level become chapter marks (1 = parts/chapters, 2 = chapters/sections).
 const CHAPTER_MAX_LEVEL: u8 = 2;
@@ -28,7 +31,8 @@ pub struct PlanOptions {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExportStep<'a> {
     Chapter(String),
-    Sentence(&'a Sentence),
+    /// With the pause after it: none at the end of the export, and for one with nothing to say.
+    Sentence(&'a Sentence, Option<PauseKind>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -40,6 +44,23 @@ pub struct ExportPlan<'a> {
     /// Never empty when there are steps. The same document and options always give the same parts, so a resumed
     /// export continues where the finished parts end.
     pub parts: Vec<PartPlan>,
+}
+
+impl ExportPlan<'_> {
+    pub fn length(&self) -> ReadingLength {
+        length_of(&self.steps)
+    }
+}
+
+/// How long it takes to read the sentences of `steps`, the pauses after them included.
+pub fn length_of(steps: &[ExportStep<'_>]) -> ReadingLength {
+    let mut length = ReadingLength::default();
+    for step in steps {
+        if let ExportStep::Sentence(sentence, pause) = step {
+            length.count(sentence, *pause);
+        }
+    }
+    length
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,15 +75,15 @@ pub struct PartPlan {
 /// mark before the first sentence of each chapter. The first sentence also gets the mark of the chapter it is in, so
 /// a range that starts mid-chapter opens with that chapter's title. When several chapters start at the same sentence
 /// (a part and its first chapter), the deepest one is kept. A new part starts once the current one holds
-/// `part_minutes` of estimated 1x audio; 0 puts every sentence in its own part.
+/// about `part_minutes` of 1x audio; 0 puts every sentence in its own part.
 pub fn export_plan(document: &Document, options: PlanOptions) -> ExportPlan<'_> {
     let limit = options.max_sentences.map_or(usize::MAX, |limit| limit as usize);
     let points = chapter_points(document);
     let mut next_point = 0;
     let mut plan = ExportPlan { steps: Vec::new(), sentences: 0, spoken_chars: 0, parts: Vec::new() };
-    let in_range = |sentence: &&Sentence| options.range.is_none_or(|range| range.contains(sentence.id));
-    let sentences = playable_in_order(document, options.read_aloud).into_iter().map(|(_, sentence)| sentence).filter(in_range).take(limit);
-    for sentence in sentences {
+    let in_range = |(_, sentence): &(usize, &Sentence)| options.range.is_none_or(|range| range.contains(sentence.id));
+    let read: Vec<(usize, &Sentence)> = document.read_in_order(options.read_aloud).filter(in_range).take(limit).collect();
+    for (&(_, sentence), pause) in read.iter().zip(pauses_in(&document.blocks, &read)) {
         let mut title = None;
         // A mark waits for a sentence with something to say, so a silent section (a reference list) is no chapter.
         let says_something = spoken_chars(sentence) > 0;
@@ -75,9 +96,9 @@ pub fn export_plan(document: &Document, options: PlanOptions) -> ExportPlan<'_> 
         }
         plan.sentences += 1;
         plan.spoken_chars += spoken_chars(sentence);
-        plan.steps.push(ExportStep::Sentence(sentence));
+        plan.steps.push(ExportStep::Sentence(sentence, pause));
     }
-    plan.parts = split_into_parts(&plan.steps, part_chars(options.part_minutes));
+    plan.parts = split_into_parts(&plan.steps, u64::from(options.part_minutes) * PART_CHARS_PER_MINUTE);
     plan
 }
 
@@ -94,10 +115,6 @@ pub fn spoken_chars(sentence: &Sentence) -> u64 {
     sentence.spoken_text().trim().chars().count() as u64
 }
 
-fn part_chars(part_minutes: u32) -> u64 {
-    (f64::from(part_minutes) * SECONDS_PER_MINUTE * CHARS_PER_SECOND) as u64
-}
-
 /// A part is closed before the step that follows its last full minute, so a chapter mark at a boundary opens the next part.
 fn split_into_parts(steps: &[ExportStep<'_>], part_chars: u64) -> Vec<PartPlan> {
     let mut parts = Vec::new();
@@ -108,7 +125,7 @@ fn split_into_parts(steps: &[ExportStep<'_>], part_chars: u64) -> Vec<PartPlan> 
             parts.push(std::mem::replace(&mut current, next));
         }
         current.steps.end = index + 1;
-        if let ExportStep::Sentence(sentence) = step {
+        if let ExportStep::Sentence(sentence, _) = step {
             current.sentences += 1;
             current.spoken_chars += spoken_chars(sentence);
         }
@@ -185,7 +202,7 @@ mod tests {
             .iter()
             .map(|step| match step {
                 ExportStep::Chapter(title) => format!("# {title}"),
-                ExportStep::Sentence(sentence) => sentence.id.0.to_string(),
+                ExportStep::Sentence(sentence, _) => sentence.id.0.to_string(),
             })
             .collect()
     }
@@ -271,6 +288,29 @@ mod tests {
         assert_eq!(describe(&at_chapter), ["# Chapter 2", "7", "8"]);
     }
 
+    /// The end of a range is an end, though the book goes on.
+    #[test]
+    fn every_sentence_but_the_last_has_its_pause() {
+        use PauseKind::{Sentence, Title};
+        let document = book();
+        let pauses = |range| -> Vec<Option<PauseKind>> {
+            let plan = export_plan(&document, PlanOptions { range, ..whole_book() });
+            plan.steps.iter().filter_map(|step| if let ExportStep::Sentence(_, pause) = step { Some(*pause) } else { None }).collect()
+        };
+
+        assert_eq!(pauses(None), [Some(Sentence), Some(Title), Some(Sentence), Some(Title), Some(Title), Some(Title), Some(Title), None]);
+        assert_eq!(pauses(Some(range(2, 3))), [Some(Sentence), None]);
+    }
+
+    /// Exports that an older version paused go on after so many parts.
+    #[test]
+    fn the_parts_end_where_they_ended_in_0_5() {
+        let sentences = |count: u32| (0..count).map(|id| sentence(id, &"x".repeat(100))).collect();
+        let document = Document { blocks: vec![block(BlockKind::Paragraph, None, sentences(250), None)], ..book() };
+        let plan = export_plan(&document, whole_book());
+        assert_eq!(plan.parts.iter().map(|part| part.sentences).collect::<Vec<_>>(), [108, 108, 34]);
+    }
+
     #[test]
     fn a_range_must_run_forwards_inside_the_document() {
         let document = book();
@@ -283,7 +323,7 @@ mod tests {
 
     #[test]
     fn parts_hold_about_part_minutes_and_a_chapter_mark_opens_the_next_part() {
-        let minute = "x".repeat((SECONDS_PER_MINUTE * CHARS_PER_SECOND) as usize);
+        let minute = "x".repeat(PART_CHARS_PER_MINUTE as usize);
         let paragraph = |id: u32| block(BlockKind::Paragraph, None, vec![sentence(id, &minute)], None);
         let mut document = book();
         document.blocks = vec![paragraph(0), paragraph(1), paragraph(2), block(BlockKind::Heading, Some(1), vec![sentence(3, "Two")], None), paragraph(4)];

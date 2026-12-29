@@ -13,6 +13,83 @@ Android and desktop apps pull by tag. While in beta (0.x), a change to a core tr
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-30
+
+Contract for the apps: `docs/2026-12-25-core-0.6-contract.md`.
+
+### Added
+- **The voice goes on wherever you go:** in the library, in the settings, while you look at another book, and through another voice model. A small player shows what is read, and its name leads back.
+  Another book is only looked at while you listen to one; "Listen to …" or a press on a sentence changes over.
+  Before the book you listen to is removed, the question says that the voice stops reading it.
+- The system's media controls show the chapter, too.
+- **One sentence that can't be read no longer stops the voice (page).** It is tried once more, then left out with a message; the third in a row stops. A voice that isn't in the model gives way to the default one.
+- **"Aa": how the page looks (page).** A panel in the reader and the same choices in Settings → Reading: three ready pages, the text size in percent, seven papers, and letters, lines, spacing and width one by one. A press shows at once in the book, and the line
+  that is read stays in view. "Quiet the other paragraphs" makes all but the paragraph that is read paler in the book you listen to; it is off at first.
+- The sleep timer goes on into the next book. Space plays and pauses on every screen where the player is seen. A PDF that is added while a book is read opens nothing; one from the file manager is shown at once.
+- **The reading goes on by itself after an end of the page's process (desktop).** On a very busy Linux computer the system can end the part of the program that draws the page. The page came back, but the voice stayed silent until Play. Now it goes on after about two seconds with the same
+  sentence, and a sleep timer keeps the time that was left. What was paused stays paused, and if it happens again and again the page waits for Play.
+- `shared-cases/`: `audio-errors.json`, `short-title.json`, and another book in `sleep-timer.json`.
+- **Natural pauses.** A setting with three steps: Short sounds as before; Natural and Long wait longer after a sentence, a paragraph and a title, and cut less of the commas. A book gets about 10 to 14 % longer with Natural, 18 to 24 % with Long. The same rule holds
+  for listening, for audiobooks and with a helper computer, and nothing that is in the cache has to be spoken again. A client that doesn't ask for pauses gets Short.
+  "Hear it" lets you hear the choice, and says "Preparing audio…" while its sentences are made.
+- Every book in the library says how much of it is left and whether it is finished, for every setting of "read aloud". The numbers stand in `length.json` beside the book; a book of an older version is counted the
+  first time its summary is asked for.
+- `POST /api/documents/find`: books by name or file name, compared as the search in a book does.
+- The sound of a sentence and a voice sample can be cancelled by their request id, as imports and searches can.
+- Backups can hold how the page looks, the pauses, and which corrections are switched off. The version of the format stays 1; older versions ignore the new fields.
+- A finished audiobook says how many sentences the voice couldn't read.
+- **"Words from Lectrice": common short forms and numbers are read as people say them.** "Henry VIII" is "Henry the Eighth", "$3.5 million" is "3.5 million dollars", and "Dr. Smith" is "Doctor Smith" without a stop after the dot. The nine entries are a list
+  that can be shown, each with a plain name and examples, and each can be switched off (`GET /api/corrections`, `PUT /api/corrections/{id}`). The text on the page stays as it is. Only the clips of sentences that are read differently are made anew; an
+  audiobook that isn't finished keeps the words it was started with, and a helper computer needs no update.
+- The spoken text is a step of its own, which knows for every spoken word where it stands in the shown sentence.
+
+### Changed
+- **For apps that build on the core:** new fields in `SpeakSentenceArgs`, `SpokenSentence`, `StartAudioExportArgs`, `EstimateAudioExportArgs`, `AudioExport` and `DocumentSummary`; `SpeakVoiceSample` takes `VoiceSampleArgs`;
+  `RestoreBackupArgs.open_book` is the list `open_books`; `DocumentReader::list_named` and `DocumentWriter::save_length` are new.
+  Shells hand in `Adapters.corrections` (`FsCorrectionStore`); `AudioKey` has the field `correction`, and the error `CorrectionNotFound` is new.
+- The clips of the voice are neutral: cut edges, and commas as the voice makes them. Engine ids, revision and the names of clips are the same, so clips of older versions still fit, also between a phone and a computer.
+- The speech library can be left out of `lectrice-infra` and `lectrice-api` (feature `kokoro`); `kokoro_facts` has what is known without it.
+- serde 1.0.230; 1.0.229 was withdrawn. serde_json 1.0.157 and snow 0.10.2, which bring security fixes; Lectrice wasn't open to those faults. With snow come newer versions of its cryptography. The link between phone and computer is the same.
+
+### Fixed
+- **Reading could stop without a word after a change of the speed (desktop on Linux: the AppImage, Ubuntu 22.04 and Debian 12; 0.3.1 has it, too).** The player said that it played, nothing was heard, and Play didn't help. An older version of PulseAudio's
+  library can lose the time when a sound is stopped and started again, and a change of the speed does that. Now the rest of the sentence is played as a new sound. You may hear a gap of about a tenth of a second when the speed changes, and the voice
+  follows a moment after the last of several presses. No word is lost or said twice.
+- **The page notices by itself when the sound has stopped (page).** After three seconds the sentence goes on from there. If that doesn't help three times in a row, the page says that the computer can't play sound. In a minimized window the end of
+  a sentence that the sound system lost is noticed after two to three seconds.
+- **"Preparing audio…" for a long time after many quick jumps (desktop).** Sentences that nobody waits for any more leave the queue.
+- **A PDF dropped on the window was not added (desktop on Linux).** WebKitGTK gives no page the dropped files any more since its safety fix of CVE-2025-13947. The page now asks the shell for them (`take_dropped_files`); browsers and
+  Windows work as before. It takes them wherever they are let go, also when the last movement of the hand led into another part of the page.
+- **The sentence that is read could be missing from the screen (page, on Windows and in browsers).** It happened with large letters or a low window, when a sentence higher than the window stood far down in a long paragraph. The browser only
+  guesses the place of such a sentence until the paragraph comes near; now the paragraph is laid out first.
+- A typed note is no longer lost when the part of the program that draws the page ends while the note is written or saved (page). It is kept until its save was answered, and saved after the page is back.
+- The panel of a book that was read to its end says "Finished" and no longer "under a minute left" (page).
+- Closing the chapters with Esc in a book that is only looked at no longer moves the text (page).
+- When the text of the heard book was made again, its old place was saved over the moved one (page).
+- Another book that was opened in the first tenth of a second after Play took over, and the first one fell silent (page).
+- **The voice fell silent for a second or two while a very long book was opened or got other letters, a theme or another width (Linux).** The page did that in one go; now it does what is in view at once and the rest
+  in short pieces. Such a book is also there sooner, and its lines stay where they are meanwhile.
+- **An export kept nothing when the voice failed.** One sentence that ended with an error made it fail and deleted its finished parts. Now that sentence is left out; three in a row pause the export, and so does a voice
+  that is gone. "Prepare this chapter" goes on after such a sentence, too.
+- **A sentence asked for without planning ahead never reached the helper computer.** The phone waited for it up to three seconds and then made it itself. The same wait came before a sentence that the computer had refused; now the phone makes that one
+  at once.
+- **A computer made some sentences twice for a phone.** When the phone needed the sentence that was just being made, or planned anew after a jump, the computer started it once more. At the start of a book that was nearly half of the work. Now the
+  sentence is made once and its one clip answers both requests. This helps phones that already have Lectrice, too.
+- **A fast computer stopped helping a phone after 240 sentences.** It refused all others of that minute, and the phone never asked for them again. Now the limit only counts while the computer has speech of its own to make, for listening or an audiobook, and then the phone's
+  sentences wait instead of being refused. Phones that already have Lectrice get their whole 30 minutes, too.
+- The library knows that a book is finished also when it ends in a listing or a table and those are read aloud, and it no longer calls a book finished while the listener is still in the footnotes, captions or skipped pages at its end.
+- **A very long sentence of a phone no longer keeps everybody at the computer waiting.** The computer speaks sentences of up to about 1,500 characters for a phone, so many as the slowest voice says in the two minutes that a clip may be long; a longer one the
+  phone speaks itself, as it already did when the clip got too long. And while the computer reads aloud or makes an audiobook itself, a phone gets at most half of the voice's time. Phones that already have Lectrice understand this, too. Of the 47,000
+  sentences of six test books three are longer, all in listings that are read only on request.
+- **A sentence that the computer refuses is made ahead by the phone.** Before, nobody made it until the listener got there and waited in silence, on a slow phone for minutes. Who jumps to such a sentence hears the phone's voice at once, and a
+  sentence that the computer only had no time for is asked for again.
+- **A phone on a weak network that comes back leaves no old connections behind on the computer.** They held memory until all that waited for the phone was sent. "Forget" and a change of the voice model now reach a phone at once, too, also when much is
+  waiting for it.
+- **A phone that came back was shown as gone.** The computer heard of the end of the old connection only afterwards and took it for the phone's. It could then go to sleep while it made speech for that phone.
+- A phone that sends far too much is slowed down by the computer, and what phones do can't fill its log any more.
+- When the voice breaks down at one sentence of a phone, only that sentence fails. Before, the computer helped no phone any more until it was started again.
+- A backup of a very full library can always be read again, also when it holds long settings that came from another device.
+
 ## [0.5.1] - 2026-12-25
 
 A small version for Lectrice for desktop 0.3.0 and Lectrice for Android 0.2.0. Nothing changes for apps that build on the core, and saved books stay as they are.
@@ -493,7 +570,8 @@ Prepares the core and the web app for the desktop app (`lectrice-desktop`). No t
 The first release: PDF → cleaned reading view → Kokoro `af_heart` reading sentence by sentence, with read-ahead,
 an audio cache, reading positions, recent documents and MP3/M4B export.
 
-[Unreleased]: https://github.com/kia-salvati/lectrice/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/kia-salvati/lectrice/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/kia-salvati/lectrice/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/kia-salvati/lectrice/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/kia-salvati/lectrice/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kia-salvati/lectrice/compare/v0.3.0...v0.4.0

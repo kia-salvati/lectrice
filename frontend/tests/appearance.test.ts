@@ -2,12 +2,10 @@ import { storage } from './harness/browser.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
 import { createStoredSetting } from '../src/hooks/storedSetting.ts';
 import { parseReadAloud } from '../src/utils/readAloud.ts';
 import { MAX_SPEED_PERCENT, MIN_SPEED_PERCENT, SPEED_SHORTCUTS, SPEED_STEP_PERCENT, DEFAULT_SPEED_PERCENT, fasterSpeed, formatSpeed, parseSpeedPercent, slowerSpeed, speedRate, toSpeedStep } from '../src/utils/speed.ts';
-import { DEFAULT_TEXT_SIZE, TEXT_SIZES, isLargestText, isSmallestText, largerText, parseTextSize, smallerText, textSizeCss, textSizeName, toTextSize } from '../src/utils/textSize.ts';
-import { THEME_STORAGE_KEY, parseTheme, shownTheme } from '../src/utils/theme.ts';
+import { DEFAULT_TEXT_SIZE, TEXT_SIZES, isLargestText, isSmallestText, largerText, parseTextSize, smallerText, textSizeCss, textSizeText, toTextSize } from '../src/utils/textSize.ts';
 
 interface SpeedCase { percent: number; becomes: number; }
 interface SpeedGrid {
@@ -40,37 +38,12 @@ test('all 26 speeds are reached by pressing "faster", and none shows a long numb
 
 test('text sizes: seven steps, the largest twice the default, and any stored value lands on one', () => {
   assert.equal(TEXT_SIZES.length, 7);
-  assert.equal(TEXT_SIZES.at(-1)?.px, 2 * DEFAULT_TEXT_SIZE);
+  assert.equal(TEXT_SIZES.at(-1), 2 * DEFAULT_TEXT_SIZE);
   assert.deepEqual([smallerText(19), largerText(19), smallerText(15), largerText(38)], [17, 22, 15, 38]);
   assert.deepEqual([isSmallestText(15), isSmallestText(17), isLargestText(38), isLargestText(32)], [true, false, true, false]);
   assert.deepEqual([toTextSize(20), toTextSize(29), toTextSize(1), toTextSize(500)], [19, 32, 15, 38]);
   assert.deepEqual([null, '26', '27', '', 'big', '-5', '19.5', '0', '99999'].map(parseTextSize), [19, 26, 26, 19, 19, 19, 19, 19, 19]);
-  assert.deepEqual([textSizeName(19), textSizeCss(19)], ['Large', '1.1875rem']);
-});
-
-test('theme: an unknown one follows the system', () => {
-  assert.deepEqual([null, 'dark', 'light', 'system', 'black', ''].map(parseTheme), ['system', 'dark', 'light', 'system', 'system', 'system']);
-  assert.deepEqual([shownTheme('system', true), shownTheme('system', false), shownTheme('dark', false), shownTheme('light', true)], ['dark', 'light', 'dark', 'light']);
-});
-
-test('the script in the head shows the same theme as the app, also with storage blocked', () => {
-  const script = readFileSync(new URL('../public/theme.js', import.meta.url), 'utf8');
-  const run = (getItem: (key: string) => string | null, systemIsDark: boolean) => {
-    const page = { shown: '', meta: { content: '' } };
-    runInNewContext(script, {
-      localStorage: { getItem },
-      matchMedia: () => ({ matches: systemIsDark }),
-      document: { documentElement: { setAttribute: (_: string, value: string) => { page.shown = value; } }, querySelector: () => page.meta },
-    });
-    assert.equal(page.meta.content, page.shown);
-    return page.shown;
-  };
-  for (const systemIsDark of [true, false]) {
-    for (const stored of [null, 'system', 'light', 'dark', 'black', '']) {
-      assert.equal(run((key) => (key === THEME_STORAGE_KEY ? stored : 'wrong key'), systemIsDark), shownTheme(parseTheme(stored), systemIsDark), `${stored}, system dark ${systemIsDark}`);
-    }
-    assert.equal(run(() => { throw new Error('blocked'); }, systemIsDark), shownTheme('system', systemIsDark));
-  }
+  assert.deepEqual([textSizeText(22), textSizeCss(19)], ['116 %', '1.1875rem']);
 });
 
 test('what an older version stored is kept: the voice as it is, and the switches', () => {

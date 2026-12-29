@@ -36,7 +36,11 @@ pub fn build_cancel_app(running: RunningRequests, allowed_origin: HeaderValue) -
 }
 
 fn cors(allowed_origin: HeaderValue) -> CorsLayer {
-    CorsLayer::new().allow_origin(allowed_origin).allow_methods(CORS_METHODS).allow_headers([header::CONTENT_TYPE, HeaderName::from_static(REQUEST_ID_HEADER)])
+    CorsLayer::new()
+        .allow_origin(allowed_origin)
+        .allow_methods(CORS_METHODS)
+        .allow_headers([header::CONTENT_TYPE, HeaderName::from_static(REQUEST_ID_HEADER)])
+        .expose_headers([routes::PAUSE_MS_HEADER])
 }
 
 fn assemble(state: AppState, allowed_origin: HeaderValue, access: Option<LocalAccess>) -> Router {

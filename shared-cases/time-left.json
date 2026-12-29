@@ -1,0 +1,14 @@
+{
+  "about": "How long what is left takes to hear. `length` counts what is read: `chars` of the spoken text, and how many pauses of each kind come after its sentences (pauses.json). Seconds at 1x = chars / charsPerSecond of the setting + each count x (quietMs of the setting and the kind - what is in the clips); then divided by the speed. `seconds` may be off by 0.01.",
+  "charsPerSecond": { "short": 18, "natural": 17.5, "long": 17 },
+  "cases": [
+    { "name": "nothing left", "length": { "chars": 0, "sentenceBreaks": 0, "paragraphBreaks": 0, "titleBreaks": 0 }, "pauses": "long", "speedPercent": 100, "seconds": 0 },
+    { "name": "the last sentence has no pause after it", "length": { "chars": 35, "sentenceBreaks": 0, "paragraphBreaks": 0, "titleBreaks": 0 }, "pauses": "natural", "speedPercent": 100, "seconds": 2 },
+    { "name": "short pauses are in the clips", "length": { "chars": 1800, "sentenceBreaks": 12, "paragraphBreaks": 6, "titleBreaks": 1 }, "pauses": "short", "speedPercent": 100, "seconds": 100 },
+    { "name": "natural", "length": { "chars": 1750, "sentenceBreaks": 12, "paragraphBreaks": 6, "titleBreaks": 1 }, "pauses": "natural", "speedPercent": 100, "seconds": 107 },
+    { "name": "long", "length": { "chars": 1700, "sentenceBreaks": 12, "paragraphBreaks": 6, "titleBreaks": 1 }, "pauses": "long", "speedPercent": 100, "seconds": 112.35 },
+    { "name": "the pauses get shorter with the speed", "length": { "chars": 1750, "sentenceBreaks": 12, "paragraphBreaks": 6, "titleBreaks": 1 }, "pauses": "natural", "speedPercent": 200, "seconds": 53.5 },
+    { "name": "slower", "length": { "chars": 1800, "sentenceBreaks": 0, "paragraphBreaks": 0, "titleBreaks": 0 }, "pauses": "short", "speedPercent": 75, "seconds": 133.333 },
+    { "name": "a long book", "length": { "chars": 446000, "sentenceBreaks": 3213, "paragraphBreaks": 1372, "titleBreaks": 596 }, "pauses": "natural", "speedPercent": 125, "seconds": 21968.611 }
+  ]
+}

@@ -44,7 +44,7 @@ pub(super) fn carry_over(record: &ExportRecord, document: &Document, options: Pl
         Some(marks) => carried.sentences = marks,
         None => {
             carried.discard_parts();
-            (carried.export.sentences_done, carried.export.parts_done) = (0, 0);
+            (carried.export.sentences_done, carried.export.sentences_left_out, carried.export.parts_done) = (0, 0, 0);
         }
     }
     if carried.export.parts_done < parts_total {
@@ -54,7 +54,7 @@ pub(super) fn carry_over(record: &ExportRecord, document: &Document, options: Pl
 }
 
 /// The marks of the finished parts with the numbers that their sentences have now. `None` when the plan has other words there, or when the
-/// parts are from a version that didn't save them.
+/// parts are from a version that didn't save them. Sentences that were left out have no mark; there are as many without one in the plan.
 fn marks_now(record: &ExportRecord, plan: &ExportPlan<'_>) -> Option<Vec<SentenceMark>> {
     let steps_done = match record.parts.len().checked_sub(1) {
         None => 0,
@@ -62,12 +62,20 @@ fn marks_now(record: &ExportRecord, plan: &ExportPlan<'_>) -> Option<Vec<Sentenc
     };
     let spoken: Vec<_> = plan.steps[..steps_done]
         .iter()
-        .filter_map(|step| if let ExportStep::Sentence(sentence) = step { Some(*sentence) } else { None })
+        .filter_map(|step| if let ExportStep::Sentence(sentence, _) = step { Some(*sentence) } else { None })
         .filter(|sentence| spoken_chars(sentence) > 0)
         .collect();
-    let says_the_same = record.has_complete_map()
-        && spoken.len() == record.sentences.len()
-        && spoken.iter().zip(&record.sentences).all(|(sentence, mark)| text_hash(sentence.spoken_text()) == mark.hash());
-    says_the_same
-        .then(|| spoken.iter().zip(&record.sentences).map(|(sentence, mark)| SentenceMark(sentence.id, mark.hash().to_string(), mark.start_ms())).collect())
+    let left_out = usize::try_from(record.export.sentences_left_out).unwrap_or(usize::MAX);
+    if !record.has_complete_map() || spoken.len() != record.sentences.len().saturating_add(left_out) {
+        return None;
+    }
+    let mut spoken = spoken.into_iter();
+    record
+        .sentences
+        .iter()
+        .map(|mark| {
+            let sentence = spoken.find(|sentence| text_hash(sentence.spoken_text()) == mark.hash())?;
+            Some(SentenceMark(sentence.id, mark.hash().to_string(), mark.start_ms()))
+        })
+        .collect()
 }

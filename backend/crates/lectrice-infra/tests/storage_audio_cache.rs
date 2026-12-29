@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use lectrice_domain::{Audio, AudioCache, AudioEncoder, AudioKey, AudioRetention, DocumentId, ErrorName, SentenceId, VoiceId};
+use lectrice_domain::{Audio, AudioCache, AudioEncoder, AudioKey, AudioRetention, DocumentId, ErrorName, SentenceId, SpokenHash, VoiceId};
 use lectrice_infra::{FsAudioCache, WavEncoder};
 use tempfile::TempDir;
 
@@ -30,6 +30,7 @@ fn key(voice: &str, engine: &str) -> AudioKey {
         engine_id: engine.to_string(),
         voice_id: VoiceId::new(voice),
         sentence_id: SentenceId(42),
+        correction: None,
     }
 }
 
@@ -40,6 +41,7 @@ fn clip_key(document: u8, voice: &str, sentence: u32) -> AudioKey {
         engine_id: "kokoro-v1.0".into(),
         voice_id: VoiceId::new(voice),
         sentence_id: SentenceId(sentence),
+        correction: None,
     }
 }
 
@@ -83,6 +85,35 @@ fn a_put_clip_is_read_back_from_the_spec_path() {
     assert!(cache.contains(&key).unwrap());
     let expected = dir.path().join("audio").join(key.document_id.as_str()).join("c3/kokoro-v1.0/af_heart/42.wav");
     assert!(expected.is_file());
+}
+
+/// Both can be there: the clip of an older version, and the one with the words that a correction changed.
+#[test]
+fn a_clip_with_corrected_words_has_a_name_of_its_own() {
+    let dir = TempDir::new().unwrap();
+    let plain = clip_key(1, "af_heart", 5);
+    let corrected = AudioKey { correction: SpokenHash::parse("0123456789abcdef"), ..plain.clone() };
+    let clip = one_second_clip(0.25);
+    let cache = FsAudioCache::open(dir.path(), NO_CAP).unwrap();
+    cache.put(&plain, &clip).unwrap();
+    assert!(!cache.contains(&corrected).unwrap());
+    assert_eq!(cache.get(&corrected).unwrap(), None);
+    assert!(cache.put_if_absent(&corrected, b"corrected").unwrap());
+    let folder = clip_path(dir.path(), &plain).parent().unwrap().to_path_buf();
+    assert_eq!(std::fs::read(folder.join("5-0123456789abcdef.wav")).unwrap(), b"corrected");
+    assert_eq!(cache.get(&plain).unwrap(), Some(clip.clone()));
+
+    let reopened = FsAudioCache::open(dir.path(), NO_CAP).unwrap();
+    assert!(reopened.contains(&plain).unwrap() && reopened.contains(&corrected).unwrap());
+    let bytes = u64::try_from(clip.len() + b"corrected".len()).unwrap();
+    assert_eq!((reopened.usage().unwrap().clips, reopened.usage().unwrap().bytes), (2, bytes));
+
+    put_clips(&reopened, 1, "af_heart", 20..23);
+    let eviction = reopened.retain_around(&clip_key(1, "af_heart", 21), 3.0).unwrap();
+    assert_eq!(eviction.window_clips, 1);
+    assert!(!reopened.contains(&plain).unwrap());
+    reopened.remove_document(&plain.document_id).unwrap();
+    assert!(!folder.exists());
 }
 
 #[test]

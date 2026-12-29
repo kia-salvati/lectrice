@@ -10,14 +10,15 @@ export const removedText = (titles: readonly string[]): string => (titles.length
   : `Removed ${titles.map((title) => `“${title}”`).join(' and ')}`);
 
 /** What the question says; `keptExports` is null when no finished audiobook of the book is in Lectrice. */
-export interface RemovalText { body: string; unfinishedExport: string | null; keptExports: { deleteLabel: string; note: string } | null; }
+export interface RemovalText { body: string; unfinishedExport: string | null; voiceStops: string | null; keptExports: { deleteLabel: string; note: string } | null; }
 
-export const removalText = (facts: BookRemovalFacts | null): RemovalText => {
+export const removalText = (facts: BookRemovalFacts | null, stopsVoice: boolean): RemovalText => {
   const frees = facts === null ? '' : `, and frees about ${formatSpace(facts.freedBytes)}`;
   const several = (facts?.exportFiles ?? 0) > 1;
   return {
     body: `This removes the book with its reading place, its bookmarks and notes, any name you gave it and its audio from this computer${frees}. You can open the PDF again later.`,
     unfinishedExport: facts?.hasUnfinishedExport ? 'Its unfinished export is cancelled.' : null,
+    voiceStops: stopsVoice ? 'The voice stops reading it.' : null,
     keptExports: facts === null || facts.exportFiles === 0 ? null : {
       deleteLabel: several
         ? `Also delete its ${facts.exportFiles} exported audiobooks (${formatSpace(facts.exportBytes)})`

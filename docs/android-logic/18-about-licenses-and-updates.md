@@ -47,8 +47,9 @@ reports; the only long-press in Settings).
 
 ### 3.3 Updates (GitHub Releases only)
 
-- Releases: signed APKs built by GitHub Actions (spec §14.3); the signing key is made once, backed up, stored as Actions
-  secrets. **The same key forever**, or users can't update over their install.
+- Releases: GitHub Actions tests the app and builds its APK without a signature; it is signed on the maintainer's computer
+  (`docs/android-release.md` in the Android repo). The key is made once and backed up, and never goes to GitHub. **The same key
+  forever**, or users can't update over their install.
 - `versionCode` increases with every release; `versionName` = semver of the Android app; the release notes name the core
   tag ("Core: v0.2.0").
 - **No in-app update check in v1** (proposed later: a "new version available" check against the GitHub Releases API, which
@@ -96,7 +97,7 @@ DataStore `schemaVersion`. Nothing else.
 
 | Decision | By | When |
 |---|---|---|
-| GitHub Releases only; signed APK via Actions | user | 2026-10-23 |
+| GitHub Releases only; the APK is built by Actions and signed on the maintainer's computer (first: signed by Actions, too) | user | 2026-10-23 / 2026-12-25 |
 | No in-app update check in v1 | spec §14.3 (proposed later) | 2026-10-23 |
 | GPL notice at the top of the licenses screen when on sherpa 1.x | Opus (new copy), per spec §14.3 | 2026-10-24 |
 

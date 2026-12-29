@@ -10,10 +10,12 @@ interface ReaderStripProps {
   onOpenSettings?: () => void;
   /** Gets the place beside "Library", for a button that only the open book knows of. */
   chaptersRef: React.Ref<HTMLSpanElement>;
+  /** The same left of the gear, for "Aa" and its panel. */
+  lookRef: React.Ref<HTMLSpanElement>;
 }
 
 /** B1.2-A: the ways out of a book, always there: while it opens, plays, scrolls and when it can't be opened. */
-export const ReaderStrip = ({ onLibrary, onOpenSettings, chaptersRef }: ReaderStripProps) => {
+export const ReaderStrip = ({ onLibrary, onOpenSettings, chaptersRef, lookRef }: ReaderStripProps) => {
   const stripRef = useRef<HTMLElement>(null);
 
   useLayoutEffect(() => {
@@ -30,8 +32,11 @@ export const ReaderStrip = ({ onLibrary, onOpenSettings, chaptersRef }: ReaderSt
   return (
     <header ref={stripRef} className={styles.strip}>
       <StripButton icon={<BackArrowIcon />} label="Back to the library" onPress={onLibrary}>Library</StripButton>
-      <span ref={chaptersRef} className={styles.chapters} />
-      {onOpenSettings && <span className={styles.settings}><StripButton icon={<GearIcon />} label="Settings" title="Settings (Ctrl ,)" onPress={onOpenSettings} /></span>}
+      <span ref={chaptersRef} className={styles.slot} />
+      <span className={styles.atEnd}>
+        <span ref={lookRef} className={styles.slot} />
+        {onOpenSettings && <StripButton icon={<GearIcon />} label="Settings" title="Settings (Ctrl ,)" onPress={onOpenSettings} />}
+      </span>
     </header>
   );
 };

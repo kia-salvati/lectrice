@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use crate::sync::lock;
 use lectrice_domain::{
-    AppResult, BlockId, DamagedBook, DamagedDocument, Document, DocumentBytes, DocumentId, DocumentMeta, DocumentReader, DocumentSummary, DocumentWriter,
-    EncodedImage, FigureImage, ImageId, ListOptions, OriginalPdf, Page, PendingFigures, SentenceId, Timestamp,
+    AppResult, BlockId, BookLength, DamagedBook, DamagedDocument, Document, DocumentBytes, DocumentId, DocumentMeta, DocumentReader, DocumentSummary,
+    DocumentWriter, EncodedImage, FigureImage, ImageId, ListOptions, OriginalPdf, Page, PendingFigures, SentenceId, Timestamp,
 };
 
 /// Keeps the last few parsed documents in memory in front of a library, because every audio request
@@ -123,8 +123,8 @@ impl<L: DocumentReader> DocumentReader for CachedLibrary<L> {
         self.inner.find_pending_figures(id)
     }
 
-    fn list_recent(&self, options: ListOptions) -> AppResult<Page<DocumentSummary>> {
-        self.inner.list_recent(options)
+    fn list_named(&self, options: ListOptions, is_meant: &dyn Fn(&str, &str) -> bool) -> AppResult<Page<DocumentSummary>> {
+        self.inner.list_named(options, is_meant)
     }
 
     fn list_damaged(&self) -> AppResult<Vec<DamagedBook>> {
@@ -177,6 +177,10 @@ impl<L: DocumentWriter> DocumentWriter for CachedLibrary<L> {
         let added = self.inner.add_images(id, cleaner_version, images, pending);
         self.forget(id);
         added
+    }
+
+    fn save_length(&self, id: &DocumentId, length: &BookLength) -> AppResult<()> {
+        self.inner.save_length(id, length)
     }
 
     /// The name is part of the document that `find` gives.

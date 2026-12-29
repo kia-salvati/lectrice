@@ -1,26 +1,33 @@
+import { shortcutFor } from '../../config/shortcuts';
 import { MAX_QUERY_LENGTH } from '../../hooks/useBookSearch';
 import type { BookSearch } from '../../hooks/useBookSearch';
 import { CloseIcon, FindIcon } from '../icons/icons';
-import { panelRows } from './panelRows';
 import styles from './SearchField.module.css';
 
 interface SearchFieldProps {
   search: BookSearch;
   fieldRef: React.RefObject<HTMLInputElement | null>;
-  /** The list under the field, for ↓. */
-  listRef: React.RefObject<HTMLElement | null>;
+  /** ↓: into the list under the field. */
+  onList: () => void;
+  /** Enter and Shift + Enter: the next place found, and the one before. */
+  onStep: (by: 1 | -1) => void;
   /** Escape in the empty field. */
   onLeave: () => void;
 }
 
 /** F5-A: one field for the book's words and its chapters. */
-export const SearchField = ({ search, fieldRef, listRef, onLeave }: SearchFieldProps) => {
+export const SearchField = ({ search, fieldRef, onList, onStep, onLeave }: SearchFieldProps) => {
   const handleKeyDown = (event: React.KeyboardEvent) => {
+    // Enter that only ends a word of an input method.
+    if (event.nativeEvent.isComposing) return;
+    const action = shortcutFor(event, true);
     if (event.key === 'Escape') {
       if (search.query) search.setQuery('');
       else onLeave();
     } else if (event.key === 'ArrowDown') {
-      if (listRef.current) panelRows(listRef.current)[0]?.focus();
+      onList();
+    } else if (action === 'nextFound' || action === 'previousFound') {
+      onStep(action === 'nextFound' ? 1 : -1);
     } else {
       return;
     }

@@ -56,7 +56,7 @@ Made on `feature/cleaner-order-images`, merged here.
 - **Text size:** seven sizes in `lectrice.textSize`. Everything in the reading text is in `em` now, so it grows together; code and tables only to
   1.25 times. At the default size every measure is what it was. The sentence being read stays at its height in the window (`utils/keepPlace.ts`).
   A− and A+ in the panel and in Settings, Ctrl + / − / 0 in the desktop app only (in a browser they zoom).
-- **Theme:** System, Light, Dark in Settings → Reading. `public/theme.js` runs in the page's head and sets `data-theme` before the first paint.
+- **Theme** (until 0.6.0, now a paper: `look-panel.md`): System, Light, Dark in Settings → Reading. `public/theme.js` runs in the page's head and sets `data-theme` before the first paint.
   The dark colours hang on `data-theme` only, so there is one list of them and no question about old web views.
 - **Broken or old stored values** give the nearest step, or the default when they aren't a number at all.
 - `hooks/storedSetting.ts` keeps a setting outside React; a change shows everywhere at once. The backup (D3) can use its `set`.
@@ -68,6 +68,9 @@ Made on `feature/cleaner-order-images`, merged here.
 - Time is read from the clock, also at each sentence's end, so a hidden window with slow timers stops on time.
 - The menu says "Stops at 23:41" while it plays, "28 min left" while paused, "Stops after this sentence" at the end.
 - The moon stands beside the pill's status, not in it: that is read out whenever it changes, so a screen reader would speak every minute.
+- **The full volume after a fade** (page 0.6.0). WebKitGTK gives a volume to the sound server and takes the answer for a change of its own; after several changes the answer to the last but one can come last. With the AppImage's
+  libraries (WebKitGTK 2.50.4) the element kept the faded volume in 96 of 187 fades in a bare window, and the voice was silent after Play until the slider was moved. Found in the hours of random moves; also in 0.5.1 (desktop 0.3.1: 4 of 10 times).
+  `loudness.ts` sets the volume again when another one comes back within a second: 0 of 48. The wrong answers came 6 to 17 ms after a change. With 2.54.5: 0 of 46 also without it. A later change is the computer's own volume control and stays.
 
 ## W3: back after a jump, step back after a pause (2026-12-23)
 - **Back:** rules in `utils/jumpHistory.ts`, kept in `useReadingPlace`. The button stands above the pill; with the ⋯ panel open it is the panel's first
@@ -323,6 +326,7 @@ all signs together before the frame is painted. In 110 sentences at 7 widths and
 
 - Saved 2 s after the last letter, when another window comes to the front, and with every way of closing the card. "Done", Escape and a press beside wait for the answer: if it is no, the card stays with the reason.
   A jump, another card or "Library" close at once; if the note is refused then, the book shows "Open" and the library "Save the note". These notes live as long as the app runs.
+  Every letter is also kept at once in the window's session (`keepUnsaved`), not only when the page goes: a page whose process dies says no goodbye. It saves the note when it is loaded again. Until then a note typed without a rest was lost as a whole.
 - **A press beside the card only closes it.** The spec left open whether the pressed sentence is read then; landing somewhere else in the book by it would be a surprise. Selecting text beside the card, to copy it, leaves it open.
 - The view stands still while a card is open in the text, and goes back to the sentence that is read afterwards.
 - "Note…" in the sheet closes the sheet: "Note saved · Undo" would lie under it.
@@ -425,6 +429,27 @@ The rule in `clipPlayer`: a clip that is played and stands at its end for a quar
 can't look like it, because then the position isn't at the end. The console says each time that it acted.
 Measured on GitHub's libraries, an invented book of very short sentences, four windows and 24 busy programs: the old page stood still 3 times in 571 sentences; the new one never in 2,637, with ten ends that the page
 noticed itself. The next sentence came at most 0.6 s after the clip was over. GStreamer 1.28.1 (Fedora 44) lost no end in 470 sentences.
+
+**The end that the rule didn't see** (page 0.6.0). The position doesn't always reach the end when the event is lost: it can stop for good a little before it. Seen first in the desktop app at 2x: a sentence was heard whole, then nothing more,
+and Play pressed again three times stayed silent. In a bare window with GStreamer 1.20 and 20 busy programs clips stood 0.053 to 0.069 s before their end at 1.5x and 2x; the rule wanted 0.05.
+Now a clip that is played and whose position doesn't move is over
+- after 200 ms within its last 0.09 s. So much quiet the core leaves at the end of every clip (1,742 clips: one had 85 ms, all others 89.6 or more), so no word is lost;
+- after 1 s within its last 0.5 s, so that a sound that only stutters keeps the end of its word. It was never needed so far.
+
+It is looked at every 50 ms in that last half second, and before that about once a second at most. **A clip is over once,** whoever says it first: a real `ended` that comes late is passed over, also while the next clip is being opened, or a sentence would be left out.
+
+| Bare window with this file, 20 busy programs, clips of 0.6 to 3 s | clips | stuck | saved, all within the last 0.09 s | of them the event came after all |
+|---|---|---|---|---|
+| 2.50.4, GStreamer 1.20, 2x | 4,451 | 0 | 4 | 1, after 115 ms |
+| 1.5x | 3,625 | 0 | 2 | 0 |
+| 1x | 1,025 | 0 | 4 | 1, at the same moment |
+| 2.54.3, GStreamer 1.28, all three speeds | 1,765 | 0 | 2 | 2, after 87 and 122 ms |
+| the file of 0.5.1 (desktop 0.3.1), 2.50.4, 1.5x and 2x | 3,901 | **1** | 0 | |
+
+The table is for 12 clips at a time. With 6, healthy ones stood still near their end for 88 ms at most (779 clips, both versions); with 12, four needed up to 0.32 s. The player was a little too early there and lost nothing but quiet.
+A lost end is still heard as a pause that is 0.5 to 0.9 s too long at that load.
+**A position that stops for good more than half a second before the end** was left as it was, since nobody had seen one. It was seen on 29 December, after changes of the speed: the cause, the cure and the wider look are in `joined-page-trial.md`. Since then WebKitGTK also gets what is left of a clip as a new one
+at Play after a pause.
 
 **Two side effects.** A voice that is changed before Play is heard at once; before, the first sentence still came in the old one. And WebKitGTK now started its sound system only at the first Play, which took a second on a busy
 laptop. So the player asks `canPlayType` when it is made, which starts it while the book opens, as before.

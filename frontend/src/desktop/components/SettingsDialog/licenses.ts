@@ -19,6 +19,8 @@ export const LICENSES: readonly LicenseRow[] = [
   { component: 'FFmpeg', license: 'LGPL-2.1-or-later', textId: 'ffmpeg', onlyOn: 'windows' },
   { component: 'Tauri and its plugins', license: 'MIT OR Apache-2.0', textId: 'tauri' },
   { component: 'React', license: 'MIT', textId: 'react' },
+  { component: 'Atkinson Hyperlegible (letters)', license: 'OFL-1.1', textId: 'atkinsonHyperlegible' },
+  { component: 'OpenDyslexic (letters)', license: 'OFL-1.1', textId: 'openDyslexic' },
 ];
 
 export const licensesFor = (os: DesktopOs): LicenseRow[] => LICENSES.filter((row) => row.onlyOn === undefined || row.onlyOn === os);

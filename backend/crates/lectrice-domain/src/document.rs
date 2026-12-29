@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::bookmarks::{Bookmark, move_bookmarks};
 use crate::clock::Timestamp;
 use crate::ids::{BlockId, DocumentId, ImageId, SentenceId};
+use crate::reading_length::ReadingProgress;
 
 const CODE_CUE: &str = "Code example.";
 const TABLE_CUE: &str = "Table.";
@@ -32,6 +33,12 @@ impl Document {
     pub fn sentence_count(&self) -> u32 {
         let count: usize = self.blocks.iter().map(|block| block.sentences.len() + usize::from(block.cue.is_some())).sum();
         u32::try_from(count).unwrap_or(u32::MAX)
+    }
+
+    /// What playback reads, in order, each sentence with the index of its block. The one order for the player, the read-ahead and exports;
+    /// the page has the same rule (`frontend/src/utils/playbackOrder.ts`). Silent sentences are in it.
+    pub fn read_in_order(&self, read_aloud: ReadAloud) -> impl Iterator<Item = (usize, &Sentence)> {
+        self.blocks.iter().enumerate().flat_map(move |(index, block)| read_aloud.sentences_of(block).iter().map(move |sentence| (index, sentence)))
     }
 
     /// Gives figure blocks the images that were drawn after the document was saved.
@@ -108,12 +115,24 @@ pub struct ReadAloud {
 }
 
 impl ReadAloud {
+    pub const ALL: [Self; 4] = [
+        Self { skipped_blocks: false, footnotes: false },
+        Self { skipped_blocks: true, footnotes: false },
+        Self { skipped_blocks: false, footnotes: true },
+        Self { skipped_blocks: true, footnotes: true },
+    ];
+
     /// Whether playback reads the block's own sentences.
     pub fn includes(self, block: &Block) -> bool {
         match block.kind {
             BlockKind::Footnote => self.footnotes,
             _ => block.spoken || self.skipped_blocks,
         }
+    }
+
+    /// What playback reads of the block: its own sentences, or only its cue. Captions, figures and footnotes have none.
+    pub fn sentences_of(self, block: &Block) -> &[Sentence] {
+        if self.includes(block) { &block.sentences } else { block.cue.as_slice() }
     }
 }
 
@@ -172,6 +191,11 @@ pub struct Sentence {
 impl Sentence {
     pub fn spoken_text(&self) -> &str {
         self.speech_text.as_deref().unwrap_or(&self.text)
+    }
+
+    /// It has nothing to say (e.g. only a URL).
+    pub fn is_silent(&self) -> bool {
+        self.spoken_text().trim().is_empty()
     }
 }
 
@@ -317,6 +341,9 @@ pub struct DocumentSummary {
     pub last_opened_at: Timestamp,
     pub last_sentence_id: Option<SentenceId>,
     pub listened_at: Option<Timestamp>,
+    /// What is left to hear. `None` until the text was counted, which a book of an older version still waits for.
+    #[serde(default)]
+    pub reading: Option<ReadingProgress>,
 }
 
 /// What one library document takes on disk (its PDF copy, cleaned text and bookkeeping).

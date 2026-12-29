@@ -10,6 +10,9 @@ const MAX_AT_ONCE = 50;
 
 const app = await openApp();
 after(() => app.close());
+const { addedNewsText } = await app.load<typeof import('../src/utils/importQueueText.ts')>('/src/utils/importQueueText.ts');
+const { setOpenDraft } = await app.load<typeof import('../src/hooks/leftNotes.ts')>('/src/hooks/leftNotes.ts');
+const { useOpenDialog } = await app.load<typeof import('../src/hooks/openDialogs.ts')>('/src/hooks/openDialogs.ts');
 const { useImportQueue } = await app.load<typeof import('../src/hooks/useImportQueue.ts')>('/src/hooks/useImportQueue.ts');
 
 interface Upload { fileName: string; signal: AbortSignal | null | undefined; answer: (answer: ReturnType<typeof json>) => void; }
@@ -46,11 +49,23 @@ const pdfs = (count: number): File[] => Array.from({ length: count }, (_, at) =>
 const bookOf = (fileName: string) => json({ document: { id: `id of ${fileName}` }, alreadyInLibrary: false });
 const NO_TEXT = refused('PdfNoText', 1005, 'This PDF has no selectable text.', 422);
 
-const openPage = async (t: TestContext, { isLibraryShown = true } = {}) => {
+const fromOutside = (id: string): ImportSource => ({ name: `${id}.pdf`, load: () => Promise.resolve({ documentId: id, wasThere: false }) });
+
+/** The same; its book is there when the test says so. */
+const slowFromOutside = (id: string): ImportSource & { isIn: () => void } => {
+  let isIn = () => {};
+  const added = new Promise<void>((resolve) => { isIn = resolve; });
+  return { ...fromOutside(id), isIn, load: () => added.then(() => ({ documentId: id, wasThere: false })) };
+};
+
+const openPage = async (t: TestContext, { isLibraryShown = true, isBeingRead = false } = {}) => {
   t.mock.method(console, 'error', () => {});
   const opened: string[] = [];
   const added: string[] = [];
-  const page = (shown: boolean) => ({ isLibraryShown: shown, onOpenBook: (id: string) => { opened.push(id); }, onBookAdded: (id: string) => { added.push(id); } });
+  let listens = isBeingRead;
+  let bookOnScreen: string | null = null;
+  let isInSettings = false;
+  const page = (shown: boolean) => ({ isLibraryShown: shown, isInSettings, bookOnScreen, isBeingRead: listens, onOpenBook: (id: string) => { opened.push(id); }, onBookAdded: (id: string) => { added.push(id); } });
   const hook = await renderHook(useImportQueue, page(isLibraryShown));
   t.after(() => hook.unmount());
   const act = (action: (imports: typeof hook.now) => void) => hook.after(() => action(hook.now));
@@ -64,10 +79,23 @@ const openPage = async (t: TestContext, { isLibraryShown = true } = {}) => {
     opened,
     added,
     act,
-    drop: (files: File[], onNothingAdded?: () => void) => act((imports) => imports.addFiles(files, onNothingAdded)),
+    drop: (files: File[], onNothingAdded?: () => void) => act((imports) => imports.addFiles(files, { onNothingAdded })),
     /** The server is done with the running file. */
     finish: (answer = bookOf(server.uploads.at(-1)?.fileName ?? '')) => hook.after(() => server.uploads.at(-1)?.answer(answer)),
     show: (what: 'library' | 'book') => hook.rerender(page(what === 'library')),
+    listen: (next: boolean) => {
+      listens = next;
+      return hook.rerender(page(true));
+    },
+    settings: (open: boolean) => {
+      isInSettings = open;
+      return hook.rerender(page(true));
+    },
+    look: (id: string) => {
+      bookOnScreen = id;
+      return hook.rerender(page(false));
+    },
+    get news() { return hook.now.added && [hook.now.added.count, addedNewsText(hook.now.added), hook.now.added.documentId]; },
   };
 };
 
@@ -256,13 +284,13 @@ test('a file whose turn never comes is let go of exactly once, and one that had 
 test('files left out before they came here are told, alone, with others and in a running queue', async (t) => {
   const page = await openPage(t);
   const leftOut = () => (page.now.state.phase === 'ended' || page.now.state.phase === 'importing' ? page.now.state.leftOut : null);
-  await page.act((imports) => imports.add([], undefined, 100));
+  await page.act((imports) => imports.add([], { leftOutBefore: 100 }));
   assert.deepEqual([page.card, leftOut()], ['ended', 100]);
   const book: ImportSource = { name: 'garden.pdf', load: () => Promise.resolve('garden' as Awaited<ReturnType<ImportSource['load']>>) };
-  await page.act((imports) => imports.add([book], undefined, 3));
+  await page.act((imports) => imports.add([book], { leftOutBefore: 3 }));
   assert.deepEqual([page.card, leftOut(), page.opened], ['ended', 3, []], 'one book, but it must not open over the news');
   await page.drop([pdf('boat.pdf')]);
-  await page.act((imports) => imports.add([], undefined, 2));
+  await page.act((imports) => imports.add([], { leftOutBefore: 2 }));
   assert.deepEqual([page.card, leftOut()], ['boat.pdf 1/1', 2]);
 });
 
@@ -273,6 +301,182 @@ test('while a book is open the queue goes on, a card tells about it, and nothing
   assert.equal(page.now.card?.phase, 'importing');
   await page.finish();
   assert.deepEqual([page.now.card, page.opened, page.added], [null, [], ['id of garden.pdf']]);
+});
+
+test('while a book is read nothing opens by itself: the new one is told, and only a single one can be opened from there', async (t) => {
+  const page = await openPage(t, { isBeingRead: true });
+  await page.drop([pdf('garden.pdf')]);
+  await page.finish();
+  assert.deepEqual([page.opened, page.added, page.card, page.news], [[], ['id of garden.pdf'], 'idle', [1, 'garden.pdf was added', 'id of garden.pdf']]);
+  const first = page.now.added!;
+  await page.drop(pdfs(2));
+  assert.equal(page.news?.[0], 1, 'it stays while the next ones come in');
+  await page.finish();
+  await page.finish();
+  assert.deepEqual([page.opened, page.news], [[], [2, '2 PDFs were added', null]]);
+  await page.act((imports) => imports.dismissAdded(first.id));
+  assert.equal(page.news?.[0], 2, 'the time of the message before has no say in this one');
+  await page.act((imports) => imports.dismissAdded(imports.added!.id));
+  assert.equal(page.news, null);
+});
+
+test('what counts is the moment the import ends', async (t) => {
+  const page = await openPage(t, { isBeingRead: true });
+  await page.drop([pdf('garden.pdf')]);
+  await page.listen(false);
+  await page.finish();
+  assert.deepEqual([page.opened, page.news], [['id of garden.pdf'], null]);
+  await page.drop([pdf('boat.pdf')]);
+  await page.listen(true);
+  await page.finish();
+  assert.deepEqual([page.opened.length, page.news?.[1]], [1, 'boat.pdf was added']);
+});
+
+test('a PDF opened from the file manager is shown at once, also while a book is read', async (t) => {
+  const page = await openPage(t, { isBeingRead: true });
+  const source = fromOutside('garden');
+  await page.act((imports) => imports.add([source], { opens: 'atOnce' }));
+  assert.deepEqual([page.opened, page.news], [['garden'], null]);
+});
+
+test('a PDF from the file manager is shown as soon as it is in, whatever else is added before or after it', async (t) => {
+  const page = await openPage(t);
+  const [garden, boat, kite] = ['garden', 'boat', 'kite'].map(slowFromOutside);
+  await page.act((imports) => imports.add([garden], { opens: 'atOnce' }));
+  await page.act((imports) => imports.add([boat]));
+  await page.act(garden.isIn);
+  assert.deepEqual([page.opened, page.card, page.news], [['garden'], 'boat.pdf 2/2', null], 'nobody waits for the others');
+  await page.act((imports) => imports.add([kite], { opens: 'atOnce' }));
+  await page.act(boat.isIn);
+  await page.act(kite.isIn);
+  assert.deepEqual([page.opened, page.news?.[1]], [['garden', 'kite'], '3 PDFs were added']);
+});
+
+test('two double-clicks, one after the other: only the last one is shown', async (t) => {
+  const page = await openPage(t);
+  const [garden, kite] = ['garden', 'kite'].map(slowFromOutside);
+  await page.act((imports) => imports.add([garden], { opens: 'atOnce' }));
+  await page.act((imports) => imports.add([kite], { opens: 'atOnce' }));
+  await page.act(garden.isIn);
+  assert.deepEqual(page.opened, []);
+  await page.act(kite.isIn);
+  assert.deepEqual([page.opened, page.news?.[1]], [['kite'], '2 PDFs were added']);
+});
+
+test('several files that are opened together are only told, also those that no longer fit in', async (t) => {
+  const page = await openPage(t, { isLibraryShown: false });
+  await page.act((imports) => imports.add([fromOutside('garden'), fromOutside('kite')], { opens: 'atOnce' }));
+  assert.deepEqual([page.opened, page.news?.[1]], [[], '2 PDFs were added']);
+  await page.act((imports) => imports.add([fromOutside('lamp')], { opens: 'atOnce', leftOutBefore: 3 }));
+  assert.deepEqual([page.opened, page.news?.[1]], [[], 'lamp.pdf was added']);
+});
+
+test('one that is shown while another fails is not told as well', async (t) => {
+  const page = await openPage(t, { isLibraryShown: false });
+  const kite = slowFromOutside('kite');
+  await page.act((imports) => imports.add([kite], { opens: 'atOnce' }));
+  await page.drop([text('diary.txt')]);
+  await page.act(kite.isIn);
+  assert.deepEqual([page.opened, page.news, failures(page)?.map(([name]) => name)], [['kite'], null, ['diary.txt']]);
+});
+
+test('from outside its book is shown on every screen, but not over a question or a note that is being written', async (t) => {
+  const page = await openPage(t, { isLibraryShown: false });
+  await page.act((imports) => imports.add([fromOutside('garden')], { opens: 'atOnce' }));
+  assert.deepEqual(page.opened, ['garden'], 'a book is on the screen');
+
+  const question = await renderHook((kind: 'question' | null) => useOpenDialog(kind), 'question');
+  await page.act((imports) => imports.add([fromOutside('kite')], { opens: 'atOnce' }));
+  assert.deepEqual([page.opened, page.news], [['garden'], null]);
+  await question.rerender(null);
+  assert.deepEqual(page.opened, ['garden', 'kite'], 'as soon as it has its answer');
+  await question.unmount();
+
+  await page.act(() => setOpenDraft({ isWriting: true, unsaved: () => null, finish: () => Promise.resolve(true) }));
+  await page.act((imports) => imports.add([fromOutside('lamp')], { opens: 'atOnce' }));
+  await page.act(() => setOpenDraft(null));
+  assert.deepEqual([page.opened, page.news?.[1]], [['garden', 'kite'], 'lamp.pdf was added']);
+});
+
+test('opened from another book, nothing of it is left for the library to show', async (t) => {
+  const page = await openPage(t, { isLibraryShown: false });
+  await page.act((imports) => imports.add([fromOutside('garden')], { opens: 'atOnce' }));
+  assert.deepEqual([page.opened, page.card], [['garden'], 'idle']);
+  await page.show('library');
+  assert.equal(page.card, 'idle');
+});
+
+test('one that was picked with Ctrl + O opens on every screen, unless a book is read', async (t) => {
+  const page = await openPage(t, { isLibraryShown: false });
+  const pick = (name: string) => page.act((imports) => imports.addFiles([pdf(name)], { opens: 'whenQuiet' }));
+  await pick('garden.pdf');
+  await page.finish();
+  assert.deepEqual([page.opened, page.news], [['id of garden.pdf'], null]);
+  await page.listen(true);
+  await pick('boat.pdf');
+  await page.finish();
+  assert.deepEqual([page.opened.length, page.news?.[1]], [1, 'boat.pdf was added']);
+});
+
+test('dropped on the page of a book, it is only told', async (t) => {
+  const page = await openPage(t, { isLibraryShown: false });
+  await page.drop([pdf('garden.pdf')]);
+  await page.finish();
+  assert.deepEqual([page.opened, page.news?.[1]], [[], 'garden.pdf was added']);
+});
+
+test('nobody is taken away from a question or the settings by a PDF that is ready', async (t) => {
+  const page = await openPage(t);
+  const question = await renderHook((kind: 'question' | null) => useOpenDialog(kind), 'question');
+  await page.drop([pdf('garden.pdf')]);
+  await page.finish();
+  await question.unmount();
+  assert.deepEqual([page.opened, page.news?.[1]], [[], 'garden.pdf was added']);
+  await page.settings(true);
+  await page.drop([pdf('boat.pdf')]);
+  await page.finish();
+  assert.deepEqual([page.opened, page.news?.[1]], [[], 'boat.pdf was added']);
+  await page.settings(false);
+  await page.drop([pdf('kite.pdf')]);
+  await page.finish();
+  assert.deepEqual(page.opened, ['id of kite.pdf']);
+});
+
+test('a PDF that was in the library before is told as that', async (t) => {
+  const page = await openPage(t, { isBeingRead: true });
+  const knownBook = (fileName: string) => json({ document: { id: `id of ${fileName}` }, alreadyInLibrary: true });
+  await page.drop([pdf('garden.pdf')]);
+  await page.finish(knownBook('garden.pdf'));
+  assert.deepEqual(page.news, [0, 'garden.pdf is already in your library', 'id of garden.pdf']);
+  await page.drop(pdfs(3));
+  await page.finish(knownBook('book-1.pdf'));
+  await page.finish();
+  await page.finish();
+  assert.deepEqual(page.news, [2, '2 PDFs were added. 1 was in your library already.', null]);
+  assert.equal(addedNewsText({ count: 0, known: 2, fileName: '' }), '2 PDFs are already in your library');
+});
+
+test('nobody needs a way to the book that is on the screen, nor to those a dismissed report was about', async (t) => {
+  const page = await openPage(t, { isBeingRead: true });
+  await page.drop([pdf('garden.pdf')]);
+  await page.finish();
+  await page.look('another');
+  assert.equal(page.news?.[0], 1);
+  await page.look('id of garden.pdf');
+  assert.equal(page.news, null);
+  await page.drop(pdfs(2));
+  await page.finish(NO_TEXT);
+  await page.finish();
+  await page.act((imports) => imports.dismissCard());
+  assert.equal(page.news, null);
+});
+
+test('one that fails among others is told beside those that came in', async (t) => {
+  const page = await openPage(t, { isBeingRead: true });
+  await page.drop(pdfs(2));
+  await page.finish(NO_TEXT);
+  await page.finish();
+  assert.deepEqual([page.card, page.news], ['ended', [1, 'book-2.pdf was added', 'id of book-2.pdf']]);
 });
 
 test('a dismissed card comes back when the queue ends with a failure, and the library shows it once', async (t) => {

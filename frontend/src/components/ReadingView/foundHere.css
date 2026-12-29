@@ -1,0 +1,2 @@
+/* The place that Find shows, among the underlined ones. The browser allows no frame here, only colours. */
+::highlight(found-here) { background-color: var(--accent); color: var(--on-accent); }

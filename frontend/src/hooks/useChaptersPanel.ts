@@ -34,8 +34,8 @@ const readRailOpen = (): boolean => readStored(RAIL_OPEN_STORAGE_KEY) !== '0';
 
 const writeRailOpen = (open: boolean): void => writeStored(RAIL_OPEN_STORAGE_KEY, open ? '1' : '0');
 
-/** View state of the chapters rail and sheet: which one is open, where focus came from, and what the C key does. `onShowChapters`: opened for the chapters, so words that were looked for before must not stand in their place. */
-export const useChaptersPanel = (hasToc: boolean, onShowChapters: () => void): ChaptersPanel => {
+/** View state of the chapters rail and sheet: which one is open, where focus came from, and what the C key does. `onShowChapters`: opened for the chapters, so words that were looked for before must not stand in their place; `onFind`: they are wanted again. */
+export const useChaptersPanel = (hasToc: boolean, { onShowChapters, onFind }: { onShowChapters: () => void; onFind: () => void }): ChaptersPanel => {
   const isWide = useMediaQuery(WIDE_SCREEN_QUERY);
   const isSheetModal = useMediaQuery(NARROW_SCREEN_QUERY);
   const [isRailOpen, setIsRailOpen] = useState(readRailOpen);
@@ -51,6 +51,7 @@ export const useChaptersPanel = (hasToc: boolean, onShowChapters: () => void): C
   const railShown = isWide && (hasToc ? isRailOpen : isBareRailOpen);
   const requestFocus = (target: PanelFocusRequest['target']) => {
     if (target === 'chapter') onShowChapters();
+    else onFind();
     setFocusRequest(({ count }) => ({ count: count + 1, target }));
   };
 
@@ -62,7 +63,8 @@ export const useChaptersPanel = (hasToc: boolean, onShowChapters: () => void): C
   const returnFocus = useCallback(() => {
     const opener = openerRef.current;
     openerRef.current = null;
-    if (opener?.isConnected) opener.focus();
+    // A button in the strip sticks to the top: without this Chrome scrolls the page to where the strip began.
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
     else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   }, []);
 

@@ -20,7 +20,9 @@ use crate::ids::{BlockId, DocumentId, ExportId, ImageId, SentenceId};
 use crate::paging::{ListOptions, Page};
 use crate::pdf::PdfContent;
 use crate::pending_figures::PendingFigures;
+use crate::reading_length::BookLength;
 use crate::speech::{Audio, AudioKey, SpeechRequest, Voice, VoiceSampleKey};
+use crate::spoken::CorrectionChoices;
 
 /// Names a PDF by its content, so the same file renamed is the same document (spec: the SHA-256 of the bytes).
 pub trait ContentHasher: Send + Sync {
@@ -147,7 +149,11 @@ pub trait DocumentReader: Send + Sync {
     }
     /// Newest `last_opened_at` first. A document whose bookkeeping can't be read costs only itself: this and the other lists leave it out, and
     /// every other call for it fails.
-    fn list_recent(&self, options: ListOptions) -> AppResult<Page<DocumentSummary>>;
+    fn list_recent(&self, options: ListOptions) -> AppResult<Page<DocumentSummary>> {
+        self.list_named(options, &|_, _| true)
+    }
+    /// The same with only the documents that `is_meant` by their shown title and their file name.
+    fn list_named(&self, options: ListOptions, is_meant: &dyn Fn(&str, &str) -> bool) -> AppResult<Page<DocumentSummary>>;
     /// The documents that the lists leave out because their bookkeeping can't be read. Readers that keep none have none.
     fn list_damaged(&self) -> AppResult<Vec<DamagedBook>> {
         Ok(Vec::new())
@@ -182,6 +188,9 @@ pub trait DocumentWriter: Send + Sync {
     /// Gives figure blocks of a saved document their images, whose files are stored already, and replaces what is still
     /// to be drawn. Changes nothing when the document is gone or no longer the one saved with `cleaner_version`.
     fn add_images(&self, id: &DocumentId, cleaner_version: u32, images: &[(BlockId, FigureImage)], pending: Option<&PendingFigures>) -> AppResult<()>;
+    /// Keeps the numbers of a saved document that has none yet: `save` and `replace` keep them themselves. Changes nothing when they aren't
+    /// those of the text that is saved by now.
+    fn save_length(&self, id: &DocumentId, length: &BookLength) -> AppResult<()>;
     /// Gives the book a name of its own, or takes it away with `None`.
     fn set_custom_title(&self, id: &DocumentId, title: Option<&str>) -> AppResult<()>;
     /// Changes the bookkeeping in one step: nothing else is written between what `change` sees and what it leaves. When `change`
@@ -209,6 +218,14 @@ pub trait WaitingPlaces: Send + Sync {
     fn update(&self, change: &mut dyn FnMut(&mut Vec<BackupBook>)) -> AppResult<()>;
     /// Deletes the whole list, and what is left of a damaged one. Returns how many books were in it.
     fn forget_all(&self) -> AppResult<usize>;
+}
+
+/// What the person chose in the list of corrections that comes with the app. Asked for every sentence, so it answers from memory.
+pub trait CorrectionStore: Send + Sync {
+    /// All corrections are on as long as nothing was chosen, and when the choices can't be read.
+    fn choices(&self) -> CorrectionChoices;
+    /// Changes and saves them in one step, and returns them as they are then.
+    fn update(&self, change: &mut dyn FnMut(&mut CorrectionChoices)) -> AppResult<CorrectionChoices>;
 }
 
 /// Turns encoded clips (as cached) back into PCM, so an export can reuse them.

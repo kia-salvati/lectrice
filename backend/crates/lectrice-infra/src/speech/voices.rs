@@ -47,6 +47,7 @@ const ENGLISH_VOICES: [KokoroVoice; 28] = [
     voice("bm_lewis", "Lewis", EnGb, Male),
 ];
 
+#[cfg(any(feature = "kokoro", test))]
 pub(super) fn speaker_id(id: &VoiceId) -> Option<i32> {
     let index = ENGLISH_VOICES.iter().position(|voice| voice.key == id.as_str())?;
     i32::try_from(index).ok()

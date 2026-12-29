@@ -2,6 +2,7 @@ import type { AudioExport } from '../types/api';
 import { ExportToast } from './components/ExportToast/ExportToast';
 import type { ExportSaves } from './hooks/useExportSaves';
 import { exportSeconds, formatDuration } from './utils/format';
+import { unreadText, pauseReasonText } from '../utils/exportStatus';
 import type { ToastPlacement } from '../utils/toastPlacement';
 
 interface DesktopExportToastProps {
@@ -16,8 +17,8 @@ interface DesktopExportToastProps {
 export const DesktopExportToast = ({ job, saves, placement, onDismiss, onOpenBook }: DesktopExportToastProps) => {
   const base = { bookTitle: job.title, placement, onDismiss };
   if (job.status !== 'done') {
-    const reasonText = job.pausedBy === 'storageFull' ? `${job.title}: the disk is full.` : `${job.title}: the export couldn't continue.`;
-    return <ExportToast kind="stopped" reasonText={reasonText} onOpenBook={onOpenBook} {...base} />;
+    const reason = job.pausedBy === 'storageFull' ? 'The disk is full.' : pauseReasonText(job) ?? "It couldn't continue.";
+    return <ExportToast kind="stopped" reasonText={reason} onOpenBook={onOpenBook} {...base} />;
   }
   const seconds = exportSeconds(job);
   const durationText = seconds === null ? '' : formatDuration(seconds);
@@ -36,7 +37,7 @@ export const DesktopExportToast = ({ job, saves, placement, onDismiss, onOpenBoo
     case 'idle': {
       const savedPath = saves.savedPathOf(job);
       if (savedPath !== null) return <ExportToast kind="saved" durationText={durationText} path={savedPath} onReveal={onReveal} {...base} />;
-      return <ExportToast kind="ready" durationText={durationText} onSaveAs={onSaveAs} onReveal={onReveal} {...base} />;
+      return <ExportToast kind="ready" durationText={durationText} unreadText={unreadText(job)} onSaveAs={onSaveAs} onReveal={onReveal} {...base} />;
     }
   }
 };

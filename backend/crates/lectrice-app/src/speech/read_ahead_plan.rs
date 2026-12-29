@@ -1,13 +1,12 @@
 //! The read-ahead planner (spec §4): which sentences to make next, in playback order. Pure, no I/O.
 
-use lectrice_domain::{Block, Document, ReadAloud, Sentence, SentenceId};
+/// The plan is about the clips in the cache, so the pauses don't count.
+pub(crate) use lectrice_domain::pauses::CLIP_CHARS_PER_SECOND as CHARS_PER_SECOND;
+use lectrice_domain::{Document, ReadAloud, ReadingLength, Sentence, SentenceId, pauses_in};
 
 use crate::units::{MILLIS_PER_SECOND, SECONDS_PER_MINUTE};
 
-/// Speaking rate at 1x (spec §4, measured): text length → estimated audio length.
-pub(crate) const CHARS_PER_SECOND: f64 = 18.0;
-
-/// Estimated 1x audio of `chars` spoken characters, in whole milliseconds.
+/// Estimated 1x audio of the cached clips for `chars` spoken characters, in whole milliseconds.
 pub(crate) fn chars_to_ms(chars: u64) -> u64 {
     (chars as f64 / CHARS_PER_SECOND * MILLIS_PER_SECOND).round() as u64
 }
@@ -42,7 +41,7 @@ impl ReadAheadPlan<'_> {
 /// A `from` that isn't playable in this order (e.g. code text with `read_aloud` off) starts at the first
 /// playable sentence of its block or a later one, which is what the player plays next. An unknown id plans nothing.
 pub fn plan_read_ahead(input: ReadAheadInput<'_>) -> ReadAheadPlan<'_> {
-    let order = playable_in_order(input.document, input.read_aloud);
+    let order: Vec<_> = input.document.read_in_order(input.read_aloud).collect();
     let budget_seconds = f64::from(input.minutes) * SECONDS_PER_MINUTE * f64::from(input.rate);
     let mut plan = ReadAheadPlan { sentences: Vec::new(), estimated_seconds: 0.0 };
     let Some(start) = start_position(input.document, &order, input.from) else {
@@ -52,35 +51,34 @@ pub fn plan_read_ahead(input: ReadAheadInput<'_>) -> ReadAheadPlan<'_> {
         if plan.estimated_seconds >= budget_seconds {
             break;
         }
-        let text = sentence.spoken_text();
-        if text.trim().is_empty() {
+        if sentence.is_silent() {
             continue;
         }
-        plan.estimated_seconds += estimated_seconds(text);
+        plan.estimated_seconds += estimated_seconds(sentence.spoken_text());
         plan.sentences.push(sentence);
     }
     plan
 }
 
-/// Estimated 1x audio of the sentences right after `from` in playback order that are ready, up to the first one that
-/// isn't (sentences with nothing to say are always ready).
-pub(crate) fn ready_ahead_seconds(document: &Document, from: SentenceId, read_aloud: ReadAloud, mut is_cached: impl FnMut(SentenceId) -> bool) -> f64 {
-    let order = playable_in_order(document, read_aloud);
+/// How long the sentences right after `from` in playback order are that are ready, up to the first one that isn't
+/// (sentences with nothing to say are always ready).
+pub(crate) fn ready_ahead(document: &Document, from: SentenceId, read_aloud: ReadAloud, mut is_cached: impl FnMut(&Sentence) -> bool) -> ReadingLength {
+    let order: Vec<_> = document.read_in_order(read_aloud).collect();
+    let mut ready = ReadingLength::default();
     let Some(start) = start_position(document, &order, from) else {
-        return 0.0;
+        return ready;
     };
-    let mut seconds = 0.0;
-    for &(_, sentence) in &order[start..] {
-        let text = sentence.spoken_text();
-        if text.trim().is_empty() {
+    let ahead = &order[start..];
+    for (&(_, sentence), pause) in ahead.iter().zip(pauses_in(&document.blocks, ahead)) {
+        if sentence.is_silent() {
             continue;
         }
-        if !is_cached(sentence.id) {
+        if !is_cached(sentence) {
             break;
         }
-        seconds += estimated_seconds(text);
+        ready.count(sentence, pause);
     }
-    seconds
+    ready
 }
 
 fn estimated_seconds(text: &str) -> f64 {
@@ -89,21 +87,7 @@ fn estimated_seconds(text: &str) -> f64 {
 
 /// The ids of what playback reads, in order: the one source for a player's playlist, the read-ahead and exports.
 pub fn playback_order(document: &Document, read_aloud: ReadAloud) -> Vec<SentenceId> {
-    playable_in_order(document, read_aloud).into_iter().map(|(_, sentence)| sentence.id).collect()
-}
-
-/// What playback reads, in order, with each sentence's block index. Mirrors the frontend's
-/// `buildPlaybackOrder` (`frontend/src/utils/playbackOrder.ts`): a skipped block (code, table, caption)
-/// plays its cue unless `read_aloud` includes it (captions and footnotes have none), and then its own sentences.
-pub(crate) fn playable_in_order(document: &Document, read_aloud: ReadAloud) -> Vec<(usize, &Sentence)> {
-    document.blocks.iter().enumerate().flat_map(|(index, block)| playable_sentences(block, read_aloud).map(move |sentence| (index, sentence))).collect()
-}
-
-fn playable_sentences(block: &Block, read_aloud: ReadAloud) -> Box<dyn Iterator<Item = &Sentence> + '_> {
-    if read_aloud.includes(block) {
-        return Box::new(block.sentences.iter());
-    }
-    Box::new(block.cue.iter())
+    document.read_in_order(read_aloud).map(|(_, sentence)| sentence.id).collect()
 }
 
 fn start_position(document: &Document, order: &[(usize, &Sentence)], from: SentenceId) -> Option<usize> {
@@ -117,7 +101,7 @@ fn start_position(document: &Document, order: &[(usize, &Sentence)], from: Sente
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lectrice_domain::{BlockKind, DocumentId};
+    use lectrice_domain::{Block, BlockKind, DocumentId};
 
     const TEXT_ONLY: ReadAloud = ReadAloud { skipped_blocks: false, footnotes: false };
     const WITH_CODE: ReadAloud = ReadAloud { skipped_blocks: true, footnotes: false };
@@ -240,10 +224,10 @@ mod tests {
         let document = uniform_document(10, 2);
         let cached = [1, 2, 3, 5];
 
-        let seconds = ready_ahead_seconds(&document, SentenceId(0), TEXT_ONLY, |id| cached.contains(&id.0));
+        let ready = ready_ahead(&document, SentenceId(0), TEXT_ONLY, |sentence| cached.contains(&sentence.id.0));
 
-        assert!((seconds - 6.0).abs() < 1e-9);
-        assert!(ready_ahead_seconds(&document, SentenceId(3), TEXT_ONLY, |id| cached.contains(&id.0)).abs() < 1e-9);
+        assert_eq!((ready.chars, ready.paragraph_breaks), (3 * 2 * CHARS_PER_SECOND as u64, 3));
+        assert_eq!(ready_ahead(&document, SentenceId(3), TEXT_ONLY, |sentence| cached.contains(&sentence.id.0)), ReadingLength::default());
     }
 
     #[test]

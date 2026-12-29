@@ -1,5 +1,6 @@
 import type { ApiErrorName } from './errors';
 import type { DocumentSummary, ReadAloud } from './document';
+import type { PauseStyle } from '../utils/timeLeft';
 import type { Voice } from './voice';
 
 export interface ListResponse<T> { items: T[]; total: number; limit: number; offset: number; }
@@ -41,6 +42,8 @@ export interface AudioExport {
   error: ApiErrorName | null;
   sentencesDone: number;
   sentencesTotal: number;
+  /** Of the finished parts: the voice couldn't read them. Missing from servers and records older than core 0.6. */
+  sentencesLeftOut?: number;
   partsDone: number;
   partsTotal: number;
   estimatedSecondsLeft: number | null;
@@ -63,7 +66,8 @@ export type PageImageSize = 'fit' | 'zoom';
 
 export type ExportFormat = 'mp3' | 'm4b';
 
-export interface StartExportRequest { voiceId: string; format: ExportFormat; readAloud: ReadAloud; }
+/** An unfinished export of the same file goes on with the pauses it was started with. */
+export interface StartExportRequest { voiceId: string; format: ExportFormat; readAloud: ReadAloud; pauses: PauseStyle; }
 
 /** One place where the words stand: the sentence they start in, its PDF page, and the text around them. */
 export interface FoundPlace { sentenceId: number; pageIndex: number; before: string; match: string; after: string; }

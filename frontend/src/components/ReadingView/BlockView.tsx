@@ -54,7 +54,10 @@ export const BlockView = memo(({ documentId, block, blockIndex, figureCaption, i
 
   const saved = parseMarks(bookmarks);
   const blockRef = useRef<HTMLDivElement>(null);
-  usePlacedSigns(blockRef, saved.size > 0 || isActive);
+  const hasSigns = saved.size > 0 || isActive;
+  usePlacedSigns(blockRef, hasSigns);
+  const blockClass = hasSigns ? `${styles.block} ${styles.withSigns}` : styles.block;
+  const blockProps = { ref: blockRef, className: blockClass, 'data-block-index': blockIndex, 'data-read-now': isActive || undefined };
   // After the text and not in it: an element between two words changes how far apart they stand.
   const signs = signsOf(block, saved, activeSentenceId).map((sign) => <BookmarkSign key={sign.sentenceId} {...sign} />);
 
@@ -70,7 +73,7 @@ export const BlockView = memo(({ documentId, block, blockIndex, figureCaption, i
     const firstSentence = block.sentences[0];
     const hasMarker = block.kind === 'caption' ? firstSentence !== undefined && markers.beforeSentence.has(firstSentence.id) : markers.beforeBlock.has(block.id);
     return (
-      <div ref={blockRef} className={block.kind === 'caption' ? `${styles.block} ${styles.captionBlock}` : styles.block} data-block-index={blockIndex}>
+      <div {...blockProps} className={block.kind === 'caption' ? `${blockClass} ${styles.captionBlock}` : blockClass}>
         <SkippedBlockView block={block} blockIndex={blockIndex} state={blockState(isActive, isRead, isPreparing)} activeSentenceId={activeSentenceId} isPreparing={isPreparing} readSkipped={readAloud.skippedBlocks} marker={hasMarker ? markerFor(block.pageIndex) : null} />
         {signs}
       </div>
@@ -87,9 +90,9 @@ export const BlockView = memo(({ documentId, block, blockIndex, figureCaption, i
 
   if (block.kind === 'heading') {
     const Heading = HEADING_TAG[block.level];
-    return <div ref={blockRef} className={styles.block} data-block-index={blockIndex}><Heading className={HEADING_CLASS[block.level]}>{sentences}</Heading>{signs}</div>;
+    return <div {...blockProps}><Heading className={HEADING_CLASS[block.level]}>{sentences}</Heading>{signs}</div>;
   }
   const firstSentence = block.sentences[0];
   const isNumbered = block.kind === 'listItem' && firstSentence !== undefined && hasOwnMarker(firstSentence.text);
-  return <div ref={blockRef} className={styles.block} data-block-index={blockIndex}><p className={isNumbered ? styles.numberedItem : PARAGRAPH_CLASS[block.kind]} role={block.kind === 'footnote' ? 'note' : undefined}>{sentences}</p>{signs}</div>;
+  return <div {...blockProps}><p className={isNumbered ? styles.numberedItem : PARAGRAPH_CLASS[block.kind]} role={block.kind === 'footnote' ? 'note' : undefined}>{sentences}</p>{signs}</div>;
 });

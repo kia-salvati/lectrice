@@ -13,8 +13,8 @@ use lectrice_domain::cleaning::RuleBasedCleaner;
 use lectrice_domain::{AppError, AppResult, AudioExporter, ErrorName, MemoryProbe, PdfPageSource, SpeechEngine, VoiceId};
 use lectrice_infra::pdf::worker::{PROGRAM_NAME, WorkerBudget, WorkerProgram};
 use lectrice_infra::{
-    CachedLibrary, FfmpegExporter, FsAudioCache, FsDocumentRepository, FsExportRecordStore, FsVoiceSampleCache, FsWaitingPlaces, IsolatedPdfReader,
-    KokoroSettings, KokoroSpeechEngine, KokoroVariant, PdfLimits, PdfReader, PdfiumTextSource, SentencexSplitter, Sha256ContentHasher, SonicTimeStretch,
+    CachedLibrary, FfmpegExporter, FsAudioCache, FsCorrectionStore, FsDocumentRepository, FsExportRecordStore, FsVoiceSampleCache, FsWaitingPlaces,
+    IsolatedPdfReader, KokoroSettings, KokoroVariant, PdfLimits, PdfReader, PdfiumTextSource, SentencexSplitter, Sha256ContentHasher, SonicTimeStretch,
     SystemClock, WavDecoder, WavEncoder,
 };
 use tracing::{info, warn};
@@ -50,6 +50,7 @@ pub fn build_state(config: &Config) -> AppResult<AppState> {
         writer: library,
         openings: Arc::default(),
         waiting_places: Arc::new(FsWaitingPlaces::new(&config.storage.data_dir)),
+        corrections: Arc::new(FsCorrectionStore::new(&config.storage.data_dir)),
         clock: Arc::new(SystemClock),
         speech_engine,
         speech_engine_load_ms,
@@ -151,16 +152,23 @@ fn create_private(dir: &Path) -> std::io::Result<()> {
 /// The speech engine factory: `speech.engine` picks the adapter.
 pub fn build_speech_engine(config: &SpeechConfig) -> AppResult<Arc<dyn SpeechEngine>> {
     match config.engine {
-        SpeechEngineKind::Kokoro => {
-            let settings = KokoroSettings {
-                model_dir: config.model_dir.clone(),
-                variant: KokoroVariant::Fp32,
-                num_threads: config.num_threads,
-                provider: config.provider.clone(),
-            };
-            Ok(Arc::new(KokoroSpeechEngine::load(&settings)?))
-        }
+        SpeechEngineKind::Kokoro => load_kokoro(&KokoroSettings {
+            model_dir: config.model_dir.clone(),
+            variant: KokoroVariant::Fp32,
+            num_threads: config.num_threads,
+            provider: config.provider.clone(),
+        }),
     }
+}
+
+#[cfg(feature = "kokoro")]
+fn load_kokoro(settings: &KokoroSettings) -> AppResult<Arc<dyn SpeechEngine>> {
+    Ok(Arc::new(lectrice_infra::KokoroSpeechEngine::load(settings)?))
+}
+
+#[cfg(not(feature = "kokoro"))]
+fn load_kokoro(_settings: &KokoroSettings) -> AppResult<Arc<dyn SpeechEngine>> {
+    Err(AppError::new(ErrorName::SpeechEngineUnavailable).with_detail("this build has no speech library"))
 }
 
 /// The engine and how long it took to load.

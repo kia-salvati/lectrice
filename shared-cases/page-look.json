@@ -1,0 +1,69 @@
+{
+  "about": "How the page of a book looks: the values that computer and phone share. The ids are what a backup and both apps store; the order is the one in which they are offered, the usual one first. `computer` and `phone`: where the two differ. Lines: the height of a line of text, in letter sizes; other text (titles, notes, footnotes) has its own height times value / usual value. Spacing: what is added between letters and between words, in letter sizes. Width: on the computer the longest line in letter sizes, on the phone the margin on each side and the longest line in dp. Letters: `font` null is the app's own serif; `size` and `lineHeight` are factors for the font that is wide by nature. Text sizes: px on the computer, sp on the phone. Quiet others and the phone's screen that stays on are off at first.",
+  "letters": [
+    { "id": "usual", "font": null, "size": 1, "lineHeight": 1 },
+    { "id": "clear", "font": "Atkinson Hyperlegible", "size": 1, "lineHeight": 1 },
+    { "id": "dyslexic", "font": "OpenDyslexic", "size": 0.88, "lineHeight": 1.15 }
+  ],
+  "lines": [
+    { "id": "usual", "computer": 1.7, "phone": 1.68 },
+    { "id": "wide", "computer": 1.95, "phone": 1.95 },
+    { "id": "wider", "computer": 2.2, "phone": 2.2 }
+  ],
+  "spacing": [
+    { "id": "usual", "letters": 0, "words": 0 },
+    { "id": "wide", "letters": 0.03, "words": 0.1 },
+    { "id": "wider", "letters": 0.06, "words": 0.2 }
+  ],
+  "width": [
+    { "id": "usual", "computer": { "text": 32 }, "phone": { "margin": 16, "longestText": 640 } },
+    { "id": "narrow", "computer": { "text": 26 }, "phone": { "margin": 28, "longestText": 520 } },
+    { "id": "wide", "computer": { "text": 40 }, "phone": { "margin": 8, "longestText": 800 } }
+  ],
+  "textSizes": {
+    "usual": 19,
+    "sizes": [
+      { "size": 15, "percent": 79 }, { "size": 17, "percent": 89 }, { "size": 19, "percent": 100 }, { "size": 22, "percent": 116 },
+      { "size": 26, "percent": 137 }, { "size": 32, "percent": 168 }, { "size": 38, "percent": 200 }
+    ]
+  },
+  "readyPages": [
+    { "id": "usual", "letters": "usual", "lines": "usual", "spacing": "usual", "width": "usual" },
+    { "id": "airy", "letters": "usual", "lines": "wide", "spacing": "wide", "width": "narrow" },
+    { "id": "clearLetters", "letters": "clear", "lines": "wide", "spacing": "usual", "width": "usual" }
+  ],
+  "readyPageCases": [
+    { "name": "size, paper and quiet don't count", "letters": "usual", "lines": "wide", "spacing": "wide", "width": "narrow", "is": "airy" },
+    { "name": "one single change: none of them", "letters": "usual", "lines": "wide", "spacing": "wider", "width": "narrow", "is": null },
+    { "name": "letters alone are no ready page", "letters": "clear", "lines": "usual", "spacing": "usual", "width": "usual", "is": null }
+  ],
+  "papers": {
+    "aboutThem": "`theme`: what a backup says beside the paper, for a version that knows only system, light, dark and black. `storedTheme`: what the computer keeps for its own older version, which has no black. `least`: the least contrast of each pair in `pairs`. System shows light or dark, as the system says.",
+    "pairs": [
+      ["text", "background"], ["text", "second"], ["muted", "background"], ["muted", "second"], ["accent", "background"], ["accent", "second"],
+      ["quiet", "background"], ["quiet", "second"], ["sentenceText", "sentence"]
+    ],
+    "contrastCases": [
+      { "a": "#000000", "b": "#ffffff", "is": 21 },
+      { "a": "#686f78", "b": "#f3f3ef", "is": 4.57 },
+      { "a": "#82878f", "b": "#1c1f24", "is": 4.57 },
+      { "a": "#003c8f", "b": "#ffffff", "is": 10.28 }
+    ],
+    "values": [
+      { "id": "system", "theme": "system", "storedTheme": "system", "colours": null },
+      { "id": "light", "theme": "light", "storedTheme": "light", "least": 4.5, "colours": { "background": "#ffffff", "second": "#f3f3ef", "text": "#1c1f24", "muted": "#5b636d", "accent": "#1d5fae", "sentence": "#ffe58f", "sentenceText": "#1c1f24", "quiet": "#686f78" } },
+      { "id": "cream", "theme": "light", "storedTheme": "light", "least": 4.5, "colours": { "background": "#f8f1e1", "second": "#efe6d2", "text": "#2b2620", "muted": "#5f5748", "accent": "#1b5798", "sentence": "#ffe08a", "sentenceText": "#2b2620", "quiet": "#6d6452" } },
+      { "id": "dark", "theme": "dark", "storedTheme": "dark", "least": 4.5, "colours": { "background": "#121417", "second": "#1c1f24", "text": "#e8e6e1", "muted": "#a8adb5", "accent": "#8ab8ff", "sentence": "#4d4214", "sentenceText": "#fff6d8", "quiet": "#82878f" } },
+      { "id": "black", "theme": "black", "storedTheme": "dark", "least": 4.5, "colours": { "background": "#000000", "second": "#121212", "text": "#e6e3dd", "muted": "#a3a3a3", "accent": "#8ab8ff", "sentence": "#3d3410", "sentenceText": "#fff3cc", "quiet": "#82878f" } },
+      { "id": "strong", "theme": "light", "storedTheme": "light", "least": 7, "colours": { "background": "#ffffff", "second": "#ffffff", "text": "#000000", "muted": "#333333", "accent": "#003c8f", "sentence": "#ffe600", "sentenceText": "#000000", "quiet": "#444444" } },
+      { "id": "strongDark", "theme": "dark", "storedTheme": "dark", "least": 7, "colours": { "background": "#000000", "second": "#000000", "text": "#ffffff", "muted": "#d9d9d9", "accent": "#9cc8ff", "sentence": "#3a3400", "sentenceText": "#ffffff", "quiet": "#b8b8b8" } }
+    ]
+  },
+  "backupCases": [
+    { "name": "the paper counts, not the theme", "theme": "light", "page": { "paper": "cream" }, "paper": "cream" },
+    { "name": "an older version's file has only the theme", "theme": "black", "paper": "black" },
+    { "name": "a paper that isn't known here: the theme is the nearest", "theme": "dark", "page": { "paper": "night" }, "paper": "dark" },
+    { "name": "neither is known: the setting stays", "theme": "pink", "page": { "paper": 7 }, "paper": null },
+    { "name": "nothing about it: the setting stays", "paper": null }
+  ]
+}

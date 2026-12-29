@@ -5,8 +5,8 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use lectrice_domain::{
-    BackupApp, BackupDevice, BackupSettings, Bookmark, Cancellation, Document, DocumentId, DocumentMeta, DocumentWriter, ErrorName, MAX_BOOKMARKS, SentenceId,
-    WaitingPlaces,
+    BackupApp, BackupCorrections, BackupDevice, BackupSettings, Bookmark, Cancellation, CorrectionStore, Document, DocumentId, DocumentMeta, DocumentWriter,
+    ErrorName, MAX_BOOKMARKS, SentenceId, WaitingPlaces,
 };
 use serde_json::{Value, json};
 
@@ -33,7 +33,7 @@ fn made(library: &Library) -> MadeBackup {
 }
 
 fn made_after(library: &Library, previous: Option<Vec<u8>>) -> MadeBackup {
-    let service = MakeBackup::new(library.reader(), library.waiting.clone(), library.openings(), library.clock());
+    let service = MakeBackup::new(library.reader(), library.waiting.clone(), library.corrections.clone(), library.openings(), library.clock());
     let app = BackupApp { kind: BackupDevice::Android, version: "0.2.0".into() };
     service.run(&ctx(), MakeBackupArgs { app, settings: settings(), previous }).unwrap()
 }
@@ -43,6 +43,7 @@ fn service(library: &Library) -> RestoreBackup {
         reader: library.reader(),
         writer: library.writer(),
         waiting: library.waiting.clone(),
+        corrections: library.corrections.clone(),
         openings: library.openings(),
         jobs: library.jobs(),
         clock: library.clock(),
@@ -50,7 +51,33 @@ fn service(library: &Library) -> RestoreBackup {
 }
 
 fn restore(library: &Library, bytes: &[u8]) -> lectrice_domain::AppResult<RestoreReport> {
-    service(library).run(&ctx(), RestoreBackupArgs { bytes: bytes.to_vec(), with_settings: true, open_book: None })
+    service(library).run(&ctx(), RestoreBackupArgs { bytes: bytes.to_vec(), with_settings: true, open_books: Vec::new() })
+}
+
+/// The core keeps the choices, so whatever a shell hands in, the backup has those of the core.
+#[test]
+fn the_choice_of_corrections_travels_with_the_settings() {
+    let (old, new) = (library(), library());
+    old.corrections.update(&mut |choices| ["money", "of-tomorrow"].iter().for_each(|id| choices.switch(id, false))).unwrap();
+    new.corrections.update(&mut |choices| choices.switch("rulers", false)).unwrap();
+    let bytes = make(&old);
+    let off = |library: &Library| library.corrections.choices().for_backup().off;
+
+    let without_settings = RestoreBackupArgs { bytes: bytes.clone(), with_settings: false, open_books: Vec::new() };
+    assert_eq!(service(&new).run(&ctx(), without_settings).unwrap().settings, None);
+    assert_eq!(off(&new), ["rulers"], "nobody asked for the settings");
+
+    let report = restore(&new, &bytes).unwrap();
+    assert_eq!(report.settings.unwrap().corrections.unwrap().off, ["money", "of-tomorrow"]);
+    assert_eq!(off(&new), ["money", "of-tomorrow"]);
+
+    // One of an older version doesn't say.
+    let mut older: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    older["settings"].as_object_mut().unwrap().remove("corrections").unwrap();
+    restore(&new, &serde_json::to_vec(&older).unwrap()).unwrap();
+    assert_eq!(off(&new), ["money", "of-tomorrow"]);
+    restore(&new, &make(&library())).unwrap();
+    assert!(off(&new).is_empty(), "all were on there");
 }
 
 /// A library whose clock is late, so that no time of the tests is in its future.
@@ -108,7 +135,8 @@ fn a_backup_brings_a_book_back_to_its_place_and_twice_is_the_same() {
     assert_eq!(meta(&desktop, &id).last_sentence_id, None, "looking changes nothing");
 
     let report = restore(&desktop, &bytes).unwrap();
-    assert_eq!((report.books_updated, report.books_unchanged, report.settings.clone()), (1, 0, Some(settings())));
+    let settings = BackupSettings { corrections: Some(BackupCorrections::default()), ..settings() };
+    assert_eq!((report.books_updated, report.books_unchanged, report.settings.clone()), (1, 0, Some(settings)));
     assert_eq!(brought(&meta(&desktop, &id)), brought(&meta(&phone, &id)));
 
     let before = meta(&desktop, &id);
@@ -122,7 +150,7 @@ fn the_file_can_be_read_and_holds_no_text_of_the_book() {
     let (phone, id) = used_library();
     let file: Value = serde_json::from_slice(&make(&phone)).unwrap();
     assert_eq!((&file["format"], &file["version"], &file["app"]), (&json!("lectrice-backup"), &json!(1), &json!({ "kind": "android", "version": "0.2.0" })));
-    assert_eq!(file["settings"], json!({ "voiceId": "af_heart", "speedPercent": 110, "readFootnotes": true }));
+    assert_eq!(file["settings"], json!({ "voiceId": "af_heart", "speedPercent": 110, "readFootnotes": true, "corrections": { "off": [] } }));
     let book = &file["books"][0];
     assert_eq!((&book["id"], &book["title"], &book["customTitle"]), (&json!(id), &json!("Shore Birds"), &json!(true)));
     assert_eq!((&book["place"]["sentenceId"], &book["place"]["pageIndex"], &book["place"]["cleanerVersion"]), (&json!(3), &json!(2), &json!(1)));
@@ -176,18 +204,21 @@ fn what_an_import_left_waiting_goes_at_the_next_start() {
     assert!(library.waiting.all().unwrap().iter().all(|book| book.id != id));
 }
 
+/// One can be heard while another is on the screen.
 #[test]
-fn the_open_book_keeps_its_place_and_gets_the_rest() {
+fn an_open_book_keeps_its_place_and_gets_the_rest() {
     let (phone, id) = used_library();
-    let desktop = library();
-    desktop.add_book();
-    let args = RestoreBackupArgs { bytes: make(&phone), with_settings: false, open_book: Some(id.clone()) };
+    for (open_books, place) in [(vec![id_for(9), id.clone()], None), (vec![id.clone()], None), (vec![id_for(9)], Some(SentenceId(3)))] {
+        let desktop = library();
+        desktop.add_book();
+        let args = RestoreBackupArgs { bytes: make(&phone), with_settings: false, open_books };
 
-    let report = service(&desktop).run(&ctx(), args).unwrap();
+        let report = service(&desktop).run(&ctx(), args).unwrap();
 
-    assert!(report.open_book_kept_place && report.settings.is_none());
-    let meta = meta(&desktop, &id);
-    assert_eq!((meta.last_sentence_id, meta.bookmarks.len(), meta.custom_title.as_deref()), (None, 2, Some("Shore Birds")));
+        assert_eq!((report.open_book_kept_place, report.settings), (place.is_none(), None));
+        let meta = meta(&desktop, &id);
+        assert_eq!((meta.last_sentence_id, meta.bookmarks.len(), meta.custom_title.as_deref()), (place, 2, Some("Shore Birds")));
+    }
 }
 
 #[test]
@@ -477,7 +508,7 @@ fn thousands_of_damaged_files_do_no_harm() {
         desktop.waiting.update(&mut Vec::clear).unwrap();
         change(&desktop, &id, |meta| *meta = clean.clone());
 
-        match restoring.run(&ctx(), RestoreBackupArgs { bytes: bytes.clone(), with_settings: true, open_book: None }) {
+        match restoring.run(&ctx(), RestoreBackupArgs { bytes: bytes.clone(), with_settings: true, open_books: Vec::new() }) {
             Ok(report) => {
                 taken += 1;
                 let settings = report.settings.unwrap();
@@ -671,6 +702,42 @@ fn the_filled_room_of_waiting_places_fits_into_a_backup() {
 
     assert_eq!(backup.waiting_left_out, 0);
     assert!(backup.bytes.len() <= MAX_BACKUP_BYTES, "{} bytes", backup.bytes.len());
+}
+
+/// Restoring can bring many ids of corrections, which are kept for the next device.
+#[test]
+fn a_full_backup_can_be_read_again_also_with_the_longest_settings() {
+    let library = library();
+    library.corrections.update(&mut |choices| choices.restore(&BackupCorrections { off: (0..1_000).map(|id| format!("{id:x>128}")).collect() })).unwrap();
+    let title = "\u{1f56f}".repeat(120);
+    let book = |n: u32| json!({ "id": format!("{n:064x}"), "title": title, "customTitle": true, "lastOpenedAt": "1970-01-01T00:00:01Z", "bookmarks": [] });
+    let mark = json!({ "sentenceId": 1, "pageIndex": 1, "textHash": "00000001", "cleanerVersion": 1, "createdAt": "1970-01-01T00:00:01Z", "note": "\u{1f56f}".repeat(100), "notedAt": "1970-01-01T00:00:01Z" });
+    library
+        .waiting
+        .update(&mut |waiting| {
+            let with_mark = (0..20).map(|line| {
+                let mut mark = mark.clone();
+                mark["sentenceId"] = json!(line);
+                mark
+            });
+            let marks: Vec<Value> = with_mark.collect();
+            *waiting = (0..5_000)
+                .map(|n| {
+                    let mut book = book(n);
+                    if n < 1_000 {
+                        book["bookmarks"] = json!(marks);
+                    }
+                    serde_json::from_value(book).unwrap()
+                })
+                .collect();
+        })
+        .unwrap();
+
+    let backup = made(&library);
+
+    assert!(backup.bytes.len() <= MAX_BACKUP_BYTES && backup.bytes.len() > MAX_BACKUP_BYTES - 2_000, "{}", backup.bytes.len());
+    let report = restore(&self::library(), &backup.bytes).unwrap();
+    assert_eq!((report.settings.unwrap().corrections.unwrap().off.len(), report.books_waiting), (1_000, 5_000 - backup.waiting_left_out));
 }
 
 #[test]

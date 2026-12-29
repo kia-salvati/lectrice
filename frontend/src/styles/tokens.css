@@ -1,32 +1,72 @@
-:root {
+:root, [data-theme="light"] {
   --bg: #ffffff; --bg2: #f3f3ef; --fg: #1c1f24; --fg2: #5b636d; --line: #d3d3cd;
   --control-line: #8a8a84;   /* the edge of a field, menu or switch: 3:1 on the page */
   --accent: #1d5fae; --on-accent: #ffffff;
   --hl: #ffe58f; --hl-fg: #1c1f24;
+  --quiet: #686f78;   /* paragraphs that aren't read, if the reader wants them paler */
   --err-bg: #fbe7e5; --err-fg: #8b1a12;
   --sheet-backdrop: rgba(0, 0, 0, .3); --modal-backdrop: rgba(0, 0, 0, .35);
   /* A picture keeps its own light background in both themes; the viewer is dark in both. */
   --figure-paper: #ffffff; --viewer-backdrop: rgba(0, 0, 0, .88); --viewer-fg: #e8e6e1;
+  color-scheme: light;
+}
+:root {
   --serif: Charter, "Iowan Old Style", Georgia, "Times New Roman", serif;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, Cantarell, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", "Source Code Pro", Menlo, Consolas, "DejaVu Sans Mono", monospace;
-  --gutter: 4.5rem;          /* page-marker margin; 0 on phones */
   --rail-width: 17rem;       /* the chapters rail on wide screens */
+  --look-panel-room: 22.5rem;   /* the panel "Aa", with some air on both sides */
   --strip-height: 3rem;      /* at the top of the reader */
   --z-card: 3; --z-strip: 4; --z-rail: 5; --z-sheet: 9; --z-pill: 10; --z-banner: 11; --z-overlay: 20; --z-menu: 40;
-  --text-size: 1.1875rem;    /* the reading text; `hooks/appearance.ts` sets the chosen size */
-  color-scheme: light;
+  /* The reading text; `hooks/appearance.ts` sets what is chosen (`utils/pageLook.ts`). */
+  --text-size: 1.1875rem;
+  --text-width: 32em;
+  --text-letters: var(--serif);
+  --aside-letters: var(--sans);   /* its notes and captions */
+  --line-factor: 1;               /* on every height of a line */
+  --letter-space: 0em; --word-space: 0em;
 }
-/* `data-theme` is what is shown, the system's choice included: `public/theme.js` first, then `hooks/appearance.ts`. */
-:root[data-theme="dark"] {
+/* `data-theme` is what is shown, the system's choice included: `public/theme.js` first, then `hooks/appearance.ts`. Each section of a book has it too. */
+[data-theme="dark"] {
   --bg: #121417; --bg2: #1c1f24; --fg: #e8e6e1; --fg2: #a8adb5; --line: #363a41;
   --control-line: #6e737c;
   --accent: #8ab8ff; --on-accent: #0b1a33;
   --hl: #4d4214; --hl-fg: #fff6d8;
+  --quiet: #82878f;
   --err-bg: #44181a; --err-fg: #f4b1ad;
   --modal-backdrop: rgba(0, 0, 0, .55);
   color-scheme: dark;
 }
-@media (max-width: 720px) { :root { --gutter: 0rem; } }
+/*
+ * The other papers. `data-paper` stands beside `data-theme`, which is `light` or `dark` and gives every colour that isn't set here.
+ * On the strong ones, messages are black and white, and `--line` can be told from the paper and from the accent in a progress bar (3:1).
+ */
+[data-paper="cream"] {
+  --bg: #f8f1e1; --bg2: #efe6d2; --fg: #2b2620; --fg2: #5f5748; --line: #d3c7ac;
+  --control-line: #807a6a;
+  --accent: #1b5798;
+  --hl: #ffe08a; --hl-fg: #2b2620;
+  --quiet: #6d6452;
+}
+[data-paper="black"] {
+  --bg: #000000; --bg2: #121212; --fg: #e6e3dd; --fg2: #a3a3a3; --line: #2a2a2a;
+  --hl: #3d3410; --hl-fg: #fff3cc;
+}
+[data-paper="strong"] {
+  --bg: #ffffff; --bg2: #ffffff; --fg: #000000; --fg2: #333333; --line: #8c8c8c;
+  --control-line: #000000;
+  --accent: #003c8f;
+  --hl: #ffe600; --hl-fg: #000000;
+  --quiet: #444444;
+  --err-bg: #ffffff; --err-fg: #000000;
+}
+[data-paper="strongDark"] {
+  --bg: #000000; --bg2: #000000; --fg: #ffffff; --fg2: #d9d9d9; --line: #5f5f5f;
+  --control-line: #ffffff;
+  --accent: #9cc8ff; --on-accent: #000000;
+  --hl: #3a3400; --hl-fg: #ffffff;
+  --quiet: #b8b8b8;
+  --err-bg: #000000; --err-fg: #ffffff;
+}
 /* So few lines fit into the window (a small one, or large letters). */
 @media (max-height: 24em) { :root { --strip-height: 2.5rem; } }

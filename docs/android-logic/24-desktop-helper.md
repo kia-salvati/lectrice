@@ -2,7 +2,7 @@
 
 Status: **decided by Opus 2026-11-13, for the user's review** (the user asked for the feature on 2026-11-13 and said to
 build it as recommended without waiting; every open point in §8 has a recommended answer that is followed unless the user
-overrules it). Nothing here is built. Desktop side: `lectrice-desktop/docs/2026-11-13-phone-helper-spec.md`.
+overrules it). **Built** in the core, the desktop and the phone; what differs from this text: §12.1. Desktop side: `lectrice-desktop/docs/2026-11-13-phone-helper-spec.md`.
 UX notes for the later design brief: §11. Numbers marked **UNVERIFIED** are checked in milestone H0 (§12).
 
 This feature replaces the old rule "no server option for the phone" (user 2026-10-23) **for this opt-in mode only**
@@ -40,8 +40,8 @@ with no gap. Nothing ever leaves the home network; there is no cloud, no account
    part grows to ~30 minutes ahead within a few minutes.
 2. Walk out of Wi-Fi range, the computer sleeps, or Lectrice on the computer quits: playback continues from the 30
    buffered minutes. The sheet line changes to **"Computer not reachable · 24 min ready"**; the phone takes over making
-   audio when it needs to (§3.6). One quiet snackbar the first time per session: "Your computer isn't reachable. The
-   phone carries on by itself."
+   audio when it needs to (§3.6). The first time since the app was started, and only while somebody listens, a message says on
+   any screen: "Your computer isn’t reachable. The phone carries on by itself." (file 25 §3.6)
 3. Back in range: it reconnects by itself and takes over again. No sound changes, no prompt.
 
 **Turning it off:** phone Settings → Computer helper → switch off (keeps the pairing) or "Forget this computer";
@@ -132,8 +132,10 @@ No document id, no title, no PDF, no cleaned document, no position, no chapter n
 | **Sentence items** `{ item_id = the app's own counter (H2: never the sentence id), voice_id, text = sentence.spoken_text() }`, ≤ 30 listening-minutes ahead | only in RAM, only until that clip is sent; never written, never logged | text ≈ 18 B per second of audio → **~32 KB per 30 min**, negligible | **v1** |
 | The whole document (JSON, or the PDF) once, then sentence ids | the book stored on the desktop (a second copy of copyrighted text at rest; must match cleaner versions) | 1–5 MB once | no: more data at rest for no gain, since the phone already plans |
 
-- The text is the exact `spoken_text()` that `SpeakSentence` would give the local engine (cues "Code example." / "Table."
-  included; empty-speech sentences are never sent, they become local silence as today).
+- The text is exactly what `SpeakSentence` would give the local engine (cues "Code example." / "Table."
+  included; empty-speech sentences are never sent, they become local silence as today). **The phone sends the corrected words** ("Henry
+  the Eighth", file 16 §3.7), and its own list of corrections counts; the computer reads what it gets.
+- **The pauses are none of the computer's business:** it sends clips without them, and the phone adds them itself (file 16 §3.6).
 - The desktop **doesn't cache** phone clips on disk and doesn't add anything to its library. Its logs carry only counts,
   item ids, durations, engine id and errors (README §4.6 applies on both sides).
 - The phone's `AudioKey` (document id, cleaner version, engine id, voice, sentence id) never leaves the phone; the
@@ -148,9 +150,9 @@ Messages after the handshake (phone = P, desktop = D):
 | P→D | `Hello` | `proto_minor`, `app_version`, `device_name` | D answers `Welcome { proto_minor, app_version, computer_name, engines: [EngineOffer] }` (`EngineOffer { engine_id, revision, installed, sample_rate }`) |
 | P→D | `Open` | `engine_id`, `revision`, `voice_ids` | D loads that engine if installed (desktop spec §3) → `Ready { engine_id, revision, sample_rate, voices }`, or `Refused { error }` (`HelperModelMissing` + `bundle_id`, `HelperIncompatible`) |
 | P→D | `Make` | `batch_id`, `items: [{ item_id: u32, voice_id, text, urgent: bool }]` (≤ 32 items, text ≤ 4 KB each) | D queues them; `urgent` items go first (§3.7) |
-| P→D | `Cancel` | `batch_id` or `all` | queued items dropped; the one being made finishes and is discarded |
+| P→D | `Cancel` | `batch_id` or `all` | queued items dropped; the one being made finishes and is discarded, unless the same item (id, voice, text) is asked for again before it is ready |
 | D→P | `Clip` | `item_id`, `sample_rate`, `samples: u32`, `make_ms`, chunked FLAC bytes (`seq`, `last`) | §3.8; one clip at a time per session, in finish order |
-| D→P | `ItemFailed` | `item_id`, `error` (registry name + code) | P makes that sentence locally |
+| D→P | `ItemFailed` | `item_id`, `error` (registry name + code) | P makes that sentence locally (§3.6), or asks again later when the error is `HelperBusy` |
 | both | `Ping` / `Pong` | `t_ms` | every 5 s while idle |
 | D→P | `Load` | `queue_items`, `own_listener: bool` | sent when D gets busy with its own playback or another phone (§3.7) |
 | both | `Bye` | `reason` (`quit`, `helper_off`, `sleeping`, `unpaired`, `engine_switch`) | the other side reacts at once instead of waiting for a timeout |
@@ -167,7 +169,27 @@ Messages after the handshake (phone = P, desktop = D):
     output past the longest clip the protocol allows;
   - per phone the computer keeps at most **256 waiting items** (`MAX_QUEUED_ITEMS_PER_PHONE`), makes no more clips while
     **8 MB** of them wait unread (`CLIP_BACKLOG_BYTES`, answered `HelperBusy` 5006), and ends a session with **16 MB**
-    unwritten (`MAX_OUTBOX_BYTES`); the item budget (240 per minute) answers `HelperBusy` too;
+    unwritten (`MAX_OUTBOX_BYTES`);
+  - from core 0.6 the computer speaks no text with a **spoken length over 1 500** (`MAX_SPOKEN_LENGTH`; a digit or a sign of a
+    number counts as 6 characters): the slowest voice says that much within the 120 s of a clip, also with many numbers and
+    abbreviations. It answers `SpeechSynthesisFailed` (2003) at once, as every version did for a clip over 120 s, and the phone
+    speaks the sentence itself (§3.6). In six test books three sentences of 47 000 are longer (1 505, 1 526 and 2 126), all in
+    listings that are read only on request. The voice works up to 45 s for a sentence just under the limit
+    (`LONGEST_SENTENCE_WORK`, busy laptop), and nothing can go before a sentence that has begun. Only a text of nothing but
+    initials ("USB, GPS, DVD, …") takes the voice longer than this;
+  - a phone that had **240 items made within a minute** (`PHONE_ITEMS_PER_MINUTE`), or **more than half of the voice's time**
+    (`PHONE_SHARE_OF_WORK`, with 15 s in advance for its plan and 60 s for `urgent` items: room for the longest sentence on
+    top), waits while the computer has speech of its own to make (listening, read-ahead, export; until 10 s after the last of
+    it); nothing is refused for that, except an `urgent` item, which answers `HelperBusy` at once. A computer
+    with nothing else to do makes everything, so a fast one fills the whole plan, and what it makes then doesn't count as
+    work. All of this belongs to the phone, not to its connection: one that comes back goes on where it was;
+  - a phone has one session: when it comes back, the computer cuts the old one at once. When the computer ends a session (forgotten, another
+    model, switched off), the goodbye goes before all that still waits, and after 10 s the connection is cut. While more than **3 old
+    sessions** of a phone are still ending (`MAX_ENDING_SESSIONS`, a fraction of a second each), its next one gets `Bye(Quit)`; no phone
+    that keeps to the reconnect schedule gets there;
+  - messages are read at **100 a second**, after 1 000 at once (`MESSAGES_PER_SECOND`, `MESSAGES_AT_ONCE`); a phone that sends more is
+    slowed down, never thrown out. All phones together write at most **60 log lines a minute**; the next one says how many
+    were left out (`left_out`);
   - at most **4 handshakes under way per address** (`MAX_HALF_OPEN_PER_ADDRESS`, 16 in all); the per-address back-off
     list holds ≤ 1 024 entries, forgets old failures and stops sessions only (a forgotten phone can pair again at once);
   - pairing: the phone is saved **before** it is told it is paired, and only while its window is still open (two right
@@ -184,13 +206,25 @@ Messages after the handshake (phone = P, desktop = D):
 
 | Link state | Who makes what | Horizon |
 |---|---|---|
-| **Connected** | `HelperFill` (C43) plans `HELPER_AHEAD_MINUTES = 30` × rate of 1× audio after the current sentence, in playback order, nearest first, and sends the uncached ones to the desktop. The local read-ahead plans nothing (`ReadAhead` paused for the helper's book, C44). The local engine stays **unloaded** (C46) | 30 min |
+| **Connected** | `HelperFill` (C43) plans `HELPER_AHEAD_MINUTES = 30` × rate of 1× audio after the current sentence, in playback order, nearest first, and sends the uncached ones to the desktop. The local read-ahead plans nothing (`ReadAhead` paused for the helper's book, C44) but what the desktop refused for good (below). The local engine stays **unloaded** (C46) until then | 30 min |
 | **Lost** (§3.9), green phone (sustained `rtf × rate ≤ 0.6`, file 12 §3.3) | local `ReadAhead` at its normal setting (10 min). The 30 cached minutes mean it has nothing to do for ~20 minutes; it starts making only when the buffer ahead falls under 10 min. This saves the phone's battery in case the link comes back | 10 min (setting) |
 | **Lost**, amber/red phone, or no stats yet | local `ReadAhead` at **30 min** at once, so it starts making **at the far end of the buffer** immediately and stretches it as long as possible | 30 min |
 | **Off** (feature off / no computer paired) | today's behaviour | setting |
 
+- **What the desktop refuses for good, the phone makes ahead itself** (from core 0.6): only these sentences, one after the other,
+  within the local read-ahead's own minutes (the setting, 10 at first; 2 when the governor says Reduced), and nothing once the app
+  stops the read-ahead. A slow phone needs minutes for such a sentence; without this the listener would wait in silence for it.
+- **`HelperBusy` is no refusal for good:** the plan asks for the sentence again after 10 s, with the listener's next sentence;
+  after the third time the phone makes it itself. A Prepare range asks again at once, also three times.
 - The engine is **preloaded** as soon as the link goes Lost (≈ 1 s on the S10+-class, file 08), so it's ready long
   before the buffer runs low.
+- **The phone's own voice needs its memory only when the phone speaks itself.** The core asks the app for the memory each time
+  before it loads the model (file 12 §3.4), so little free memory is no reason not to read as long as the computer speaks. If the
+  voice can't be loaded (no memory, a damaged model), only a sentence that the computer refuses is left out, by the rules of file
+  09 §3.5 (three in a row stop). When the computer is away as well, the reading stops with the reason, "There isn’t enough free
+  memory…" or "The voice couldn’t start…" (file 12 §3.1), and Play or "Try again" tries it anew.
+- **It leaves the memory** after 5 minutes with the computer, also while the reading goes on, and comes back for the next sentence
+  that the computer refuses. While paused the times of file 08 §3.3 hold (5 minutes, or one with the app closed).
 - **Why this never gaps:** the player only ever reads the cache or the local engine. The helper can only *add* clips. A
   link drop costs at most the clips in flight (≤ 3 min of desktop work); the phone has ~30 listening-minutes cached.
 - How long the buffer lasts after a drop: `B ÷ (1 − 1 ÷ (rtf × rate))` when `rtf × rate > 1`, else forever. Example:
@@ -208,7 +242,8 @@ Messages after the handshake (phone = P, desktop = D):
 
 1. `SpeakSentence` misses the cache (after a jump, a voice change, the very first play).
 2. It asks `HelperFill` to send that sentence **urgent** (front of the desktop's queue; if it's already queued there, it's
-   moved up; an item already sent urgent is not sent again, since the computer would make it twice) and waits up to
+   moved up; if the computer is just making it, **it is made once,** and its one clip answers both requests; an item already sent
+   urgent is not sent again) and waits up to
    **`HELPER_NOW_GRACE` = 1.5 s** (H0: the laptop's p95 for a 10-word sentence is 1.09 s), counted **from the moment the
    link is ready**. While the phone's engine is still unloaded (C46) the wait is **`HELPER_COLD_GRACE` = 3 s**: the local
    path would pay the model load (2.2 s on the S10+) first, and a cold computer answered in 1.95–2.06 s (H4). (H5)
@@ -217,16 +252,24 @@ Messages after the handshake (phone = P, desktop = D):
      which loaded the engine). A reconnect never waits. A computer that isn't there costs the first sentence ≤ 1.5 s.
    - When the link becomes ready while the player waits, the listener's own sentence is the **first item, urgent**, ahead
      of the 30-minute fill.
-3. If the clip arrives in time → play it. Otherwise (or the link is Lost) → load the local engine if needed and submit a
-   local `Now` job (today's path). Whichever finishes first is cached; the second result is dropped (same key; the cache
-   write is atomic, first writer wins, C45).
+3. If the clip arrives in time → play it. Otherwise (at once when the link is Lost, or when the desktop refuses the sentence or has
+   refused it before) → load the local engine if needed and submit a local `Now` job (today's path). Whichever finishes first is
+   cached; the second result is dropped (same key; the cache write is atomic, first writer wins, C45).
 4. After a jump, `HelperFill` re-plans from the new sentence and cancels the desktop's stale queue (`Cancel`), like
    `stop_read_ahead` does locally.
+5. **A sentence that no plan has asked for goes to the computer at once, too:** after a jump while the book is paused, for instance.
+   (Until core 0.5.1 it was waited for without being sent: 1.5 to 3 s of silence.)
+6. **A sentence that the computer refuses for good is there when the listener comes,** as the phone has made it ahead (§3.6). It is
+   waited for only after a jump or as the first one after Play, with "Preparing audio…", or when the phone wasn't ready with it in the
+   middle of the reading, with "Catching up…". However long that takes, the reading doesn't stop, there is no message, and nothing
+   is asked for twice. (Android's player gives up a wait after 10 minutes and asks once more; not even a sentence of 5,000 characters
+   takes that long.)
 
 Desktop-side priorities (one synthesis at a time on the computer; desktop spec §3.3): the desktop's own `Now` > phone
-`urgent` > desktop read-ahead > phone fill > exports. When the desktop's own user plays, the phone gets `Load {
-own_listener: true }` and keeps playing from its buffer; nothing changes for the phone unless the buffer gets low, in which
-case §3.6's local rules take over as if Lost (but the session stays open).
+`urgent` > desktop read-ahead > phone fill > exports. A phone that has had its share of the computer (§3.5) comes after all of
+the desktop's own work. When the desktop's own user plays, the phone gets `Load {
+own_listener: true }` and keeps playing from its buffer, which goes on filling, only more slowly. The local read-ahead stays paused
+meanwhile; what becomes of a sentence that is refused with `HelperBusy` is in §3.6.
 
 ### 3.8 Audio on the wire
 
@@ -287,16 +330,20 @@ Measured on the 41 s `af_heart` sample (24 kHz, 16-bit mono) on this laptop, 202
   2026-11-13.) No `CHANGE_WIFI_MULTICAST_STATE` is needed: `NsdManager` does the multicast.
 - **Doze and the screen off.** Transfers happen while `PlaybackService` is a foreground `mediaPlayback` service (playing).
   The platform lets foreground-service processes use the network in Doze (UNVERIFIED on One UI: H0 runs `adb shell dumpsys
-  deviceidle force-idle` during a fill on the S10+). While paused ≥ 60 s the governor is Off and nothing is transferred, so
+  deviceidle force-idle` during a fill on the S10+). While paused ≥ 60 s, or paused with the app left, the governor is Off and nothing is transferred, so
   Doze can't hurt. A `WifiLock` is held **only while items are in flight** (mode chosen in H0; low-latency locks only work
   with the screen on, UNVERIFIED which mode One UI honours with the screen off).
 - **Governor (file 08 §3.3) in helper mode:**
 
 | Governor mode | Helper | Local engine |
 |---|---|---|
-| Full | fill to 30 min | idle (fallback only) |
+| Full | fill to 30 min | idle, but for what the computer refuses (§3.6) |
 | **Reduced** (battery saver, ≤ 15 %, thermal SEVERE) | **still fills to 30 min**: the radio costs a tiny fraction of synthesis, and saving the phone's battery and heat is the point of this mode | Reduced rules as today (2 min) if it has to run |
-| Off (paused 60 s, sleep timer, no book, low memory, thermal CRITICAL) | `Cancel(all)`, then idle close | today's rules |
+| Off (paused 60 s, paused and the app left, sleep timer, no book, low memory, thermal CRITICAL) | `Cancel(all)`, then idle close | today's rules, and the one below |
+
+- **Paused with the app closed while a sentence was waited for from the computer:** the phone's own voice isn't loaded for it, and
+  Play asks for it again. If the voice is in memory already, the sentence is made and kept (two, if the listener had just jumped
+  twice). An export or a chapter that the phone makes loads the voice as always.
 
 - **Battery effect:** the phone's biggest cost (synthesis: 8.8–36.9 mAh per audio-minute on the test phones) goes
   to ~0 while Connected; a 30-min fill moves ~47 MB, a few seconds of active Wi-Fi at home speeds. Expected saving
@@ -315,9 +362,9 @@ Measured on the 41 s `af_heart` sample (24 kHz, 16-bit mono) on this laptop, 202
 - Same model, different machine (x86 desktop vs ARM phone): the numbers aren't bit-identical, but it is the same model and
   front end, so it's the same voice. H0's ear test checks one sentence made on both.
 - **The desktop has a different model** (e.g. only Full quality while the phone uses Fast): the desktop answers
-  `Refused(HelperModelMissing, bundle_id)`. The phone shows **"Your computer needs the Fast voice (111 MB) to help. Open
-  Lectrice on the computer to download it."**; the desktop shows a card **"Your phone uses the Fast voice. Download it
-  here (111 MB) so the computer can help?"** [Download] (desktop spec §3.4). The desktop never downloads without its user's
+  `Refused(HelperModelMissing, bundle_id)`. The phone shows **"Your computer needs the Fast voice (Kokoro 82M
+  v1.0, 140 MB) to help. Open Lectrice on the computer to download it."**; the desktop shows a card **"Your phone uses the Fast voice.
+  Download it here (140 MB) so the computer can help?"** [Download] (desktop spec §3.4). The desktop never downloads without its user's
   click (setting "Download voices my phone needs" can make it automatic, off by default). The phone **never** switches its
   own model to match the computer (its fallback must be the same voice).
 - **Revision mismatch** → `Refused(HelperIncompatible)`: "Update Lectrice on your computer" (or "…on this phone"), decided
@@ -338,7 +385,7 @@ add a source; it adds a **producer** inside the existing one:
 Rules so the two features fit:
 
 - The helper never touches the audiobook source and the audiobook source never asks the helper. Switching a book to the
-  audiobook source makes `HelperFill` stop for that book (`Cancel(all)`), like opening another book.
+  audiobook source makes `HelperFill` stop for that book (`Cancel(all)`), as when another book takes over.
 - File 23's "which source is active" state and this file's link state are separate values the pill reads; the pill shows
   at most **one** status mark (§11.2: the audiobook mark wins, since then the helper does nothing).
 - When file 23 lands, its author checks these three points; any rename there (e.g. its word for "source") is applied here
@@ -348,9 +395,13 @@ Rules so the two features fit:
 
 - **Prepare (file 14) — in v1.** While Connected, a Prepare range (core C21) is sent through `HelperFill` instead of the
   local worker, and it no longer needs the charger (the phone isn't working). New player-sheet action when Connected:
-  **"Prepare on Sam's laptop: This chapter · Next 3 chapters · As much as fits"** (the cache cap limits it; ~5.8 h of 1× WAV
+  **"Prepare on Sam's laptop: This chapter · Next 3 chapters · As much as fits"** (the cache cap limits it; ~5.6 h of 1× WAV
   in 1 GB). This is the "before I leave the house" button. If file 14 itself is not built (green phones), only this
   helper-backed variant is built, behind the helper's switch.
+- **What the computer refuses of a range:** the range is sent again after 30 s, three times at most without a new sentence. Then the
+  rest is the phone's, by the phone's rules: with the charger (file 14 §3). Without one it says "Waits for the charger", the
+  service ends, and the link isn't kept for it. A new request for the book begins with the computer again. A sentence that the phone
+  has made for the listener meanwhile (§3.6) counts as ready.
 - **Export (file 10) — later (H-later).** An export already uses cached clips (file 10 §3.4 "cached share"), so a book
   prepared through the helper exports fast without new code. Sending export parts through the helper is a later step.
 
@@ -365,15 +416,27 @@ Rules so the two features fit:
 | Connected, filling | pill `computer` mark; sheet "Making audio on Sam's laptop · 12 min ready" | Phone tab: "Galaxy S10+ · making audio" + a small status chip in the app header (desktop spec §6) |
 | Connected, full | sheet "… · 30 min ready" | "Galaxy S10+ · connected" |
 | Busy (desktop's own listening) | sheet "Sam's laptop is busy · 22 min ready" | — |
-| Lost | sheet "Computer not reachable · 24 min ready"; mark gone; one snackbar per session | the phone disappears from "connected" |
+| Lost | sheet "Computer not reachable · 24 min ready"; mark gone; the message of §2, once | the phone disappears from "connected" |
 | Needs attention | sheet line + Settings row with the specific text (§3.11, §3.2); the pill shows nothing | model card / update notice |
 
 ## 5. Edge cases
 
+- **The computer works for the heard book only** (file 25 §1). A book that is only shown asks for nothing. The mark in the pill and
+  the line in the player sheet are in the heard book's reader; other screens show nothing of the computer but the message of §2.
+- **Another book takes over while Connected:** what the computer still has of the old book is dropped (a Prepare range of it, too: it
+  is asked for again within 30 s, file 14 §5); the first sentence of the new book goes urgent. The link stays.
 - **Jump far away while Connected:** cancel, re-plan; the first sentence goes urgent; ≤ 1 desktop item wasted.
 - **Speed change:** the horizon re-scales at the next plan (30 min at 2× = 60 min of 1× audio).
 - **Voice change on the phone:** `Cancel(all)`, re-plan with the new voice (old-voice clips age out as today).
-- **Model switch on the phone:** `Open` again with the new engine id (may be refused → NeedsAttention).
+- **Other pauses on the phone:** nothing is asked of the computer. They count from the next sentence on, as without a computer. **A switched
+  word:** only the sentences that are read differently now are asked for.
+- **Older versions fit, both ways:** pairings and clips of phone 0.2 and desktop 0.3 stay valid, and no app has to be updated first. One
+  thing is heard: a phone of 0.2 gets the commas as the voice makes them from a newer computer, up to 0.4 s, and has its own 0.15 s
+  between the sentences. That stays so, without a special case for old phones; the release notes advise updating both.
+- **Pairing or forgetting a computer** builds the phone's engine anew, after the sentence that is just being made; nobody hears it (file
+  16 §3.5).
+- **Model switch on the phone:** `Open` again with the new engine id (may be refused → NeedsAttention). The reading doesn't stop for it
+  (file 16 §3.5).
 - **Model switch on the desktop mid-session:** desktop sends `Bye(engine_switch)`; the phone reconnects and `Open`s; if the
   phone's model is still installed there, it continues (the desktop helper engine is independent of its UI's active
   model, desktop spec §3.2).
@@ -435,7 +498,7 @@ level (device names are user data; peer ids are enough).
 | 4 | Wire audio format? | **FLAC** (lossless, ~207 kbit/s). |
 | 5 | Desktop lacks the phone's model? | **Desktop offers to download it (its user clicks); the phone never switches models.** |
 | 6 | Revision mismatch? | **Refuse with "update" text** (no mixing of front ends inside one book). |
-| 7 | Read-ahead in helper mode? | **30 listening-minutes** (user), local engine idle; on loss: green phones wait (10 min horizon), amber/red start at once (30 min). |
+| 7 | Read-ahead in helper mode? | **30 listening-minutes** (user), local engine idle but for what the computer refuses (§3.6); on loss: green phones wait (10 min horizon), amber/red start at once (30 min). |
 | 8 | Battery saver / low battery in helper mode? | **Helper keeps filling to 30 min**; only local synthesis is reduced. |
 | 9 | Helper without a model on the phone ("listen only through the computer")? | **Not in v1** (no fallback, no engine id). Later option. |
 | 10 | Prepare through the helper? | **Yes, in v1** (§3.13); exports through the helper later. |
@@ -477,6 +540,13 @@ target SDK 37, turning the helper on will show Android's "Nearby devices" permis
       phone alone 16.2 mAh/min over 10.4 min → **9 %**. H4, screen on, measured: 21 %.)
 - [x] Doze forced during a fill (screen off, playing): transfers continue. (H5: 32 min in deep IDLE, no Lost, no miss.)
 - [ ] Every link-drop test of §13 passes in CI.
+- [ ] An app update on one side only, phone or computer: they connect without a new pairing, and the chapter that was prepared before is
+      still there.
+- [ ] A jump while the book is paused, with the computer connected: Play starts without the wait of 1.5 to 3 s.
+- [ ] Other pauses, and a switched word, while the computer makes the speech: no gap, and the running sentence isn't cut.
+- [ ] A sentence over the computer's limit in the middle of the reading: the log shows that the phone made it ahead, and no silence
+      is heard before it. A chapter with such a sentence, prepared on the computer, says "Waits for the charger" and gets ready with it.
+- [ ] Paused with the app closed while the computer's next sentence is waited for: the phone's own voice isn't loaded (log).
 
 ## 10. Design screens
 
@@ -495,8 +565,8 @@ Not mockups; what each screen must do and say. Copy marked *new, Opus*; it goes 
 - A row in Settings under the voice model rows: title **"Computer helper"**, meta "Off" / "Sam's laptop · connected" /
   "Sam's laptop · not reachable". Tap → the H1 screen.
 - H1 top: one switch **"Let a computer make the audio"** (disabled with "Pair a computer first" until a pairing exists),
-  then one sentence: "When your phone and computer are on the same Wi-Fi, Lectrice on your computer makes the speech, so
-  your phone stays cool and saves battery. If the computer isn't reachable, your phone carries on by itself."
+  then one sentence: "When your phone and computer are on the same Wi-Fi, Lectrice on your computer gets the sentences,
+  encrypted, and makes the speech, so your phone stays cool and saves battery. If the computer isn't reachable, your phone carries on by itself."
 - Section **"Computers"**: one row per paired computer (name, "Connected" / "Last seen 2 h ago"), long-press or ⋯ →
   "Rename" (local label only) / "Forget". Under it **"Pair with a computer"** (primary text button).
 - Small help line at the bottom: "Needs Lectrice open on the computer, with 'Let my phone use this computer' turned on."
@@ -512,7 +582,7 @@ Not mockups; what each screen must do and say. Copy marked *new, Opus*; it goes 
   Tap → H1. When the line is a Needs-attention state it uses `warnFg` and its action ("Fix").
 - **"min ready"** = listening-minutes buffered ahead at the current speed (`ready_ahead_ms ÷ rate`), rounded down; "under
   a minute ready" below 60 s.
-- One snackbar per session on Connected → Lost while playing (§2). Never a dialog; never interrupts playback.
+- One message on Connected → Lost while playing (§2), on whichever screen the user is. Never a dialog; never interrupts playback.
 - The slider's buffered stretch (file 05) already shows the 30 minutes; no new graphic.
 
 ### 11.3 Pairing (H2–H6)
@@ -556,15 +626,14 @@ Not mockups; what each screen must do and say. Copy marked *new, Opus*; it goes 
   phone" again, ≤ 10 failures per hour (S4). The phone's text after wrong codes is the generic "No code is showing on …"
   (§4). (H1/H4)
 - **First sentence of a session** (§3.7): connect wait, grace from link-ready, cold grace, listener's sentence first. (H5)
-- **The phone's model after a Lost** (§3.6 preload): playback holds the engine, so its 5-minute idle unload never comes
-  while listening; the hub drops the deferred model once the computer has been back for 5 minutes. (H5)
+- **The phone's model with a computer** (§3.6): playback holds the engine, so its 5-minute idle unload never comes while
+  listening; the hub drops the deferred model instead, once it has been in memory for 5 minutes with the computer connected. (H5)
 - **Desktop:** the phone's engine is loaded when its session opens (before `Ready`; the desktop's own engine is lent and
   always loaded), and a helper engine is not idled out while a phone is connected (H5).
 - **Re-discovery (Android):** NSD doesn't report again a computer that vanished without a goodbye, so while Lost the
   phone browses again every **10 s**; a fresh sighting of the computer's `id` triggers `retry_now`. (H4)
 - **Prepare on the computer** (§3.13): the computer holds one Prepare range at a time, so the phone sends one book's
-  range at a time (a book that reached Ready stays Ready); a range the computer stopped short of its end (`HelperBusy`) is
-  sent again after 30 s, not on the next tick; the link is re-decided when "Prepare runs on the computer" flips. (H4)
+  range at a time (a book that reached Ready stays Ready); the link is re-decided when "Prepare runs on the computer" flips. (H4)
 - **Needs attention, model missing:** the phone names its own model and its download size ("needs the Fast voice
   (140 MB)"): it opened the link with that model, so it is the one the computer lacks (`HelperState.neededModel`, H5).
   "Update the older one" stays generic (the core doesn't say which side is older). (H4/H5)
@@ -591,7 +660,8 @@ Not mockups; what each screen must do and say. Copy marked *new, Opus*; it goes 
 - Engine-id rule: a server reporting another engine id or revision → no clip is ever cached; the phone uses local.
 - Priorities on the server: the desktop's own `Now` pre-empts queued phone items; urgent phone items pass fill items; two
   phones get round-robin service.
-- Deferred engine: `SpeakSentence` with the helper Connected never loads the local model (counter in the fake factory).
+- Deferred engine: `SpeakSentence` with the helper Connected never loads the local model (counter in the fake factory), but for a
+  sentence that the helper refuses.
 
 **Android (JVM + instrumented):** governor decision table in helper mode (Reduced keeps the helper at 30 min, Off cancels);
 link-state reducer (retry schedule, idle close, NeedsAttention); NSD → peer matching by `id`; Keystore round-trip;
@@ -638,7 +708,7 @@ FLAC itself is royalty-free.
 | C46 | **Deferred engine** adapter: id, voices, sample rate from the bundle without loading sherpa-onnx; loads on the first `synthesize` and can preload | core infra | no |
 | C47 | Registry names: `HelperNotPaired` 5001, `HelperPairingFailed` 5002, `HelperUnreachable` 5003, `HelperModelMissing` 5004, `HelperIncompatible` 5005 (Kotlin `ErrorName` + `ErrorRegistryTest` follow) | core domain | no |
 | C48 | **`ServeSpeechHelper`** (server side): sessions per phone, priority `Helper` / `HelperUrgent` in `SpeechWorker`, one synthesis at a time on the machine across engines (CPU gate), round-robin between phones, `Load` messages, `EngineProvider` port so the desktop can lend its loaded engine or load a second one | core app + link `server` | no (new priority values) |
-| C49 | FFI: `helper_configure(peers, identity_store)`, `helper_pair(addr, code, device_name) -> PeerRecord`, `helper_forget(peer_id)`, `helper_set_network(addr_candidates, network_handle)`, `helper_set_enabled(bool)`, `helper_set_ahead_policy(...)`, `helper_status() -> HelperStatusRecord { state, peer_id, peer_name, rtt_ms, ready_ahead_ms, busy, error }`, foreign trait `HelperListener.on_status`; socket bound with `android_setsocknetwork` | `lectrice-ffi` | no |
+| C49 | FFI, as built: `helper_set_platform(binder, listener, memory)`, `helper_pair(address, code, private_key, device_name, app_version) -> PairOutcome`, `helper_configure(config)` (none = off), `helper_start`, `helper_stop`, `helper_stop_document(id)`, `helper_set_addresses`, `helper_retry_now`, `helper_status() -> HelperStatusRecord { state, in_flight, sent, stored, failed, engine_loaded }`, `preload_engine`; foreign traits `NetworkBinder.bind_socket` (the socket is bound with `Network.bindSocket`), `HelperListener.on_state`, `VoiceMemory.has_room()` (asked before the phone's own model is loaded; `EngineHost.sparesMemory()` answers: somebody needs the voice, and there is the memory) | `lectrice-ffi` | no |
 | C50 | Kotlin `core:link`: NSD browse/resolve, `ACCESS_LOCAL_NETWORK` (SDK 37+), Wi-Fi network callback, `WifiLock` while in flight, Keystore-wrapped `IdentityStore`, `PeerStore` file | Android | — |
 | C51 | `ReadAheadGovernor` + `PlaybackService`: helper modes (§3.10 table), retry schedule, idle close, preload on Lost, Prepare via helper | Android `core:playback` | — |
 | C52 | UI: Settings H1–H6, pill mark + sheet line H7, Prepare row H8, Needs-attention texts, strings | Android features | — |

@@ -4,11 +4,12 @@
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use lectrice_domain::{AppError, AppResult, AudioKey, ErrorName, HelperItem};
+use lectrice_domain::{AppError, AppResult, AudioKey, ErrorName};
 use tracing::debug;
 
-use super::{HelperFill, InFlight, NAME, estimated_ms};
+use super::{HelperFill, InFlight, NAME, estimated_ms, item};
 use crate::Cancellation;
+use crate::speech::SpokenWords;
 
 /// How long a sentence the player needs now waits for the helper before the phone makes it itself (the
 /// laptop's p95 for a 10-word sentence is 1.09 s). Counted from the moment the link is ready.
@@ -71,24 +72,27 @@ impl HelperFill {
 
     /// The player needs this sentence now: it goes to the front of the helper's queue. `None` when the helper can't
     /// make clips; then the caller makes it locally at once.
-    pub fn urgent(&self, key: &AudioKey, text: &str) -> Option<UrgentWait> {
+    pub fn urgent(&self, words: &SpokenWords) -> Option<UrgentWait> {
+        let key = &words.key;
         let fill = self.me.upgrade()?;
         let mut state = self.lock();
         if !state.link.makes_clips() {
             return None;
         }
-        if state.storing.contains(key) {
+        // The plan asked for it, too, and its clip is here already.
+        if state.storing.contains(key) || self.deps.retention.contains(key).unwrap_or(false) {
             return Some(UrgentWait { fill, key: key.clone() });
         }
-        let item_id = match state.item_of(key) {
-            Some(item_id) => item_id,
-            None => {
-                let item_id = state.new_item_id();
-                let estimated_ms = estimated_ms(text);
-                state.in_flight.insert(item_id, InFlight { key: key.clone(), text: text.to_string(), estimated_ms, urgent: true, prepare: false });
-                item_id
-            }
-        };
+        // Refused before: waiting would only cost the grace.
+        if state.refused.holds(key) {
+            return None;
+        }
+        let asked_for = state.item_of(key);
+        let item_id = asked_for.unwrap_or_else(|| state.new_item_id());
+        if asked_for.is_none() {
+            let estimated_ms = estimated_ms(&words.text);
+            state.in_flight.insert(item_id, InFlight { words: words.clone(), estimated_ms, urgent: false, prepare: false });
+        }
         let flight = state.in_flight.get_mut(&item_id)?;
         if flight.urgent {
             // Already first in the helper's queue (or being made): asking again could only make it twice.
@@ -96,9 +100,12 @@ impl HelperFill {
             return Some(UrgentWait { fill, key: key.clone() });
         }
         flight.urgent = true;
-        let item = HelperItem { item_id, voice_id: key.voice_id.clone(), text: flight.text.clone(), urgent: true };
+        let item = item(item_id, &flight.words, true);
         if let Err(error) = self.send(&mut state, vec![item]) {
             debug!(service = NAME, doc_id = %key.document_id, sentence_id = key.sentence_id.0, error = %error, "urgent item not sent");
+            if asked_for.is_none() {
+                state.in_flight.remove(&item_id);
+            }
             return None;
         }
         debug!(service = NAME, doc_id = %key.document_id, sentence_id = key.sentence_id.0, item_id, "urgent item sent");
@@ -113,6 +120,11 @@ pub struct UrgentWait {
 }
 
 impl UrgentWait {
+    /// False once the helper refused it, or forgot it with the link. Ask before [`Self::ready`]: a clip that comes in between is found there.
+    pub fn is_coming(&self) -> bool {
+        self.fill.lock().asked_for(&self.key)
+    }
+
     /// The clip, if the helper's (or anyone's) is cached now.
     pub fn ready(&self) -> AppResult<Option<Vec<u8>>> {
         if self.fill.lock().storing.contains(&self.key) || !self.fill.deps.retention.contains(&self.key)? {

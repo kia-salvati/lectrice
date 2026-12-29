@@ -9,21 +9,24 @@ use std::time::{Duration, Instant};
 
 use lectrice_app::speech::{
     HelperFill, HelperFillDeps, HelperWait, ListenerPosition, ReadAhead, ReadAheadDeps, ReadAheadSettings, SpeakSentence, SpeakSentenceArgs, SpeakSentenceDeps,
-    SpeechWorker,
+    SpeechWorker, SpokenSentence,
 };
 use lectrice_app::{RequestContext, UseCase};
 use lectrice_domain::{
-    AppResult, Audio, AudioCache, AudioDecoder, AudioKey, AudioRetention, Block, BlockKind, Document, DocumentBytes, DocumentId, DocumentReader,
-    DocumentSummary, ErrorName, HelperState, ListOptions, Page, ReadAloud, Sentence, SentenceId, SpeechEngine, SpeechRequest, Timestamp, Voice, VoiceGender,
-    VoiceId, VoiceLanguage,
+    AppResult, Audio, AudioCache, AudioDecoder, AudioKey, AudioRetention, Block, BlockKind, Corrections, Document, DocumentBytes, DocumentId, DocumentReader,
+    DocumentSummary, ErrorName, HelperState, ListOptions, Page, PauseStyle, ReadAloud, Sentence, SentenceId, SpeechEngine, SpeechRequest, Timestamp, Voice,
+    VoiceGender, VoiceId, VoiceLanguage,
 };
 use lectrice_infra::helper::{LinkHelperConfig, LinkSpeechHelper};
-use lectrice_infra::{FsAudioCache, WavDecoder, WavEncoder};
+use lectrice_infra::{FsAudioCache, FsCorrectionStore, WavDecoder, WavEncoder};
 use lectrice_link::client::{ClientConfig, SocketFactory, pair};
-use lectrice_link::limits::Timing;
+use lectrice_link::limits::{MAX_SPOKEN_LENGTH, PROTOCOL_MINOR, Timing};
 use lectrice_link::server::{ClipEngine, CpuGate, EngineProvider, PairingStatus, Server, ServerConfig, ServerDeps, ServerEvent, ServerObserver};
-use lectrice_link::testing::FaultyLink;
-use lectrice_link::{EngineOffer, ItemError, LinkResult, PeerId, PeerRecord, PeerStore, Refusal, StaticKeys, pcm16_from_f32};
+use lectrice_link::testing::{FaultyLink, RawComputer};
+use lectrice_link::{
+    ByeReason, ClientMessage, ClipChunk, EngineOffer, Item, ItemError, LinkResult, PeerId, PeerRecord, PeerStore, Ready, Refusal, ServerMessage, StaticKeys,
+    Welcome, encode_clip, pcm16_from_f32,
+};
 use tempfile::TempDir;
 
 const ENGINE_ID: &str = "kokoro-v1.0-lectrice-fast-v1";
@@ -31,6 +34,10 @@ const REVISION: &str = "sherpa-onnx-1.13.8/kokoro-1";
 const SAMPLE_RATE: u32 = 24_000;
 const VOICE: &str = "af_heart";
 const WAIT: Duration = Duration::from_secs(10);
+/// How long the phone waits for the computer before it speaks a sentence itself.
+const GRACE: Duration = Duration::from_secs(3);
+/// How long the phone's plan waits after `HelperBusy`.
+const ASK_AGAIN_AFTER: Duration = Duration::from_millis(300);
 
 fn timing() -> Timing {
     Timing {
@@ -54,8 +61,12 @@ fn fake_samples(text: &str) -> Vec<f32> {
         .collect()
 }
 
+/// The sentence of the book that is too long for the computer.
+const LONG: u32 = 250;
+
 fn sentence_text(id: u32) -> String {
-    format!("Sentence {id} walks along the quiet harbour path.")
+    let times = if id == LONG { MAX_SPOKEN_LENGTH / 40 } else { 1 };
+    vec![format!("Sentence {id} walks along the quiet harbour path."); times].join(" and ")
 }
 
 // ---- the computer ----
@@ -197,12 +208,13 @@ impl DocumentReader for OneBook {
             last_opened_at: at,
             last_sentence_id: None,
             listened_at: None,
+            reading: None,
         }))
     }
     fn find_original_pdf(&self, _id: &DocumentId) -> AppResult<Option<Vec<u8>>> {
         Ok(None)
     }
-    fn list_recent(&self, options: ListOptions) -> AppResult<Page<DocumentSummary>> {
+    fn list_named(&self, options: ListOptions, _is_meant: &dyn Fn(&str, &str) -> bool) -> AppResult<Page<DocumentSummary>> {
         Ok(Page { items: Vec::new(), total: 0, limit: options.limit_or_default(), offset: 0 })
     }
     fn list_removed(&self) -> AppResult<Vec<DocumentId>> {
@@ -249,6 +261,10 @@ impl SocketFactory for CountingSockets {
     }
 }
 
+fn client_config() -> ClientConfig {
+    ClientConfig { device_name: "Test phone".into(), app_version: "0.4.0".into(), timing: timing(), allow_loopback: true }
+}
+
 struct Phone {
     _dir: TempDir,
     document: Document,
@@ -265,18 +281,21 @@ impl Phone {
     /// Pairs with `computer`, then talks to it through `address` (the computer itself or a `FaultyLink`).
     fn pair(computer: &Computer, address: SocketAddr) -> Self {
         let keys = StaticKeys::generate().unwrap();
-        let client = ClientConfig { device_name: "Test phone".into(), app_version: "0.4.0".into(), timing: timing(), allow_loopback: true };
         let code = match computer.server.start_pairing().unwrap() {
             PairingStatus::Showing { code, .. } => code,
             other => panic!("pairing didn't open: {other:?}"),
         };
-        let paired = pair(computer.address, &code, &keys, &client).unwrap();
+        let paired = pair(computer.address, &code, &keys, &client_config()).unwrap();
+        Self::of(keys, paired.peer.static_public, address)
+    }
+
+    fn of(keys: StaticKeys, computer_key: [u8; 32], address: SocketAddr) -> Self {
         let sockets = Arc::new(CountingSockets::default());
         let helper = Arc::new(LinkSpeechHelper::new(LinkHelperConfig {
             keys,
-            computer_key: paired.peer.static_public,
+            computer_key,
             addresses: vec![address],
-            client,
+            client: client_config(),
             sockets: sockets.clone(),
         }));
 
@@ -291,7 +310,7 @@ impl Phone {
         let read_ahead_deps =
             ReadAheadDeps { worker: worker.clone(), reader: reader.clone(), cache: cache.clone(), retention: cache.clone(), encoder: encoder.clone() };
         let read_ahead = Arc::new(ReadAhead::new(read_ahead_deps, settings).unwrap());
-        let fill = HelperFill::new(HelperFillDeps {
+        let deps = HelperFillDeps {
             helper: helper.clone(),
             engine: engine.clone(),
             reader: reader.clone(),
@@ -299,16 +318,19 @@ impl Phone {
             retention: cache.clone(),
             encoder: encoder.clone(),
             read_ahead: read_ahead.clone(),
-        });
+        };
+        let fill = HelperFill::asking_again_after(deps, ASK_AGAIN_AFTER);
         let speak = SpeakSentence::new(SpeakSentenceDeps {
             engine: engine.clone(),
             worker,
             reader,
             cache: cache.clone(),
             encoder,
+            decoder: Arc::new(WavDecoder),
+            corrections: Arc::new(FsCorrectionStore::new(dir.path())),
             read_ahead: read_ahead.clone(),
             helper: Some(fill.clone()),
-            helper_wait: HelperWait { grace: Duration::from_secs(3), cold_grace: Duration::from_secs(3) },
+            helper_wait: HelperWait { grace: GRACE, cold_grace: GRACE },
         });
         Self { _dir: dir, document, engine, cache, sockets, helper, read_ahead, fill, speak }
     }
@@ -320,12 +342,28 @@ impl Phone {
             engine_id: ENGINE_ID.into(),
             voice_id: VoiceId::new(VOICE),
             sentence_id: SentenceId(sentence),
+            correction: None,
         }
     }
 
     fn follow(&self, sentence: u32) {
         let key = self.key(sentence);
-        self.fill.follow(ListenerPosition { document: &self.document, key: &key, rate: 1.0, read_aloud: ReadAloud::default() });
+        let corrections = &Corrections::default();
+        self.fill.follow(ListenerPosition { document: &self.document, key: &key, rate: 1.0, read_aloud: ReadAloud::default(), corrections });
+    }
+
+    fn play(&self, sentence: u32) -> SpokenSentence {
+        let args = SpeakSentenceArgs {
+            document_id: self.document.id.clone(),
+            sentence_id: SentenceId(sentence),
+            voice_id: VoiceId::new(VOICE),
+            rate: 1.0,
+            read_aloud: ReadAloud::default(),
+            plan_ahead: true,
+            pauses: PauseStyle::Short,
+            clip_gap_ms: 0,
+        };
+        self.speak.run(&RequestContext::new("test"), args).unwrap()
     }
 
     fn cached(&self, sentence: u32) -> bool {
@@ -379,19 +417,104 @@ fn a_sentence_the_player_needs_now_comes_from_the_computer() {
     phone.fill.start().unwrap();
     wait_until("connected", || phone.state() == HelperState::Connected);
 
-    let args = SpeakSentenceArgs {
-        document_id: phone.document.id.clone(),
-        sentence_id: SentenceId(200),
-        voice_id: VoiceId::new(VOICE),
-        rate: 1.0,
-        read_aloud: ReadAloud::default(),
-        plan_ahead: true,
-    };
-    let spoken = phone.speak.run(&RequestContext::new("test"), args).unwrap();
+    let spoken = phone.play(200);
 
     assert_eq!(spoken.mime_type, "audio/wav");
     phone.assert_exact(200);
     assert_eq!(phone.engine.synthesized.load(Ordering::SeqCst), 0);
+}
+
+/// A very long sentence would keep everybody at the computer waiting, so it refuses it. The listener hears it all the same, without a wait:
+/// the phone's own voice made it ahead.
+#[test]
+fn a_sentence_that_is_too_long_for_the_computer_is_made_ahead_by_the_phone_and_the_reading_goes_on() {
+    let computer = Computer::start(REVISION, true);
+    let phone = Phone::pair(&computer, computer.address);
+    phone.fill.start().unwrap();
+    wait_until("connected", || phone.state() == HelperState::Connected);
+
+    phone.play(LONG - 2);
+    wait_until("it and the sentences around it are ready", || (LONG - 1..LONG + 10).all(|sentence| phone.cached(sentence)));
+    let started = Instant::now();
+    for sentence in LONG - 1..LONG + 4 {
+        assert!(!phone.play(sentence).bytes.is_empty());
+    }
+
+    assert!(started.elapsed() < GRACE, "nobody waited for the computer: {:?}", started.elapsed());
+    assert_eq!((phone.state(), phone.engine.synthesized.load(Ordering::SeqCst)), (HelperState::Connected, 1), "only this one");
+}
+
+/// Nobody could make it ahead. The computer refuses it at once, and at once the phone's own voice begins.
+#[test]
+fn a_jump_to_a_sentence_that_is_too_long_for_the_computer_doesnt_wait_for_it() {
+    let computer = Computer::start(REVISION, true);
+    let phone = Phone::pair(&computer, computer.address);
+    phone.fill.start().unwrap();
+    wait_until("connected", || phone.state() == HelperState::Connected);
+
+    let started = Instant::now();
+    phone.play(LONG);
+
+    assert!(started.elapsed() < GRACE / 4, "it waited {:?}", started.elapsed());
+    assert_eq!(phone.engine.synthesized.load(Ordering::SeqCst), 1);
+}
+
+/// "Busy" is no last word: the computer makes the sentence as soon as it has time, and the phone's voice stays unused.
+#[test]
+fn a_sentence_that_the_computer_had_no_time_for_is_asked_for_again() {
+    const BUSY_AT: u32 = 3;
+    let computer_keys = StaticKeys::generate().unwrap();
+    let computer = RawComputer::bind(computer_keys.clone()).unwrap();
+    let phone = Phone::of(StaticKeys::generate().unwrap(), *computer_keys.public(), computer.address().unwrap());
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = asked.clone();
+    std::thread::spawn(move || {
+        let welcome = Welcome { proto_minor: PROTOCOL_MINOR, app_version: "0.4.0".into(), computer_name: "Laptop".into(), engines: Vec::new() };
+        let mut session = computer.accept(welcome).unwrap();
+        while let Ok(message) = session.receive(WAIT) {
+            let answers = match message {
+                ClientMessage::Open(_) => vec![ServerMessage::Ready(Ready {
+                    engine_id: ENGINE_ID.into(),
+                    revision: REVISION.into(),
+                    sample_rate: SAMPLE_RATE,
+                    voices: vec![VOICE.into()],
+                })],
+                ClientMessage::Make(make) => make
+                    .items
+                    .into_iter()
+                    .map(|item| {
+                        if item.text == sentence_text(BUSY_AT) && counted.fetch_add(1, Ordering::SeqCst) == 0 {
+                            return ServerMessage::ItemFailed { item_id: item.item_id, error: ItemError { name: "HelperBusy".into(), code: 5006 } };
+                        }
+                        clip_of(&item)
+                    })
+                    .collect(),
+                ClientMessage::Ping { t_ms } => vec![ServerMessage::Pong { t_ms }],
+                _ => Vec::new(),
+            };
+            for answer in answers {
+                session.send(&answer).unwrap();
+            }
+        }
+    });
+    phone.fill.start().unwrap();
+    wait_until("connected", || phone.state() == HelperState::Connected);
+
+    phone.play(0);
+    wait_until("the others are ready", || [1, 2, 4, 5, 6].into_iter().all(|sentence| phone.cached(sentence)));
+    assert!(!phone.cached(BUSY_AT));
+    std::thread::sleep(ASK_AGAIN_AFTER);
+    phone.play(1);
+    wait_until("the one it had no time for is ready", || phone.cached(BUSY_AT));
+
+    phone.assert_exact(BUSY_AT);
+    assert_eq!((asked.load(Ordering::SeqCst), phone.engine.synthesized.load(Ordering::SeqCst)), (2, 0));
+}
+
+fn clip_of(item: &Item) -> ServerMessage {
+    let samples: Vec<i16> = fake_samples(&item.text).into_iter().map(pcm16_from_f32).collect();
+    let flac = encode_clip(&samples, SAMPLE_RATE).unwrap();
+    ServerMessage::Clip(ClipChunk { item_id: item.item_id, sample_rate: SAMPLE_RATE, samples: samples.len() as u32, make_ms: 1, seq: 0, last: true, flac })
 }
 
 /// Cut, noticed, the phone takes the book back; healed, the helper reconnects and fills on, with no broken clip.
@@ -460,8 +583,6 @@ fn a_phone_the_computer_forgot_needs_attention() {
 fn a_computer_that_drops_every_session_at_once_is_retried_on_the_schedule() {
     use lectrice_domain::{HelperEngine, HelperEvent, HelperEvents, SpeechHelper};
     use lectrice_link::client::DirectSockets;
-    use lectrice_link::testing::RawComputer;
-    use lectrice_link::{ByeReason, Ready, ServerMessage, Welcome};
 
     struct Ignored;
     impl HelperEvents for Ignored {
@@ -490,7 +611,7 @@ fn a_computer_that_drops_every_session_at_once_is_retried_on_the_schedule() {
             keys: StaticKeys::generate().unwrap(),
             computer_key: *computer_keys.public(),
             addresses: vec![address],
-            client: ClientConfig { device_name: "Phone".into(), app_version: "0.4.0".into(), timing: timing(), allow_loopback: true },
+            client: client_config(),
             sockets: Arc::new(DirectSockets),
         },
         short_schedule,

@@ -25,11 +25,11 @@ export interface ReadingPlace {
 }
 
 /** Where the reader is in the book. Knows nothing about sound. */
-export const useReadingPlace = (order: PlaybackOrder, savedSentenceId: number | null): ReadingPlace => {
+export const useReadingPlace = (order: PlaybackOrder, savedSentenceId: number | null, isFinished: boolean): ReadingPlace => {
   // The user's last request, which may be any sentence id. The playable current sentence is derived from it,
   // so flipping a "read aloud" switch mid-book needs no extra state: a cue becomes the block's first sentence and back.
   const [requestedSentenceId, setRequestedSentenceId] = useState<number | null>(savedSentenceId);
-  const [ended, setEnded] = useState(false);
+  const [ended, setEnded] = useState(isFinished);
   const [jumps, setJumps] = useState(NO_JUMPS);
   const currentSentenceId = startingSentenceId(order, requestedSentenceId);
 

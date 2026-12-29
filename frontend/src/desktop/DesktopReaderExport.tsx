@@ -8,7 +8,7 @@ import type { ExportAvailabilityState } from './hooks/useExportAvailability';
 import type { ExportSaves } from './hooks/useExportSaves';
 import { awakeText, desktopExportPhase } from './utils/exportPhase';
 import type { ExportSaveState } from './utils/exportPhase';
-import { exportTimeLeftText, isInProgress } from '../utils/exportStatus';
+import { exportTimeLeftText, isInProgress, unreadText, pauseReasonText } from '../utils/exportStatus';
 import { exportSeconds, formatApproxTimeLeft, formatDuration } from './utils/format';
 
 interface DesktopReaderExportProps {
@@ -27,7 +27,7 @@ const NOTHING_SAVED: ExportSaveState = { kind: 'idle' };
 const withSavedPath = (job: AudioExport, savedPath: string | null): AudioExport =>
   savedPath === null || job.location?.kind === 'shared' ? job : { ...job, location: { kind: 'shared', uri: savedPath } };
 
-/** The reader's export section on the desktop: the web hook's job, plus Save as…, Show in folder and the ffmpeg check. */
+/** The export section of a book on the desktop, in the reader's panel and in the library's dialog: the web hook's job, plus Save as…, Show in folder and the ffmpeg check. */
 export const DesktopReaderExport = ({ context, status, saves, exporter, awake, onExportActive }: DesktopReaderExportProps) => {
   const { exportState } = context;
   const job = exportState.job;
@@ -47,7 +47,8 @@ export const DesktopReaderExport = ({ context, status, saves, exporter, awake, o
   const activeBundle = status.bundles.find((bundle) => bundle.active);
   const modelName = (phase === 'waitingForModel' ? jobBundle : activeBundle)?.displayName ?? '';
   const fileBytes = job?.fileBytes ?? null;
-  const durationText = formatDuration((job === null ? null : exportSeconds(job)) ?? context.bookSeconds);
+  const seconds = (job === null ? null : exportSeconds(job)) ?? context.bookSeconds;
+  const durationText = seconds === null ? '' : formatDuration(seconds);
 
   return (
     <DesktopExportPanel
@@ -63,6 +64,8 @@ export const DesktopReaderExport = ({ context, status, saves, exporter, awake, o
       fileBytes={fileBytes}
       sentencesDone={job?.sentencesDone ?? 0}
       sentencesTotal={job?.sentencesTotal ?? 0}
+      pauseReason={job && pauseReasonText(job)}
+      unreadText={job && unreadText(job)}
       timeLeftText={exportTimeLeftText(job, formatApproxTimeLeft)}
       awakeText={awakeText(awake)}
       savedPath={savedPath}

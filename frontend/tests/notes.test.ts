@@ -7,6 +7,7 @@ import { openApp, renderHook } from './harness/hooks.ts';
 import { json, nothing, refused, serve } from './harness/server.ts';
 import type { DesktopCommands } from '../src/desktop/commands/types.ts';
 import type { Bookmark } from '../src/types/api.ts';
+import type { Block } from '../src/types/document.ts';
 import { pressAnswer } from '../src/utils/bookmarkPress.ts';
 import type { PressAnswer } from '../src/utils/bookmarkPress.ts';
 import type { SignState } from '../src/utils/bookmarkText.ts';
@@ -14,6 +15,8 @@ import { MAX_NOTE_LENGTH, fitNote, noteLength, noteToKeep, roomLeftText } from '
 
 const app = await openApp();
 after(() => app.close());
+/** The one text of all these books. */
+const NO_TEXT: Block[] = [];
 const { useBookmarks } = await app.load<typeof import('../src/hooks/useBookmarks.ts')>('/src/hooks/useBookmarks.ts');
 const { useNoteCard } = await app.load<typeof import('../src/hooks/useNoteCard.ts')>('/src/hooks/useNoteCard.ts');
 const { finishWriting, keepLeftNote, retryLeftNote, startLeftNotes, takeLeftNote, useLeftNotes } = await app.load<typeof import('../src/hooks/leftNotes.ts')>('/src/hooks/leftNotes.ts');
@@ -70,8 +73,8 @@ const openBook = async (t: TestContext, documentId = 'lamp-book') => {
   t.mock.method(console, 'error', () => {});
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const hook = await renderHook((id: string) => {
-    const bookmarks = useBookmarks(id);
-    return { bookmarks, notes: useNoteCard(id, bookmarks), left: useLeftNotes() };
+    const bookmarks = useBookmarks(id, NO_TEXT);
+    return { bookmarks, notes: useNoteCard(id, NO_TEXT, bookmarks), left: useLeftNotes() };
   }, documentId);
   t.after(async () => {
     await hook.unmount();
@@ -517,7 +520,157 @@ test('a reload in the middle of writing loses nothing', async (t) => {
   server.refusal = null;
   server.calls = [];
   await book.act(() => startLeftNotes());
-  assert.deepEqual([server.calls, sessionValues.getItem('lectrice.unsavedNotes')], [['PUT 3 "Tides"'], null]);
+  assert.deepEqual(server.calls, ['PUT 3 "Tides"']);
+  // Only here the card of before is still open, with what was typed.
+  await book.close();
+  assert.equal(sessionValues.getItem('lectrice.unsavedNotes'), null);
+});
+
+test('what was typed is there again after the page died without a word, also in the middle of a line', async (t) => {
+  keep([3]);
+  const book = await openBook(t);
+  const inSession = () => sessionValues.getItem('lectrice.unsavedNotes');
+  await book.press(3);
+  await book.write('Tides');
+  assert.match(inSession() ?? '', /Tides/, 'no letter waits for the two seconds');
+  // Its process is gone: no `pagehide`, no timer, no request.
+  const kept = inSession();
+  await book.wait(2000);
+  assert.deepEqual([server.calls, inSession()], [['PUT 3 "Tides"'], null], 'saved, it is nobody else\'s business any more');
+  Object.assign(server, { calls: [], kept: new Map([[3, { sentenceId: 3, createdAt: CREATED }]]) });
+  sessionValues.setItem('lectrice.unsavedNotes', kept ?? '');
+  await book.act(() => startLeftNotes());
+  assert.deepEqual([server.calls, inSession()], [['PUT 3 "Tides"'], null]);
+});
+
+const inWindow = (): string[] => (JSON.parse(sessionValues.getItem('lectrice.unsavedNotes') ?? '[]') as { sentenceId: number; note: string }[]).map(({ sentenceId, note }) => `${sentenceId} ${note}`);
+/** The server's answers wait until the returned function is called. */
+const holdAnswers = () => {
+  let answer = () => {};
+  server.waits = new Promise((resolve) => { answer = resolve; });
+  return () => {
+    server.waits = null;
+    answer();
+  };
+};
+const typed = (note: string, before = '') => ({ documentId: 'lamp-book', sentenceId: 3, before, note });
+
+/** Ways to send a note whose card is gone. */
+const SENDS: Record<string, (book: Awaited<ReturnType<typeof openBook>>) => Promise<void>> = {
+  'its card was left': async (book) => {
+    await book.press(3);
+    await book.write('Tides');
+    await book.leave();
+  },
+  'its book was left': async (book) => {
+    await book.press(3);
+    await book.write('Tides');
+    await book.closeBook();
+  },
+  'it was refused before, and is tried again': async (book) => {
+    await book.act(() => keepLeftNote({ ...typed('Tides'), problem: 'Full.' }));
+    await book.act(({ left }) => retryLeftNote(left[0]));
+  },
+  'the page was loaded again': async (book) => {
+    sessionValues.setItem('lectrice.unsavedNotes', JSON.stringify([typed('Tides')]));
+    await book.act(() => startLeftNotes());
+  },
+  'its bookmark is brought back': async (book) => {
+    await book.act(({ bookmarks }) => { void bookmarks.bringBack({ sentenceId: 3, createdAt: CREATED, note: 'Tides' }); });
+  },
+};
+for (const [when, sends] of Object.entries(SENDS)) {
+  test(`a note is kept for a reload until the server has answered, when ${when}`, async (t) => {
+    keep([3]);
+    const book = await openBook(t);
+    const answer = holdAnswers();
+    await sends(book);
+    assert.deepEqual([server.calls, inWindow()], [['PUT 3 "Tides"'], ['3 Tides']]);
+    assert.deepEqual(book.now.left, [], 'told to nobody as refused');
+    await book.act(answer);
+    assert.deepEqual([server.calls, inWindow(), server.kept.get(3)?.note], [['PUT 3 "Tides"'], [], 'Tides'], 'sent once');
+  });
+}
+
+test('an undone note is kept the same way: the one that comes back', async (t) => {
+  keep([3, 'Ebb']);
+  const book = await openBook(t);
+  await book.press(3);
+  await book.act(({ notes }) => notes.edit());
+  await book.write('Tides');
+  await book.close();
+  const answer = holdAnswers();
+  await book.undo();
+  assert.deepEqual(inWindow(), ['3 Ebb']);
+  await book.act(answer);
+  assert.deepEqual([inWindow(), server.kept.get(3)?.note], [[], 'Ebb']);
+});
+
+test('a note that is refused on its way is kept once, and stays', async (t) => {
+  keep([3]);
+  const book = await openBook(t);
+  const answer = holdAnswers();
+  await SENDS['its card was left'](book);
+  server.refusal = FULL;
+  await book.act(answer);
+  assert.deepEqual([book.now.left.map(({ note }) => note), inWindow()], [['Tides'], ['3 Tides']]);
+});
+
+test('the page ends a second time while the note of the first time is on its way: it is saved once, by whoever comes first', async (t) => {
+  for (const [hasArrived, calls] of [[false, ['PUT 3 "Tides"', 'PUT 3 "Tides"']], [true, ['PUT 3 "Tides"']]] as const) {
+    Object.assign(server, { calls: [], kept: new Map() });
+    keep([3]);
+    const book = await openBook(t);
+    const answerTheOldPage = holdAnswers();
+    await SENDS['the page was loaded again'](book);
+    // Its process is gone, and nobody hears the answer any more.
+    const kept = sessionValues.getItem('lectrice.unsavedNotes');
+    server.waits = null;
+    if (hasArrived) keep([3, 'Tides']);
+    sessionValues.setItem('lectrice.unsavedNotes', kept ?? '');
+    await book.act(() => startLeftNotes());
+    assert.deepEqual([server.calls, server.kept.get(3)?.note], [calls, 'Tides']);
+    await book.act(answerTheOldPage);
+    await book.closeBook();
+    t.mock.timers.reset();
+  }
+});
+
+test('two notes of one sentence come back in the order they were typed', async (t) => {
+  keep([3]);
+  sessionValues.setItem('lectrice.unsavedNotes', JSON.stringify([typed('Tides'), typed('Tides and boats', 'Tides')]));
+  const book = await openBook(t);
+  await book.act(() => startLeftNotes());
+  assert.deepEqual([server.calls, server.kept.get(3)?.note, book.now.left, inWindow()], [['PUT 3 "Tides"', 'PUT 3 "Tides and boats"'], 'Tides and boats', [], []]);
+});
+
+test('the window waits for a note on its way', async (t) => {
+  const { useHasUnsavedNotes } = await app.load<typeof import('../src/hooks/leftNotes.ts')>('/src/hooks/leftNotes.ts');
+  const shell = await renderHook(useHasUnsavedNotes, undefined);
+  t.after(() => shell.unmount());
+  keep([3]);
+  const book = await openBook(t);
+  const answer = holdAnswers();
+  await SENDS['its book was left'](book);
+  assert.equal(shell.now, true);
+  const answers: boolean[] = [];
+  void finishWriting().then((mayClose) => answers.push(mayClose));
+  await shell.after(() => {});
+  assert.deepEqual(answers, []);
+  await shell.after(answer);
+  assert.deepEqual([answers, shell.now, server.kept.get(3)?.note], [[true], false, 'Tides']);
+});
+
+test('a note that was refused outlives the page, too', async (t) => {
+  keep([3]);
+  const book = await openBook(t);
+  await book.press(3);
+  await book.write('Tides');
+  server.refusal = FULL;
+  await book.leave();
+  assert.match(sessionValues.getItem('lectrice.unsavedNotes') ?? '', /Tides/);
+  await book.act(({ left }) => left.forEach(takeLeftNote));
+  assert.equal(sessionValues.getItem('lectrice.unsavedNotes'), null);
 });
 
 test('the shell is told while a card is open, and hears whether the window may close', async (t) => {
@@ -539,6 +692,7 @@ test('the shell is told while a card is open, and hears whether the window may c
   await book.press(3);
   await book.write('Tides');
   await book.act(() => ask());
+  await book.act(() => t.mock.timers.tick(200));
   assert.deepEqual([told, server.kept.get(3)?.note], [['open false', 'open true', 'close true', 'open false'], 'Tides']);
   await book.act(() => keepLeftNote({ documentId: 'lamp-book', sentenceId: 3, before: 'Tides', note: 'Ebb', problem: 'Full.' }));
   assert.equal(told.at(-1), 'open true', 'and while a note waits to be saved');

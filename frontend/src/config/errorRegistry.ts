@@ -23,6 +23,7 @@ export const ERROR_CODES = {
   VoiceUnknown: 2001,
   SpeechEngineUnavailable: 2002,
   SpeechSynthesisFailed: 2003,
+  CorrectionNotFound: 2004,
   ExportNotFound: 3001,
   ExportNotReady: 3002,
   ExportFormatUnsupported: 3003,

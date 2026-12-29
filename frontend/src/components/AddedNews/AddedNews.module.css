@@ -1,0 +1,5 @@
+.icon { flex: none; display: inline-flex; align-self: flex-start; padding-top: .3em; color: var(--accent); }
+.line { display: flex; align-items: baseline; gap: .3em; }
+.name { min-width: 0; max-width: 24rem; overflow: hidden; text-overflow: ellipsis; }
+.words { flex: 0 1 auto; white-space: normal; }
+.name + .words { flex: none; }

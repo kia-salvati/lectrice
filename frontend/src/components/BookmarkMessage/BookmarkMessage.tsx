@@ -1,7 +1,6 @@
 import type { BookmarkMessage as Message } from '../../hooks/useNoteCard';
 import { BookmarkIcon, TrashIcon } from '../icons/icons';
-import { heldHandlers } from '../PillOffers/heldHandlers';
-import styles from './BookmarkMessage.module.css';
+import { PillAction, PillMessage } from '../PillMessage/PillMessage';
 
 interface BookmarkMessageProps {
   kind: Message['kind'];
@@ -20,11 +19,6 @@ const LOOK: Record<Message['kind'], { icon: React.ReactNode; text: string }> = {
 export const BookmarkMessage = ({ kind, onAddNote, onUndo, onHeldChange }: BookmarkMessageProps) => {
   const { icon, text } = LOOK[kind];
   return (
-    <div className={styles.message} role="group" aria-label={text} {...heldHandlers(onHeldChange)}>
-      {icon}
-      <span className={styles.text}>{text}</span>
-      {kind === 'bookmarked' && <button type="button" className={styles.action} onClick={onAddNote}>Add a note</button>}
-      <button type="button" className={styles.action} onClick={onUndo}>Undo</button>
-    </div>
+    <PillMessage icon={icon} label={text} actions={<>{kind === 'bookmarked' && <PillAction onPress={onAddNote}>Add a note</PillAction>}<PillAction onPress={onUndo}>Undo</PillAction></>} onHeldChange={onHeldChange} />
   );
 };

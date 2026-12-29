@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use lectrice_domain::{
-    AppError, AppResult, AudioCache, AudioKey, AudioRetention, Block, BlockKind, Document, DocumentId, ErrorName, HelperEngine, HelperEvent, HelperEvents,
-    HelperItem, HelperState, ReadAloud, Sentence, SentenceId, SpeechHelper, VoiceId,
+    AppError, AppResult, AudioCache, AudioKey, AudioRetention, Block, BlockKind, Corrections, Document, DocumentId, ErrorName, HelperEngine, HelperEvent,
+    HelperEvents, HelperItem, HelperState, ReadAloud, Sentence, SentenceId, SpeechHelper, VoiceId,
 };
 
 use super::fakes::{CountingEncoder, ENGINE_ID, GatedEngine, ListedReader, MemoryCache, SAMPLE_RATE};
@@ -25,13 +25,14 @@ use super::helper_fill::{
     GREEN_RTF_TIMES_RATE, HELPER_AHEAD_MINUTES, HELPER_COLD_GRACE, HELPER_CONNECT_WAIT, HelperFill, HelperFillDeps, HelperWait, lost_read_ahead_minutes,
 };
 use super::read_ahead::{ListenerPosition, ReadAhead, ReadAheadDeps, ReadAheadSettings};
-use super::read_ahead_plan::{CHARS_PER_SECOND, playable_in_order};
+use super::read_ahead_plan::{CHARS_PER_SECOND, playback_order};
+use super::words::SpokenWords;
 use super::worker::SpeechWorker;
 use crate::units::SECONDS_PER_MINUTE;
 
 const RUNS: u64 = 1_000;
 /// Each sentence is 15 s of estimated 1x audio, so the book (420 sentences) is 105 minutes long.
-const SENTENCE_CHARS: usize = 270;
+const SENTENCE_CHARS: usize = 15 * CHARS_PER_SECOND as usize;
 const SENTENCES: u32 = 420;
 /// Each run listens this long (virtual time).
 const LISTEN_SECONDS: f64 = 75.0 * 60.0;
@@ -42,7 +43,7 @@ const CONNECT_SECONDS: f64 = 0.2;
 const PHONE_LOAD_SECONDS: f64 = 2.2;
 /// A first connection to a computer that isn't there fails after this long (TCP timeout on the LAN).
 const FIRST_FAIL_SECONDS: f64 = 3.0;
-/// A sentence of about ten words (63 characters, 3.5 s of speech) for the first-sentence runs.
+/// A sentence of about ten words (63 characters, about 3.5 s of speech) for the first-sentence runs.
 const SHORT_SENTENCE_CHARS: usize = 63;
 /// The listener's own read-ahead setting.
 const LOCAL_SETTING_MINUTES: u32 = 10;
@@ -326,7 +327,7 @@ impl World {
         });
         fill.start().unwrap();
         helper.emit(HelperEvent::State(HelperState::Connecting));
-        let order: Vec<SentenceId> = playable_in_order(&document, ReadAloud::default()).into_iter().map(|(_, sentence)| sentence.id).collect();
+        let order = playback_order(&document, ReadAloud::default());
         let keys = order
             .iter()
             .map(|sentence_id| AudioKey {
@@ -335,6 +336,7 @@ impl World {
                 engine_id: ENGINE_ID.into(),
                 voice_id: VoiceId::new("af_heart"),
                 sentence_id: *sentence_id,
+                correction: None,
             })
             .collect();
         Self {
@@ -397,11 +399,17 @@ impl World {
 
     /// What every audio request does: the helper (and the paused local read-ahead) follow the listener.
     fn request(&mut self, index: usize) {
-        self.fill.follow(ListenerPosition { document: &self.document, key: self.key(index), rate: self.scenario.rate, read_aloud: ReadAloud::default() });
+        self.fill.follow(ListenerPosition {
+            document: &self.document,
+            key: self.key(index),
+            rate: self.scenario.rate,
+            read_aloud: ReadAloud::default(),
+            corrections: &Corrections::default(),
+        });
     }
 
     fn ask_urgently(&self, index: usize) {
-        self.fill.urgent(self.key(index), self.sentence(index).spoken_text());
+        self.fill.urgent(&SpokenWords::of(self.sentence(index), self.key(index), &Corrections::default()));
     }
 
     /// Listening seconds cached right after the player, in order.

@@ -20,8 +20,10 @@ test('every key does what the list says', () => {
     ['Shift+ArrowLeft', 'previousParagraph'], ['Shift+ArrowRight', 'nextParagraph'],
     ['Ctrl+ArrowLeft', 'previousChapter'], ['Ctrl+ArrowRight', 'nextChapter'], ['Alt+ArrowLeft', 'goBack'],
     ['s', 'slower'], ['F', 'faster'], ['Shift+S', 'slower'], ['b', 'bookmark'], ['c', 'toggleChapters'], ['Shift+?', 'showKeys'], ['?', 'showKeys'],
-    ['Ctrl+f', 'find'], ['Meta+f', 'find'], ['Ctrl++', 'largerText'], ['Ctrl+Shift++', 'largerText'], ['Ctrl+=', 'largerText'], ['Ctrl+-', 'smallerText'], ['Ctrl+0', 'usualText'], ['Ctrl+,', 'openSettings'],
+    ['Ctrl+f', 'find'], ['Meta+f', 'find'], ['Ctrl++', 'largerText'], ['Ctrl+Shift++', 'largerText'], ['Ctrl+=', 'largerText'], ['Ctrl+-', 'smallerText'], ['Ctrl+0', 'usualText'], ['Ctrl+,', 'openSettings'], ['Ctrl+o', 'openPdf'],
+    ['Enter', 'nextFound'], ['Shift+Enter', 'previousFound'],
     // Not ours.
+    ['Ctrl+Enter', null], ['Alt+Enter', null],
     ['Ctrl+c', null], ['Ctrl+b', null], ['Ctrl+s', null], ['Alt+f', null], ['Ctrl+Shift+f', null], ['Ctrl+Shift+ArrowLeft', null], ['Alt+Shift+ArrowLeft', null], ['Shift+ ', null], ['Alt+ArrowRight', null], ['+', null], ['0', null], [',', null], ['x', null], ['ArrowUp', null], ['Escape', null],
   ];
   for (const [keys, action] of expected) assert.equal(shortcutFor(press(keys), true), action, keys);
@@ -34,7 +36,7 @@ test('with the switch off, single letters and signs do nothing and the rest work
 });
 
 test('holding a key goes on for moves and speed, and switches nothing on and off', () => {
-  for (const keys of ['ArrowRight', 'Shift+ArrowRight', 'Ctrl+ArrowRight', 's', 'f', 'Ctrl++']) assert.notEqual(shortcutFor(press(keys, true), true), null, keys);
+  for (const keys of ['ArrowRight', 'Shift+ArrowRight', 'Ctrl+ArrowRight', 's', 'f', 'Ctrl++', 'Enter', 'Shift+Enter']) assert.notEqual(shortcutFor(press(keys, true), true), null, keys);
   for (const keys of [' ', 'b', 'c', 'Ctrl+f', '?', 'Ctrl+,', 'Alt+ArrowLeft']) assert.equal(shortcutFor(press(keys, true), true), null, keys);
 });
 

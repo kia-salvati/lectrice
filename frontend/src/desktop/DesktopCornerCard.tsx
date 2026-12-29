@@ -1,6 +1,8 @@
 import { useState } from 'react';
+import { AddedCard } from '../components/AddedNews/AddedCard';
 import { ImportCard } from '../components/ImportCard/ImportCard';
 import type { Imports } from '../hooks/useImportQueue';
+import type { AudioExport } from '../types/api';
 import type { DocumentId } from '../types/document';
 import type { ModelBundleId } from './commands/types';
 import { BookRemovedToast } from './components/BookRemoval/BookRemovedToast';
@@ -25,16 +27,20 @@ interface DesktopCornerCardProps {
   phone: PhoneHelper;
   /** Where the toasts go, given what the reader has open. */
   placement: ToastPlacement;
-  /** The book whose ⋯ panel is open: how its export went is told there, so its toast waits. */
+  /** The book whose ⋯ panel or audiobook dialog is open: how its export went is told there, so its toast waits. */
   bookInPanel: DocumentId | null;
   onShowLibrary: () => void;
-  /** "Open book" on an export's toast: the reader, with the export section in view. */
-  onOpenBook: (documentId: DocumentId) => void;
+  /** "Open book" on an export's toast. */
+  onOpenExport: (job: AudioExport) => void;
   onDownloadVoice: (bundleId: ModelBundleId) => void;
+  /** "Open" on the PDF that was added. */
+  onOpenAdded: (documentId: DocumentId) => void;
+  /** The open settings show themselves what goes after a while. */
+  isUnderSettings: boolean;
 }
 
-/** One card at a time in the corner: a refused command first, then the removed books' Undo (it runs out), PDFs that could not be added, the export toast, the PDFs being added, the version toast and the phone's voice. */
-export const DesktopCornerCard = ({ commandErrors, removal, toasts, saves, imports, phone, placement, bookInPanel, onShowLibrary, onOpenBook, onDownloadVoice }: DesktopCornerCardProps) => {
+/** One card at a time in the corner: a refused command first, then the removed books' Undo (it runs out), PDFs that could not be added, those that were (it goes by itself), the export toast, the PDFs being added, the version toast and the phone's voice. */
+export const DesktopCornerCard = ({ commandErrors, removal, toasts, saves, imports, phone, placement, bookInPanel, onShowLibrary, onOpenExport, onDownloadVoice, onOpenAdded, isUnderSettings }: DesktopCornerCardProps) => {
   /** The voice whose download was started from the phone's card: the card stays closed for it. */
   const [phoneVoiceStarted, setPhoneVoiceStarted] = useState<ModelBundleId | null>(null);
 
@@ -45,6 +51,8 @@ export const DesktopCornerCard = ({ commandErrors, removal, toasts, saves, impor
 
   const importCard = imports.card && <ImportCard state={imports.card} placement={placement} onShow={onShowLibrary} onDismiss={imports.dismissCard} />;
   if (imports.card?.phase === 'ended') return importCard;
+
+  if (imports.added && !isUnderSettings) return <AddedCard key={imports.added.id} news={imports.added} placement={placement} onOpen={onOpenAdded} onDismiss={imports.dismissAdded} />;
 
   const toastJob = toasts.current;
   if (toastJob && !isToldInPanel(toastJob, bookInPanel, saves.saveStateOf(toastJob.id))) {
@@ -57,7 +65,7 @@ export const DesktopCornerCard = ({ commandErrors, removal, toasts, saves, impor
         onDismiss={() => toasts.dismiss(toastJob.id)}
         onOpenBook={() => {
           toasts.dismiss(toastJob.id);
-          onOpenBook(toastJob.documentId);
+          onOpenExport(toastJob);
         }}
       />
     );

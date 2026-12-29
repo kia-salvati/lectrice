@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { startedInside } from '../utils/events';
-import { bringIntoClear, isInClear } from './clearView';
+import { bringIntoClear, centreInClear, isInClear } from './clearView';
+import { showBlock } from './openText';
+import { roomOfLookPanel } from './reservedRoom';
 
 /**
  * Smooth scrolling is for the sentence-by-sentence creep. A jump further than this many window heights (a chapter
@@ -10,13 +12,18 @@ import { bringIntoClear, isInClear } from './clearView';
 const SMOOTH_SCROLL_MAX_SCREENS = 2;
 /** A smooth scroll is over by then. */
 const SMOOTH_SCROLL_MS = 1000;
+/** Blocks that come into view give up their estimated height for the real one (`content-visibility`), which moves a place that was looked for. */
+const FRAMES_TO_SETTLE = 4;
 const SCROLL_KEYS: ReadonlySet<string> = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown']);
 
 export interface FollowScroll {
   isFollowing: boolean;
   resumeFollowing: () => void;
+  stopFollowing: () => void;
   /** Shows another place than the one that is read, until the reader comes back. */
   lookAt: (sentenceId: number, blockIndex: number | null) => void;
+  /** The same for some words in a block. They may stand far from the start of a long one. */
+  lookAtWords: (sentenceId: number, blockIndex: number, wordsIn: (block: Element) => Range | undefined) => void;
 }
 
 const isFormField = (target: EventTarget | null): boolean => target instanceof Element && target.matches('input, select, textarea');
@@ -37,6 +44,8 @@ export const useFollowScroll = (activeSentenceId: number | null, activeBlockInde
   const scrolls = isFollowing && !isHeld;
   const hasScrolledRef = useRef(false);
   const smoothUntilRef = useRef(0);
+  /** The next frame in which a place that is looked at is put right. */
+  const settlingRef = useRef(0);
 
   useEffect(() => {
     if (!scrolls) return;
@@ -53,7 +62,7 @@ export const useFollowScroll = (activeSentenceId: number | null, activeBlockInde
     hasScrolledRef.current = true;
   }, [activeSentenceId, activeBlockIndex, scrolls]);
 
-  // The sentence also leaves the view without a scroll: the window gets another size, or text above it takes its real height. It is brought back then.
+  // The sentence also leaves the view without a scroll: the window gets another size, text above it takes its real height, or a panel opens over it. It is brought back then.
   useEffect(() => {
     const element = scrolls ? findElement(activeSentenceId, activeBlockIndex) : null;
     const text = element?.closest('article');
@@ -68,15 +77,21 @@ export const useFollowScroll = (activeSentenceId: number | null, activeBlockInde
     const sizes = new ResizeObserver(keepInClear);
     sizes.observe(text);
     window.addEventListener('resize', keepInClear);
+    const stopRoom = roomOfLookPanel.subscribe(keepInClear);
     return () => {
       clearTimeout(timer);
       sizes.disconnect();
+      stopRoom();
       window.removeEventListener('resize', keepInClear);
     };
   }, [activeSentenceId, activeBlockIndex, scrolls]);
 
+  const stopFollowing = useCallback(() => {
+    cancelAnimationFrame(settlingRef.current);
+    setIsFollowing(false);
+  }, []);
+
   useEffect(() => {
-    const stopFollowing = () => setIsFollowing(false);
     const handleScrollGesture = (event: Event) => {
       if (!isOwnScroll(event)) stopFollowing();
     };
@@ -91,19 +106,40 @@ export const useFollowScroll = (activeSentenceId: number | null, activeBlockInde
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('pointerdown', handlePointerDown);
     return () => {
+      cancelAnimationFrame(settlingRef.current);
       window.removeEventListener('wheel', handleScrollGesture);
       window.removeEventListener('touchmove', handleScrollGesture);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('pointerdown', handlePointerDown);
     };
+  }, [stopFollowing]);
+
+  const resumeFollowing = useCallback(() => {
+    cancelAnimationFrame(settlingRef.current);
+    setIsFollowing(true);
   }, []);
 
-  const resumeFollowing = useCallback(() => setIsFollowing(true), []);
+  const look = useCallback((blockIndex: number | null, find: () => Element | Range | null) => {
+    stopFollowing();
+    if (blockIndex !== null) showBlock(blockIndex);
+    const bring = (framesLeft: number) => {
+      const rect = find()?.getBoundingClientRect();
+      if (rect && !isInClear(rect)) centreInClear(rect);
+      settlingRef.current = framesLeft > 0 ? requestAnimationFrame(() => bring(framesLeft - 1)) : 0;
+    };
+    bring(FRAMES_TO_SETTLE);
+  }, [stopFollowing]);
 
-  const lookAt = useCallback((sentenceId: number, blockIndex: number | null) => {
-    setIsFollowing(false);
-    findElement(sentenceId, blockIndex)?.scrollIntoView({ block: 'center' });
-  }, []);
+  const lookAt = useCallback((sentenceId: number, blockIndex: number | null) => look(blockIndex, () => findElement(sentenceId, blockIndex)), [look]);
 
-  return { isFollowing, resumeFollowing, lookAt };
+  const lookAtWords = useCallback((sentenceId: number, blockIndex: number, wordsIn: (block: Element) => Range | undefined) => {
+    let found: Element | Range | null = null;
+    look(blockIndex, () => {
+      const block = found === null ? findElement(null, blockIndex) : null;
+      found ??= (block && wordsIn(block)) ?? findElement(sentenceId, blockIndex);
+      return found;
+    });
+  }, [look]);
+
+  return { isFollowing, resumeFollowing, stopFollowing, lookAt, lookAtWords };
 };

@@ -1,0 +1,6 @@
+.waits { display: flex; align-items: baseline; gap: .3em; }
+.waits > span { flex: none; }
+.title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Among the open settings' own children, over their lower end where the window is low. */
+.inDialog { position: fixed; left: 50%; bottom: 1rem; transform: translateX(-50%); width: max-content; max-width: calc(100% - 2rem); }
+.inDialog > div { justify-content: center; }

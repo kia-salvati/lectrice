@@ -1,0 +1,21 @@
+{
+  "about": "Which book is heard. There is at most one: the player holds it, playing or not. `heard`: that book, what it does (`preparing`: its audio is being made; `waiting`: for a note that is written or a voice sample; `finished`: read to its end) and whether it was `played` since the app started. `does`: `open` a book to look at it, or `listen` to another one (\"Listen to …\", the play button in the library, a sentence pressed in that book). `after`: the book that is heard then, and whether it `starts` to play by itself; null for `starts`: nothing changes for it, it goes on as it was. `waits`: the message that the book before waits at its place, and whether \"Go back to it\" makes it play again.",
+  "cases": [
+    { "name": "nothing is heard: the opened book is, paused", "heard": null, "does": { "open": "B" }, "after": { "heard": "B", "starts": false }, "waits": null },
+    { "name": "nothing is heard, and a book is played from the library", "heard": null, "does": { "listen": "B" }, "after": { "heard": "B", "starts": true }, "waits": null },
+    { "name": "the heard book is opened again while it plays", "heard": { "book": "A", "is": "playing", "played": true }, "does": { "open": "A" }, "after": { "heard": "A", "starts": null }, "waits": null },
+    { "name": "the heard book is opened again while it is paused", "heard": { "book": "A", "is": "paused", "played": true }, "does": { "open": "A" }, "after": { "heard": "A", "starts": null }, "waits": null },
+    { "name": "a look at another book while one plays", "heard": { "book": "A", "is": "playing", "played": true }, "does": { "open": "B" }, "after": { "heard": "A", "starts": null }, "waits": null },
+    { "name": "a look at another book while the next sentence is being made", "heard": { "book": "A", "is": "preparing", "played": true }, "does": { "open": "B" }, "after": { "heard": "A", "starts": null }, "waits": null },
+    { "name": "a look at another book while the reading waits for a note or a sample", "heard": { "book": "A", "is": "waiting", "played": true }, "does": { "open": "B" }, "after": { "heard": "A", "starts": null }, "waits": null },
+    { "name": "a paused book gives way to the one that is opened", "heard": { "book": "A", "is": "paused", "played": true }, "does": { "open": "B" }, "after": { "heard": "B", "starts": false }, "waits": null },
+    { "name": "so does one that was only opened", "heard": { "book": "A", "is": "paused", "played": false }, "does": { "open": "B" }, "after": { "heard": "B", "starts": false }, "waits": null },
+    { "name": "and a finished one", "heard": { "book": "A", "is": "finished", "played": true }, "does": { "open": "B" }, "after": { "heard": "B", "starts": false }, "waits": null },
+    { "name": "another book takes over while one plays", "heard": { "book": "A", "is": "playing", "played": true }, "does": { "listen": "B" }, "after": { "heard": "B", "starts": true }, "waits": { "book": "A", "goBackPlays": true } },
+    { "name": "another book takes over while the next sentence is being made", "heard": { "book": "A", "is": "preparing", "played": true }, "does": { "listen": "B" }, "after": { "heard": "B", "starts": true }, "waits": { "book": "A", "goBackPlays": true } },
+    { "name": "another book takes over from one that waits", "heard": { "book": "A", "is": "waiting", "played": true }, "does": { "listen": "B" }, "after": { "heard": "B", "starts": true }, "waits": { "book": "A", "goBackPlays": true } },
+    { "name": "another book takes over from one that was played and is paused", "heard": { "book": "A", "is": "paused", "played": true }, "does": { "listen": "B" }, "after": { "heard": "B", "starts": true }, "waits": { "book": "A", "goBackPlays": false } },
+    { "name": "another book takes over from a finished one", "heard": { "book": "A", "is": "finished", "played": true }, "does": { "listen": "B" }, "after": { "heard": "B", "starts": true }, "waits": { "book": "A", "goBackPlays": false } },
+    { "name": "nobody misses a book that was only opened", "heard": { "book": "A", "is": "paused", "played": false }, "does": { "listen": "B" }, "after": { "heard": "B", "starts": true }, "waits": null }
+  ]
+}

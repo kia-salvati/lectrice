@@ -1,29 +1,13 @@
 import { useId } from 'react';
-import { TextSizePicker } from '../../../components/TextSizePicker/TextSizePicker';
-import { stayAwakeSetting, stepBackSetting, themeSetting } from '../../../hooks/settings';
+import { PageLook } from '../../../components/PageLook/PageLook';
+import { PausesRow } from '../../../components/PausesRow/PausesRow';
+import { stayAwakeSetting, stepBackSetting } from '../../../hooks/settings';
 import { useStoredSetting } from '../../../hooks/storedSetting';
-import { THEMES } from '../../../utils/theme';
-import type { Theme } from '../../../utils/theme';
 import desktop from '../../styles/controls.module.css';
 import { Switch } from '../../../components/Switch/Switch';
 import styles from './ReadingTab.module.css';
 
-const THEME_LABEL: Record<Theme, string> = { system: 'System', light: 'Light', dark: 'Dark' };
 const PREVIEW = 'The quick reader turns the page.';
-
-const ThemeChoice = ({ labelledBy }: { labelledBy: string }) => {
-  const [theme, setTheme] = useStoredSetting(themeSetting);
-  return (
-    <div className={styles.choices} role="radiogroup" aria-labelledby={labelledBy}>
-      {THEMES.map((candidate) => (
-        <label key={candidate} className={styles.choice}>
-          <input type="radio" name="theme" value={candidate} checked={candidate === theme} onChange={() => setTheme(candidate)} />
-          <span>{THEME_LABEL[candidate]}</span>
-        </label>
-      ))}
-    </div>
-  );
-};
 
 const SwitchRow = ({ setting, name, note }: { setting: typeof stepBackSetting; name: string; note: string }) => {
   const [value, setValue] = useStoredSetting(setting);
@@ -40,25 +24,15 @@ const SwitchRow = ({ setting, name, note }: { setting: typeof stepBackSetting; n
   );
 };
 
-/** F3-A, F6-A: how the text looks, and how Play comes back after a pause. Every change shows at once, in the book behind the dialog, too. */
-export const ReadingTab = () => {
-  const themeId = useId();
-  return (
-    <div>
-      <div className={styles.row}>
-        <div>
-          <div className={styles.name}>Text size</div>
-          <div className={desktop.meta}>Ctrl + and Ctrl − change it while you read</div>
-        </div>
-        <TextSizePicker />
-      </div>
-      <div className={styles.row}>
-        <div id={themeId} className={styles.name}>Theme</div>
-        <ThemeChoice labelledBy={themeId} />
-      </div>
-      <SwitchRow setting={stepBackSetting} name="Step back after a long pause" note="After 5 minutes, Play starts a sentence earlier" />
-      <SwitchRow setting={stayAwakeSetting} name="Keep the computer awake while listening" note="Only while it is plugged in." />
+/** How the text looks, the pauses in the reading, and how Play comes back after a long one. `voiceId`: the voice that reads, for a sample. Every change shows at once, in the book behind the dialog, too. */
+export const ReadingTab = ({ voiceId }: { voiceId: string | null }) => (
+  <div>
+    <div className={styles.look}>
+      <PageLook sizeNote="Ctrl + and Ctrl − change it while you read" />
       <p className={styles.preview}>{PREVIEW}</p>
     </div>
-  );
-};
+    <PausesRow voiceId={voiceId} />
+    <SwitchRow setting={stepBackSetting} name="Step back after a long pause" note="After 5 minutes, Play starts a sentence earlier" />
+    <SwitchRow setting={stayAwakeSetting} name="Keep the computer awake while listening" note="Only while it is plugged in." />
+  </div>
+);

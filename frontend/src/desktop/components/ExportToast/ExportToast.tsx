@@ -16,10 +16,10 @@ interface ToastBase {
 }
 
 export type ExportToastProps =
-  | ({ kind: 'ready'; durationText: string; onSaveAs: () => void; onReveal: () => void } & ToastBase)
+  | ({ kind: 'ready'; durationText: string; unreadText: string | null; onSaveAs: () => void; onReveal: () => void } & ToastBase)
   | ({ kind: 'moving'; durationText: string } & ToastBase)
   | ({ kind: 'saved'; durationText: string; path: string; onReveal: () => void } & ToastBase)
-  /** "Designing Calm Software: the disk is full." */
+  /** "The disk is full." */
   | ({ kind: 'stopped'; reasonText: string; onOpenBook: () => void } & ToastBase)
   /** "Save as…" failed; the file is still in Lectrice. */
   | ({ kind: 'saveFailed'; storageFull: boolean; onSaveAs: () => void; onReveal: () => void } & ToastBase)
@@ -74,6 +74,7 @@ const Body = ({ title, ...props }: ExportToastProps & { title: string }): React.
         <>
           <div className={styles.head}><ReadyTitle>{title}</ReadyTitle><Dismiss onDismiss={props.onDismiss} /></div>
           <p className={desktop.meta}>{props.bookTitle} · {props.durationText}</p>
+          {props.unreadText !== null && <p>{props.unreadText}</p>}
           <SaveButtons onSaveAs={props.onSaveAs} onReveal={props.onReveal} />
         </>
       );
@@ -98,6 +99,7 @@ const Body = ({ title, ...props }: ExportToastProps & { title: string }): React.
       return (
         <>
           <div className={styles.head}><ErrorTitle>{title}</ErrorTitle><Dismiss onDismiss={props.onDismiss} /></div>
+          <p className={desktop.meta}>{props.bookTitle}</p>
           <p>{props.reasonText}</p>
           <OpenBookButton onOpenBook={props.onOpenBook} />
         </>

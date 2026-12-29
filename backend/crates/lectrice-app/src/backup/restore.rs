@@ -2,8 +2,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use lectrice_domain::{
-    AppError, AppResult, BackupBook, BackupSettings, Clock, DocumentId, DocumentReader, DocumentWriter, ErrorName, Joined, NotesDropped, PlaceFinder,
-    WaitingPlaces, add_waiting,
+    AppError, AppResult, BackupBook, BackupSettings, Clock, CorrectionStore, DocumentId, DocumentReader, DocumentWriter, ErrorName, Joined, NotesDropped,
+    PlaceFinder, WaitingPlaces, add_waiting,
 };
 use serde::Serialize;
 use tracing::{info, warn};
@@ -16,10 +16,10 @@ use crate::{RequestContext, UseCase};
 #[derive(Clone)]
 pub struct RestoreBackupArgs {
     pub bytes: Vec<u8>,
-    /// Whether the report shall bring the settings, for the shell to use.
+    /// Whether the settings are wanted, too: the report brings them, for the shell to use. The corrections are in use by then.
     pub with_settings: bool,
-    /// The book someone is listening to: its place isn't changed under them.
-    pub open_book: Option<DocumentId>,
+    /// The books in use, the one that is heard and the one that is shown: their places aren't changed under the reader.
+    pub open_books: Vec<DocumentId>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -46,6 +46,7 @@ pub struct RestoreReport {
     pub notes_replaced: usize,
     /// Notes of the backup that gave way to a different one here.
     pub notes_not_used: usize,
+    /// For one of the open books the backup has a newer place.
     pub open_book_kept_place: bool,
     /// `None` when they weren't asked for.
     pub settings: Option<BackupSettings>,
@@ -55,6 +56,7 @@ pub struct RestoreBackupDeps {
     pub reader: Arc<dyn DocumentReader>,
     pub writer: Arc<dyn DocumentWriter>,
     pub waiting: Arc<dyn WaitingPlaces>,
+    pub corrections: Arc<dyn CorrectionStore>,
     pub openings: Arc<Openings>,
     pub jobs: Arc<ExportJobs>,
     pub clock: Arc<dyn Clock>,
@@ -114,6 +116,9 @@ impl UseCase for RestoreBackup {
         info!(service = Self::NAME, request_id = %ctx.request_id, bytes = args.bytes.len(), with_settings = args.with_settings, "restoring backup");
         let file::ReadBackup { backup, books_skipped } = file::read(&args.bytes, self.deps.clock.now())?;
         let mut report = RestoreReport { books_skipped, settings: args.with_settings.then_some(backup.settings), ..RestoreReport::default() };
+        if let Some(corrections) = report.settings.as_ref().and_then(|settings| settings.corrections.as_ref()) {
+            self.deps.corrections.update(&mut |choices| choices.restore(corrections))?;
+        }
 
         // They wait before the books that are here are looked at: a PDF that is added meanwhile finds its places in one way or the other.
         let mut missing = Vec::new();
@@ -136,7 +141,7 @@ impl UseCase for RestoreBackup {
         let mut arrived = HashSet::new();
         for book in &backup.books {
             ctx.cancellation.check()?;
-            match self.join(ctx, book, args.open_book.as_ref() == Some(&book.id)) {
+            match self.join(ctx, book, args.open_books.contains(&book.id)) {
                 Ok(Some((joined, is_changed))) => {
                     arrived.insert(book.id.clone());
                     *(if is_changed { &mut report.books_updated } else { &mut report.books_unchanged }) += 1;

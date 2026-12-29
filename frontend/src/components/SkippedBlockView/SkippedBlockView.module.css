@@ -19,4 +19,5 @@
   white-space: pre;
   tab-size: 2;
 }
-.caption { font: max(.75rem, .7368em)/1.5 var(--sans); color: var(--fg2); margin: 0 0 1em; }
+.caption { font: max(.75rem, .7368em)/calc(1.5 * var(--line-factor)) var(--aside-letters); letter-spacing: var(--letter-space); word-spacing: var(--word-space); color: var(--fg2); margin: 0 0 1em; }
+:global([data-quiet] [data-block-index]:not([data-read-now])) :is(.caption, .label) { color: inherit; }

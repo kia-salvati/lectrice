@@ -10,7 +10,7 @@ import { removalText } from '../src/desktop/utils/bookRemoval.ts';
 import { awakeText, desktopExportPhase, exportChoicesText, noSpaceText } from '../src/desktop/utils/exportPhase.ts';
 import { afterRevealed, afterRevealFailed, savedPathOfEntry, saveStateOfEntry } from '../src/desktop/utils/exportSaves.ts';
 import { newlyEnded, toastKindOf } from '../src/desktop/utils/exportToasts.ts';
-import { ENGINE_FAILED_HEADING, engineFailedAdvice, engineFailedText, switchFailedText } from '../src/desktop/utils/engineText.ts';
+import { downloadHelps, switchFailedText, voiceTroubleText } from '../src/desktop/utils/engineText.ts';
 import { exportSeconds, folderNameOf, formatApproxTimeLeft, formatDuration, formatMb, formatProgressMb, formatRetryIn, formatSpace, m4bSeconds, percentOf, versionLine } from '../src/desktop/utils/format.ts';
 import { importFileLabel, importText } from '../src/desktop/utils/importText.ts';
 import { alreadyInstalledText, modelBuildLine, modelTitle, withModelTitle } from '../src/desktop/utils/modelName.ts';
@@ -34,15 +34,17 @@ const untilStatus = (commands: ReturnType<typeof createMockDesktopCommands>, mat
 
 test('the question before a removal says what goes and what stays', () => {
   const facts = { freedBytes: 16 * MB, hasUnfinishedExport: false, exportFiles: 0, exportBytes: 0 };
-  assert.deepEqual(removalText(facts), { body: 'This removes the book with its reading place, its bookmarks and notes, any name you gave it and its audio from this computer, and frees about 16 MB. You can open the PDF again later.', unfinishedExport: null, keptExports: null });
-  assert.equal(removalText({ ...facts, hasUnfinishedExport: true }).unfinishedExport, 'Its unfinished export is cancelled.');
-  assert.equal(removalText({ ...facts, exportFiles: 1, exportBytes: 231 * MB }).keptExports?.deleteLabel, 'Also delete its exported audiobook (231 MB)');
-  assert.equal(removalText({ ...facts, exportFiles: 2, exportBytes: 462 * MB }).keptExports?.deleteLabel, 'Also delete its 2 exported audiobooks (462 MB)');
-  assert.ok(!removalText(null).body.includes('frees'), 'not measured yet');
+  assert.deepEqual(removalText(facts, false), { body: 'This removes the book with its reading place, its bookmarks and notes, any name you gave it and its audio from this computer, and frees about 16 MB. You can open the PDF again later.', unfinishedExport: null, voiceStops: null, keptExports: null });
+  assert.equal(removalText(facts, true).voiceStops, 'The voice stops reading it.', 'the words of the phone');
+  assert.equal(removalText({ ...facts, hasUnfinishedExport: true }, false).unfinishedExport, 'Its unfinished export is cancelled.');
+  assert.equal(removalText({ ...facts, exportFiles: 1, exportBytes: 231 * MB }, false).keptExports?.deleteLabel, 'Also delete its exported audiobook (231 MB)');
+  assert.equal(removalText({ ...facts, exportFiles: 2, exportBytes: 462 * MB }, false).keptExports?.deleteLabel, 'Also delete its 2 exported audiobooks (462 MB)');
+  assert.ok(!removalText(null, false).body.includes('frees'), 'not measured yet');
 });
 
 test('the export text names only what is known, and a refusal says how much room is missing', () => {
   const choices = { readAloud: { skippedBlocks: false, footnotes: true }, durationText: '8 h' };
+  assert.doesNotMatch(exportChoicesText({ ...choices, voiceName: '', modelName: '', durationText: '' }), /of audio/, 'the length of a book that is not open');
   assert.equal(exportChoicesText({ ...choices, voiceName: 'Heart', modelName: 'Fast' }), 'Heart voice · Fast · code and tables: cue only, footnotes: read aloud · about 8 h of audio');
   assert.equal(exportChoicesText({ ...choices, voiceName: '', modelName: '' }), 'code and tables: cue only, footnotes: read aloud · about 8 h of audio');
   assert.match(noSpaceText({ neededBytes: 1_800 * MB, freeBytes: 3 * MB }), /needs about 1\.8 GB on this drive, and 3 MB is free/);
@@ -167,14 +169,20 @@ test("the shell's model status maps onto the screens' states", () => {
 test('a voice that could not start for lack of memory says how much it needs', () => {
   const memory = { neededBytes: 900 * MB, availableBytes: 250 * MB };
   const failed = toModelStatus(statusDto({ state: 'idle' }, { engine: { state: 'failed', bundleId: FP32, error: { name: 'SpeechEngineUnavailable', code: 2002, message: '' }, memory }, failedSwitch: { bundleId: FAST, memory: null } }));
-  assert.deepEqual([failed.engine, failed.engineMemory, failed.failedSwitch?.bundleId], ['failed', memory, FAST]);
-  assert.match(engineFailedText(memory), /needs about 900 MB of memory, and only 250 MB is available\. Close some programs/);
-  assert.equal(engineFailedText(null), "The voice couldn't start. Try again, or download it again.");
-  assert.equal(ENGINE_FAILED_HEADING, "The voice couldn't start");
-  assert.equal(engineFailedAdvice(null), 'Try again, or download it again.', 'the heading said the rest');
-  assert.match(engineFailedAdvice(memory), /^It needs about 900 MB of memory/);
+  assert.deepEqual([failed.engine, failed.engineTrouble, failed.engineBundleId, failed.failedSwitch?.bundleId], ['failed', { reason: 'memory', memory }, FP32, FAST]);
+  assert.match(voiceTroubleText(failed.engineTrouble), /^The voice needs about 900 MB of memory, and only 250 MB is available\. Close some programs/);
   assert.match(switchFailedText({ memory }), /900 MB.*The voice you had is still in use\.$/);
   assert.equal(switchFailedText({ memory: null }), "This model couldn't start. The voice you had is still in use.");
+});
+
+test('why there is no voice, as the shell says it, and what helps', () => {
+  const troubleOf = (reason?: string) => toModelStatus(statusDto({ state: 'idle' }, { engine: { state: 'failed', bundleId: FAST, error: { name: 'SpeechEngineUnavailable', code: 2002, message: '' }, memory: null, ...(reason && { reason }) } })).engineTrouble;
+  const told = (reason?: string) => [troubleOf(reason)?.reason, downloadHelps(troubleOf(reason)), voiceTroubleText(troubleOf(reason))];
+  assert.deepEqual(told('memory'), ['memory', 'no', 'There was too little free memory. Close some programs, then try again.'], 'the system ended it: nobody has numbers');
+  assert.deepEqual(told('voiceFiles'), ['voiceFiles', 'first', 'A voice file is damaged. Download the voice again.']);
+  assert.deepEqual(told('program'), ['program', 'no', 'A part of Lectrice is missing or of another version. Install Lectrice again.']);
+  const unknown = ['unknown', 'maybe', "Lectrice doesn't know why. Try again, or download the voice again."];
+  assert.deepEqual([told('unknown'), told(), told('somethingNew')], [unknown, unknown, unknown], 'an older shell gives no reason, a newer one may have more');
 });
 
 test('export availability names the fix for each system', () => {
@@ -215,9 +223,11 @@ test('a toast is due once per export that finishes or stops while the app watche
     job({ id: 'a', status: 'done' }),
     job({ id: 'b', status: 'paused', pausedBy: 'storageFull' }),
     job({ id: 'c', status: 'paused', pausedBy: 'engineSwitch' }),
+    job({ id: 'stuck', status: 'paused', pausedBy: 'user', error: 'SpeechSynthesisFailed' }),
+    job({ id: 'pressed', status: 'paused', pausedBy: 'user' }),
     job({ id: 'quick', status: 'done' }),
   ];
-  assert.deepEqual(newlyEnded(seen, later).map((item) => [item.id, toastKindOf(item)]), [['a', 'ready'], ['b', 'stopped'], ['quick', 'ready']]);
+  assert.deepEqual(newlyEnded(seen, later).map((item) => [item.id, toastKindOf(item)]), [['a', 'ready'], ['b', 'stopped'], ['stuck', 'stopped'], ['quick', 'ready']]);
 });
 
 test('a toast keeps out of the way of the open panel first, then of the chapters rail', () => {
@@ -247,6 +257,7 @@ test('the desktop export phase follows the exporter, the start request, the job 
   assert.equal(desktopExportPhase(null, true, idle, true), 'starting');
   assert.equal(desktopExportPhase(null, false, idle, true), 'idle');
   assert.equal(desktopExportPhase(job({ status: 'queued' }), false, idle, true), 'queued');
+  assert.equal(desktopExportPhase(job({ status: 'paused', pausedBy: 'engineSwitch' }), false, idle, true), 'waitingForVoice', 'it goes on by itself');
   assert.equal(desktopExportPhase(job({ waitingForEngine: true }), false, idle, true), 'waitingForModel');
   assert.equal(desktopExportPhase(job({ waitingForOtherSpeech: true, sentencesDone: 0 }), false, idle, true), 'queued', 'other speech goes first, nothing of it is made yet');
   assert.equal(desktopExportPhase(job({ waitingForOtherSpeech: true }), false, idle, true), 'running', 'its progress stays');

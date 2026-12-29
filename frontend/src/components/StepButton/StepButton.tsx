@@ -2,7 +2,8 @@ import controls from '../../styles/controls.module.css';
 import styles from './StepButton.module.css';
 
 interface StepButtonProps {
-  label: string;
+  /** Without it the button is named by what it shows. */
+  label?: string;
   isRound?: boolean;
   /** Nothing further in this direction. The button stays reachable, so the keyboard's focus isn't lost on the last step. */
   isAtEnd: boolean;

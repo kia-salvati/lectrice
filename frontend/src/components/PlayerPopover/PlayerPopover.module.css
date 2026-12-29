@@ -2,8 +2,10 @@
   --scroll-box-bg: var(--bg2);
   position: absolute;
   bottom: calc(100% + .5rem);
-  right: 0;
-  width: min(21rem, calc(100vw - 2rem));
+  /* In the middle, where the pill is: its words change their length, and the panel stays under the pointer. */
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(22rem, calc(100vw - 2rem));
   overflow: hidden;
   background: var(--bg2);
   border: 1px solid var(--line);
@@ -19,6 +21,11 @@
 .group:first-child { padding-top: .85rem; }
 .group:last-child { padding-bottom: .85rem; }
 .group + .group { border-top: 1px solid var(--line); }
+/* A list in place of the groups. Its head stays while the list scrolls. */
+.head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .5rem .85rem; border-bottom: 1px solid var(--line); }
+.head h2 { margin: 0; font-size: 1rem; }
+.back { width: 32px; height: 32px; flex: none; }
+.list { padding: .35rem .85rem .85rem; }
 @media (max-width: 720px) {
-  .popover { left: 0; right: 0; width: auto; }
+  .popover { left: 0; right: 0; width: auto; transform: none; }
 }

@@ -13,14 +13,15 @@ full-height, searchable **outline** of every chapter and section, plus "previous
 1. While reading or listening, the pill shows "Ch. 7 · p. 265" (file 05); the player sheet shows
    "7. Long Documents › 7.3 Tables of contents that tell the truth" with "38 % of this chapter · 9 min left in it"; the
    Listen view shows the section title and "38 % of chapter 7".
-2. **Open the outline:** from the reader, ⋯ → the **Chapters** button on the chapter line (2 taps), or drag the pill up and
+2. **Open the outline:** from the reader, ⋯ → **Chapters** under the chapter line (2 taps), or drag the pill up and
    tap it; from the Listen view, the **Chapters** tool button (1 tap); with TalkBack, the pill's custom action "Show
-   chapters" (1 step).
+   chapters" (1 step); in a book that is only shown, the round button "Chapters and find" (1 tap).
 3. The outline opens full height, scrolled so the current entry is in the middle. Every entry of every level is in one
-   list; chapter headers stay stuck at the top while you scroll through their sections.
-4. Type in "Find a chapter or section" → the list filters, matches in bold, grouped under their chapters.
+   list, the bookmarks above it; chapter headers stay stuck at the top while you scroll through their sections.
+4. Type in "Find a word or a chapter" → chapters, notes and places in the text that hold the words, with the words in bold.
 5. Tap an entry → playback jumps to its first sentence (play/pause kept), the sheet closes; the reader scrolls there with
-   follow-scroll on (or the Listen view stays, showing it).
+   follow-scroll on (or the Listen view stays, showing it). **A place in the text that was found is only looked at:** the voice
+   stays where it is (§3.4).
 6. "≪ Section" / "Section ≫" (player sheet transport, Listen view) jump to the previous/next TOC entry.
 7. A book with no TOC: the outline shows the empty text (R8c); section jumps are disabled.
 
@@ -32,8 +33,9 @@ full-height, searchable **outline** of every chapter and section, plus "previous
 
 | From | Path | Taps |
 |---|---|---|
-| Reader | ⋯ → "Chapters" (on the chapter line, first row under the slider, visible at the half detent) | 2 |
+| Reader | ⋯ → "Chapters" (the first of the four tools under the chapter line, visible at the half detent) | 2 |
 | Reader (drag) | drag the pill up → "Chapters" | 1 drag + 1 tap |
+| Reader of a book that is only shown (it has no pill) | the round button "Chapters and find" beside "Listen to …" (file 04 §3.9) | 1 |
 | Listen view | "Chapters" tool button | 1 |
 | Listen view → More | the player sheet's "Chapters" | 2 |
 | TalkBack, reader | pill custom action "Show chapters" | 1 |
@@ -51,8 +53,8 @@ Why this is the best practice here:
    every gesture, so ⋯ must stay.
 3. **There's no room for a sixth pill control:** at 360 dp the status would shrink to about 80 dp and couldn't fit
    "Ch. 7 · p. 265".
-4. **Two taps stay cheap:** the chapter line is a large button with a visible `toc` icon and the word "Chapters", always
-   visible at the sheet's half height, and the current place is readable on it before tapping.
+4. **Two taps stay cheap:** the button with the `toc` icon and the word "Chapters" is always visible at the sheet's half height,
+   and the current place is readable above it before tapping.
 
 ### 3.2 Definitions (port of `frontend/src/utils/toc.ts`; chapters brief §3)
 
@@ -66,8 +68,8 @@ Why this is the best practice here:
   entry. **Current section:** the path entry right after the chapter, if any.
 - **Entry end:** the first sentence of the next entry with the same or a smaller level; else the end of the book.
 - **Chapter percent:** `round((current − start) ÷ (end − start) × 100)`, clamped 0–100, by sentence ids.
-- **Time left in the chapter:** chars of the playable sentences after the current one and before the entry end ÷ 18 ÷
-  speed (README §4.7).
+- **Time left in the chapter:** what is read from the start of the current sentence to the entry end, with the pauses, ÷ speed (README
+  §4.7).
 - **Part node / chapter node:** a part groups chapters (has a chapter-like child); a chapter node is a chapter-like title, or
   a top-level entry that isn't a part. Used for the slider's ticks (file 05).
 
@@ -88,8 +90,10 @@ the **current sentence's** page (`printedLabel`; falls back to the PDF page numb
 ### 3.4 The outline sheet (R8, R8s, R8b, R8c)
 
 - Modal sheet, **full height** (top at status inset + 8), `bg2`, top radius 28, scrim. Header 56: "Chapters" `title-m` +
-  close 48. Then the **search field** (height 48, radius full, `bg`, 1 dp `line`, `search` icon, placeholder "Find a
-  chapter or section" `fg2`; a clear ✕ appears when it has text).
+  close 48. Then the **search field** (height 48, radius full, `bg`, 1 dp `line`, `search` icon, placeholder "Find a word or a
+  chapter" `fg2`; a clear ✕ appears when it has text).
+- After a jump the first line is "Back to where you were". Then the **bookmarks** ("Bookmarks · 5"; three of them, then "Show
+  all"), each with its note, if it has one.
 - **One flat list of every entry**, in order:
   - level 1: row min 48, 16/20 500 `fg`, page label right (`body-s` `fg2`);
   - level 2: indented 16, 15/20 400;
@@ -102,17 +106,21 @@ the **current sentence's** page (`printedLabel`; falls back to the PDF page numb
 - **On open:** search empty; the list scrolled so the deepest path row is vertically centred (instant, no animation).
 - **Tap a row** → `jumpTo(entry.sentenceId)` (if that sentence isn't playable, e.g. inside a code block with read code
   off, the core's start rule plays the next playable one); play/pause kept; the sheet closes; follow-scroll on.
-- **Search** (R8s):
-  - case- and accent-insensitive substring match on titles (`Normalizer.NFD`, marks removed, lower-case); starts at 1
-    character; filters on every keystroke (in memory; ~400 entries at most).
-  - Result: a level-1 row shows if it matches or any descendant does; under it, the matching level-2 rows plus level-2
-    rows with a matching level-3 child, then those level-3 matches. Matched text in **bold** (first match per title).
-  - No result: **new** "No chapter or section matches “{query}”." (`body` `fg2`, padding 24 16).
-  - Tapping a result jumps as above. The keyboard closes when the list is scrolled.
-- **Empty TOC (R8c):** header + "This PDF has no chapters or headings, so there's nothing to list. The page numbers in the
-  text show where you are." (no search field).
-- TalkBack: rows read "{title}, page {label}" + ", current" on path rows; level-1 rows are headings; the field is "Find a
-  chapter or section, search".
+- **Search:**
+  - case- and accent-insensitive; starts at 2 characters. What it finds takes the place of the list, in three groups, each in
+    the order of the book: "Chapters", "In your notes", "In the text", with their numbers. The words are **bold** in the list,
+    and underlined in the text, also after the sheet is closed, until the field is emptied or the book is left.
+  - A chapter or a note does what it does in its own list. **A place in the text is only shown:** the sheet closes (the Listen
+    view, too), the text goes there and stops following; the voice stays where it is, playing or paused. "Back to current" leads
+    back, a tap on a sentence moves the voice there.
+  - No result: "Nothing found for “{query}”." (`body` `fg2`, padding 24 16). The keyboard closes when the list is scrolled.
+  - "Chapters" opens the sheet with an empty field, "Find" with the words of the last time.
+- **In a book that is only shown** nothing here touches the voice: a chapter, a bookmark and a found place move the view. The
+  round button opens the words of the last time, or the chapters if there are none.
+- **Empty TOC (R8c):** "No chapters: this PDF has no table of contents or headings Lectrice could detect. The field above finds
+  words in the text."
+- TalkBack: rows read "{title}, page {label}" + ", current" on path rows; level-1 rows are headings; the field is "Find a word or
+  a chapter". The numbers of what was found are said.
 
 ### 3.5 Section jumps
 
@@ -164,12 +172,12 @@ playable sentence at or after entry `x`'s `sentenceId`.
 |---|---|
 | `toc.kt`: `chapterLabel`, `buildTocTree`, `currentEntryIndex`, `tocPath`, `entryEndSentenceId`, `tocLocation`, `percentThrough`, `isPartNode`, `isChapterNode`, `nextSectionTarget`, `previousSectionTarget`, `searchOutline` | `core:model` (pure Kotlin, ported from `frontend/src/utils/toc.ts`; the search and section helpers are new) |
 | `ChaptersSheet` (outline + search), `OutlineRow`, `SearchField` | `feature:reader` / `core:designsystem` |
-| `ChaptersViewModel` (query, filtered rows, current path) | `feature:reader` |
+| `BookFinder` (the words, what they find) · the rows and the current path: `ReaderModel` | `feature:reader` |
 | Core | `get_document` (its `toc`), `playback_order` (for "first playable") — existing |
 
 ## 7. Data and persistence
 
-None of its own. The query is view state (cleared on close). The TOC is part of `document.json` (cleaner version 3+;
+None of its own. The query stays until it is emptied or the book is left. The TOC is part of `document.json` (cleaner version 3+;
 older documents load with an empty TOC until re-cleaned).
 
 ## 8. Decisions and open questions
@@ -182,14 +190,16 @@ older documents load with an empty TOC until re-cleaned).
 | No read/unread marks in the outline | the approved mockup (Quiet R8) | 2026-10-23 |
 | Section jumps: "previous" goes to the start of the current section first | Opus | 2026-10-24 |
 | No sticky headers for a flat outline | Opus | 2026-10-24 |
-| "No chapter or section matches" text | Opus (new copy) | 2026-10-24 |
+| One sheet for bookmarks, chapters and finding words | user (design option A) | 2026-12-23 |
+| A place that was found is only looked at; the voice stays | Opus (spec of 2026-12-25 §1.8) | 2026-12-25 |
 
 ## 9. Done when
 
 - [ ] JVM tests for `toc.kt` reproduce every case of the web's `toc` tests (same invented inputs, same outputs), plus the
       section-jump and search rules above.
 - [ ] Each path in §3.1 opens the outline; the current row is centred.
-- [ ] Search "summ" on the mock outline gives the R8s grouping with bold matches.
+- [ ] A search gives chapters, notes and places with bold matches; a place from the text is shown and the voice doesn't move.
+- [ ] In a book that is only shown, chapters and bookmarks move the view and not the voice.
 - [ ] Tapping an entry jumps, keeps play/pause and closes the sheet; from the Listen view it stays in the Listen view.
 - [ ] A flat 390-entry outline scrolls smoothly (< 1 % janky frames) with no sticky headers.
 - [ ] R8c shows for a book with an empty TOC; section buttons are disabled there.

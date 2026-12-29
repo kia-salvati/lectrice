@@ -7,6 +7,7 @@ import type { AudioExport, ExportFormat } from '../types/api';
 import type { DocumentId, ReadAloud } from '../types/document';
 import { isInProgress } from '../utils/exportStatus';
 import { pollDelay } from '../utils/poll';
+import type { PauseStyle } from '../utils/timeLeft';
 
 export interface AudioExportState {
   /** The latest known job, or null before the first export in this session. */
@@ -19,15 +20,18 @@ export interface AudioExportState {
   /** The format the next export will use (what will be submitted, so it lives here, not in the view). */
   format: ExportFormat;
   setFormat: (format: ExportFormat) => void;
-  start: (voiceId: string, readAloud: ReadAloud) => void;
+  start: (voiceId: string, readAloud: ReadAloud, pauses: PauseStyle) => void;
   pause: () => void;
   /** Continues this job, whatever paused it, with the voice it was started with. */
   resume: () => void;
   cancel: () => void;
 }
 
-/** The document's latest whole-book export. Loaded on open (GET …/exports, newest first), so a running or finished export survives closing the reader. */
-export const useAudioExport = (documentId: DocumentId, onEngineUnavailable: () => void): AudioExportState => {
+/**
+ * The document's latest whole-book export. Loaded on open (GET …/exports, newest first), so a running or finished export survives closing the reader,
+ * and again for another `engineVersion`: the desktop pauses exports while it changes the voice model.
+ */
+export const useAudioExport = (documentId: DocumentId, engineVersion: string | null, onEngineUnavailable: () => void): AudioExportState => {
   const [job, setJob] = useState<AudioExport | null>(null);
   const [isStarting, setIsStarting] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
@@ -55,15 +59,15 @@ export const useAudioExport = (documentId: DocumentId, onEngineUnavailable: () =
     const controller = new AbortController();
     api.listExports(documentId, controller.signal).then((items) => {
       const latest = items[0];
-      if (latest) setJob((current) => current ?? latest);
+      if (latest) setJob((current) => (current === null || current.id === latest.id ? latest : current));
     }).catch(fail);
     return () => controller.abort();
-  }, [documentId, fail]);
+  }, [documentId, engineVersion, fail]);
 
-  const start = useCallback((voiceId: string, readAloud: ReadAloud) => {
+  const start = useCallback((voiceId: string, readAloud: ReadAloud, pauses: PauseStyle) => {
     setIsStarting(true);
     setError(null);
-    api.startExport(documentId, { voiceId, format, readAloud })
+    api.startExport(documentId, { voiceId, format, readAloud, pauses })
       .then(setJob)
       .catch(fail)
       .finally(() => setIsStarting(false));

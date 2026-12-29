@@ -1,8 +1,9 @@
 //! One phone's session on the computer: the IK handshake, then a reader (this connection's thread) and a writer
 //! thread; plus the maker that serves every session's items through the gate.
 
-use std::collections::VecDeque;
+use std::collections::HashSet;
 use std::net::{IpAddr, Shutdown, TcpStream};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -12,7 +13,7 @@ use std::time::{Duration, Instant};
 use snow::Builder;
 use tracing::{debug, info, warn};
 
-use super::queue::SessionKey;
+use super::queue::{Queued, SessionKey};
 use super::{ClipEngine, GatePriority, HalfOpen, SERVICE, ServerEvent, SessionEnd, Shared, lock};
 use crate::codec;
 use crate::error::{LinkError, LinkErrorName, LinkResult};
@@ -20,8 +21,8 @@ use crate::flac::{MIN_CLIP_SAMPLES, encode_clip};
 use crate::frame::FrameReader;
 use crate::identity::{KEY_BYTES, PeerRecord};
 use crate::limits::{
-    CLIP_BACKLOG_BYTES, CLIP_CHUNK_BYTES, MAX_OUTBOX_BYTES, MAX_QUEUED_ITEMS_PER_PHONE, MAX_SESSIONS, PHONE_ITEMS_PER_MINUTE, PROTOCOL_MINOR, SESSION_PROLOGUE,
-    clip_text_length, max_clip_samples,
+    CLIP_BACKLOG_BYTES, CLIP_CHUNK_BYTES, MAX_ENDING_SESSIONS, MAX_OUTBOX_BYTES, MAX_QUEUED_ITEMS_PER_PHONE, MAX_SESSIONS, MAX_SPOKEN_LENGTH, PROTOCOL_MINOR,
+    SESSION_PROLOGUE, clip_text_length, max_clip_samples, spoken_length,
 };
 use crate::messages::{ByeReason, CancelScope, ClientMessage, ClipChunk, Item, ItemError, Load, Make, Open, Ready, ServerMessage, Welcome, speakable_text};
 use crate::noise::{Channel, IK_PARAMS, Opener, params, receive_handshake, send_handshake};
@@ -31,9 +32,17 @@ use crate::socket::{monotonic_ms, receive_by, send};
 const VOICE_UNKNOWN: (&str, u32) = ("VoiceUnknown", 2001);
 const ENGINE_UNAVAILABLE: (&str, u32) = ("SpeechEngineUnavailable", 2002);
 const SYNTHESIS_FAILED: (&str, u32) = ("SpeechSynthesisFailed", 2003);
-/// Over the per-phone item budget.
+/// More than may wait for one phone, or urgent while the computer has its own work and the phone is over its budget.
 const HELPER_BUSY: (&str, u32) = (LinkErrorName::HelperBusy.as_str(), LinkErrorName::HelperBusy.code());
-const BUDGET_WINDOW: Duration = Duration::from_secs(60);
+
+/// A log line about what a phone does. Only so many a minute are written.
+macro_rules! phone_log {
+    ($level:ident, $shared:expr, $($line:tt)+) => {
+        if let Some(left_out) = $shared.phone_log.next(Instant::now()) {
+            $level!(service = SERVICE, left_out, $($line)+);
+        }
+    };
+}
 
 fn item_error((name, code): (&str, u32)) -> ItemError {
     ItemError { name: name.into(), code }
@@ -58,6 +67,22 @@ enum Outgoing {
     Close,
 }
 
+/// Whether the clip that is being made still goes to the phone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fate {
+    Wanted,
+    /// Cancelled: it is thrown away, unless the phone asks for the same item again before it is ready.
+    Cancelled,
+    /// Of an engine the phone has left: it is thrown away in any case.
+    Stale,
+}
+
+struct Making {
+    batch_id: u32,
+    item: Item,
+    fate: Fate,
+}
+
 pub(crate) struct SessionHandle {
     key: SessionKey,
     pub(crate) peer: PeerRecord,
@@ -69,23 +94,77 @@ pub(crate) struct SessionHandle {
     /// To cut the connection from any thread (the writer may be blocked in a write).
     socket: TcpStream,
     engine: Mutex<Option<Arc<dyn ClipEngine>>>,
-    /// (batch, item) being made now.
-    making: Mutex<Option<(u32, u32)>>,
-    discard_current: AtomicBool,
+    /// Being made now. Taken under the queue's lock when an item leaves the queue, so an item is always in one of the two.
+    making: Mutex<Option<Making>>,
     closed: AtomicBool,
-    closed_by_us: Mutex<Option<ByeReason>>,
+    /// Why, and since when.
+    closed_by_us: Mutex<Option<(ByeReason, Instant)>>,
     own_listener_sent: AtomicBool,
-    recent_items: Mutex<VecDeque<Instant>>,
     last_sent: Mutex<Instant>,
 }
 
 impl SessionHandle {
+    fn new(key: SessionKey, peer: PeerRecord, phone_minor: u16, outbox: Sender<Outgoing>, socket: TcpStream) -> Self {
+        Self {
+            key,
+            peer,
+            phone_minor,
+            outbox,
+            outbox_bytes: AtomicUsize::new(0),
+            socket,
+            engine: Mutex::new(None),
+            making: Mutex::new(None),
+            closed: AtomicBool::new(false),
+            closed_by_us: Mutex::new(None),
+            own_listener_sent: AtomicBool::new(false),
+            last_sent: Mutex::new(Instant::now()),
+        }
+    }
+
     pub(crate) fn engine_id(&self) -> Option<String> {
         lock(&self.engine).as_ref().map(|engine| engine.engine_id())
     }
 
     pub(crate) fn is_making(&self) -> bool {
         lock(&self.making).is_some()
+    }
+
+    fn begin(&self, batch_id: u32, item: Item) {
+        *lock(&self.making) = Some(Making { batch_id, item, fate: Fate::Wanted });
+    }
+
+    /// True when just this clip is being made already (a sentence of the plan that the player needs now, or one that was
+    /// cancelled and is wanted again): its one answer is the answer to this request, too.
+    fn joins_the_one_in_the_making(&self, batch_id: u32, item: &Item) -> bool {
+        let mut making = lock(&self.making);
+        let same = making
+            .as_mut()
+            .filter(|making| making.fate != Fate::Stale)
+            .filter(|making| (making.item.item_id, &making.item.voice_id, &making.item.text) == (item.item_id, &item.voice_id, &item.text));
+        let Some(making) = same else { return false };
+        making.batch_id = batch_id;
+        making.fate = Fate::Wanted;
+        true
+    }
+
+    fn cancel_the_one_in_the_making(&self, scope: CancelScope) {
+        if let Some(making) = lock(&self.making).as_mut()
+            && making.fate == Fate::Wanted
+            && (scope == CancelScope::All || scope == CancelScope::Batch(making.batch_id))
+        {
+            making.fate = Fate::Cancelled;
+        }
+    }
+
+    /// Ends the making with its answer; false when nobody wants it any more. Both in one step: a request that comes
+    /// meanwhile either still joins and gets this answer, or finds nothing in the making.
+    fn finish(&self, answer: Vec<ServerMessage>) -> bool {
+        let mut making = lock(&self.making);
+        let is_wanted = making.take().is_some_and(|making| making.fate == Fate::Wanted) && !self.closed.load(Ordering::SeqCst);
+        if is_wanted {
+            answer.into_iter().for_each(|message| self.send(message));
+        }
+        is_wanted
     }
 
     /// Queues `message` for the writer. A phone that sends without reading would grow the queue for as long as it
@@ -116,11 +195,21 @@ impl SessionHandle {
         if self.closed.swap(true, Ordering::SeqCst) {
             return;
         }
-        *lock(&self.closed_by_us) = Some(reason);
+        *lock(&self.closed_by_us) = Some((reason, Instant::now()));
         self.send(ServerMessage::Bye(reason));
         let _ = self.outbox.send(Outgoing::Close);
         // The engine goes with the session at once, so an engine reload never waits on it.
         lock(&self.engine).take();
+    }
+
+    pub(crate) fn has_said_goodbye_for(&self, duration: Duration) -> bool {
+        lock(&self.closed_by_us).is_some_and(|(_, since)| since.elapsed() >= duration)
+    }
+
+    /// Ends the connection wherever its reader and writer are, with all that still waits to be written.
+    pub(crate) fn cut(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        let _ = self.socket.shutdown(Shutdown::Both);
     }
 
     /// True when `own` differs from what this phone was last told.
@@ -130,18 +219,6 @@ impl SessionHandle {
 
     pub(crate) fn send_load(&self, queued: usize, own_listener: bool) {
         self.send(ServerMessage::Load(Load { queue_items: u32::try_from(queued).unwrap_or(u32::MAX), own_listener }));
-    }
-
-    /// How many of `wanted` new items this phone may still queue this minute.
-    fn take_budget(&self, wanted: usize) -> usize {
-        let now = Instant::now();
-        let mut recent = lock(&self.recent_items);
-        while recent.front().is_some_and(|at| now.duration_since(*at) > BUDGET_WINDOW) {
-            recent.pop_front();
-        }
-        let allowed = wanted.min(PHONE_ITEMS_PER_MINUTE.saturating_sub(recent.len()));
-        recent.extend(std::iter::repeat_n(now, allowed));
-        allowed
     }
 }
 
@@ -187,36 +264,28 @@ pub(super) fn serve_session(shared: &Arc<Shared>, stream: TcpStream, from: IpAdd
 
     let (outbox, outgoing) = mpsc::channel();
     let key = shared.next_key.fetch_add(1, Ordering::SeqCst);
-    let handle = Arc::new(SessionHandle {
-        key,
-        peer: peer.clone(),
-        phone_minor: hello.proto_minor,
-        outbox,
-        outbox_bytes: AtomicUsize::new(0),
-        socket: stream.try_clone()?,
-        engine: Mutex::new(None),
-        making: Mutex::new(None),
-        discard_current: AtomicBool::new(false),
-        closed: AtomicBool::new(false),
-        closed_by_us: Mutex::new(None),
-        own_listener_sent: AtomicBool::new(false),
-        recent_items: Mutex::new(VecDeque::new()),
-        last_sent: Mutex::new(Instant::now()),
-    });
+    let handle = Arc::new(SessionHandle::new(key, peer.clone(), hello.proto_minor, outbox, stream.try_clone()?));
+    let telling = lock(&shared.telling);
     {
         let mut sessions = lock(&shared.sessions);
-        // A phone that reconnects replaces its old session.
-        let old: Vec<_> = sessions.values().filter(|session| session.peer.peer_id == peer.peer_id).cloned().collect();
-        old.iter().for_each(|session| session.close(ByeReason::Quit));
-        if sessions.len() - old.len() >= MAX_SESSIONS {
+        // A phone that reconnects replaces its old session. Nobody is at the other end of that any more, so it needs no goodbye.
+        let (old, others): (Vec<_>, Vec<_>) = sessions.values().cloned().partition(|session| session.peer.peer_id == peer.peer_id);
+        for session in &old {
+            session.close(ByeReason::Quit);
+            session.cut();
+        }
+        let phones: HashSet<_> = others.iter().map(|session| &session.peer.peer_id).collect();
+        if old.len() > MAX_ENDING_SESSIONS || phones.len() >= MAX_SESSIONS {
             drop(sessions);
+            drop(telling);
             send(&channel, &mut writer, &ServerMessage::Bye(ByeReason::Quit))?;
             return Err(LinkError::LimitExceeded("sessions"));
         }
         sessions.insert(key, handle.clone());
     }
-    info!(service = SERVICE, peer = peer.peer_id.short(), proto_minor = hello.proto_minor, "Phone session started");
+    phone_log!(info, shared, peer = peer.peer_id.short(), proto_minor = hello.proto_minor, "Phone session started");
     shared.notify(ServerEvent::SessionStarted { peer: peer.clone(), app_version: hello.app_version.clone() });
+    drop(telling);
 
     let writer_thread = {
         let handle = handle.clone();
@@ -226,7 +295,8 @@ pub(super) fn serve_session(shared: &Arc<Shared>, stream: TcpStream, from: IpAdd
     let (end, spawn_error) = match writer_thread {
         Ok(writer_thread) => {
             let reader = SessionReader { shared, handle: &handle, opener, reader, phone_app_version: hello.app_version, last_received: Instant::now() };
-            let end = reader.run();
+            // Also after a panic the session has to leave the list below.
+            let end = catch_unwind(AssertUnwindSafe(|| reader.run())).unwrap_or(SessionEnd::Broken);
             handle.closed.store(true, Ordering::SeqCst);
             let _ = handle.outbox.send(Outgoing::Close);
             let _ = writer_thread.join();
@@ -241,26 +311,29 @@ pub(super) fn serve_session(shared: &Arc<Shared>, stream: TcpStream, from: IpAdd
     let _ = stream.shutdown(Shutdown::Both);
     lock(&handle.engine).take();
 
-    let removed = {
+    let end = lock(&handle.closed_by_us).map_or(end, |(reason, _)| SessionEnd::Closed(reason));
+    let telling = lock(&shared.telling);
+    let is_gone = {
         let mut sessions = lock(&shared.sessions);
-        let removed = sessions.get(&key).is_some_and(|session| Arc::ptr_eq(session, &handle));
-        if removed {
-            sessions.remove(&key);
-        }
-        removed
+        sessions.remove(&key);
+        !sessions.values().any(|session| session.peer.peer_id == peer.peer_id)
     };
     lock(&shared.queue).remove_session(key);
-    let end = lock(&handle.closed_by_us).map_or(end, SessionEnd::Closed);
-    info!(service = SERVICE, peer = peer.peer_id.short(), end = ?end, "Phone session ended");
-    if removed {
+    phone_log!(info, shared, peer = peer.peer_id.short(), end = ?end, "Phone session ended");
+    if is_gone {
         shared.notify(ServerEvent::SessionEnded { peer_id: peer.peer_id, end });
     }
+    drop(telling);
     spawn_error.map_or(Ok(()), |error| Err(error.into()))
 }
 
 fn write_loop(handle: &SessionHandle, channel: &Channel, mut writer: TcpStream, outgoing: &Receiver<Outgoing>) {
     while let Ok(next) = outgoing.recv() {
         match next {
+            // Only the goodbye still goes out of a session that has ended.
+            Outgoing::Message(message, cost) if handle.closed.load(Ordering::SeqCst) && !matches!(message, ServerMessage::Bye(_)) => {
+                handle.outbox_bytes.fetch_sub(cost, Ordering::SeqCst);
+            }
             Outgoing::Message(message, cost) => {
                 let sent = send(channel, &mut writer, &message);
                 handle.outbox_bytes.fetch_sub(cost, Ordering::SeqCst);
@@ -303,6 +376,8 @@ impl SessionReader<'_> {
                     match message {
                         Ok(ClientMessage::Bye(reason)) => return SessionEnd::Bye(reason),
                         Ok(message) => {
+                            let wait = lock(&self.shared.queue).count_message(&self.handle.peer.peer_id, Instant::now());
+                            thread::sleep(wait);
                             if let Err(error) = self.handle_message(message) {
                                 debug!(service = SERVICE, error = %error, "Session message refused");
                                 return SessionEnd::Broken;
@@ -345,16 +420,19 @@ impl SessionReader<'_> {
     fn open(&self, open: Open) {
         // A new Open replaces the engine; whatever was queued for the old one is dropped.
         self.cancel(CancelScope::All);
+        if let Some(making) = lock(&self.handle.making).as_mut() {
+            making.fate = Fate::Stale;
+        }
         lock(&self.handle.engine).take();
         match self.shared.deps.engines.open(&open.engine_id, &open.revision) {
             Ok(engine) => {
                 let ready = Ready { engine_id: engine.engine_id(), revision: engine.revision(), sample_rate: engine.sample_rate(), voices: engine.voices() };
-                info!(service = SERVICE, peer = self.handle.peer.peer_id.short(), engine_id = %ready.engine_id, "Engine opened for a phone");
+                phone_log!(info, self.shared, peer = self.handle.peer.peer_id.short(), engine_id = %ready.engine_id, "Engine opened for a phone");
                 *lock(&self.handle.engine) = Some(engine);
                 self.handle.send(ServerMessage::Ready(ready));
             }
             Err(refusal) => {
-                info!(service = SERVICE, peer = self.handle.peer.peer_id.short(), engine_id = %open.engine_id, refusal = ?refusal, "Engine refused for a phone");
+                phone_log!(info, self.shared, peer = self.handle.peer.peer_id.short(), engine_id = %open.engine_id, refusal = ?refusal, "Engine refused for a phone");
                 self.handle.send(ServerMessage::Refused(refusal.clone()));
                 self.shared.notify(ServerEvent::Refused {
                     peer_id: self.handle.peer.peer_id.clone(),
@@ -374,32 +452,44 @@ impl SessionReader<'_> {
         };
         let (known, unknown): (Vec<Item>, Vec<Item>) = items.into_iter().partition(|item| voices.contains(&item.voice_id));
         unknown.iter().for_each(|item| self.fail(item.item_id, VOICE_UNKNOWN));
-        let room = MAX_QUEUED_ITEMS_PER_PHONE.saturating_sub(lock(&self.shared.queue).len_of(self.handle.key));
-        let allowed = self.handle.take_budget(known.len().min(room));
-        if allowed < known.len() {
-            warn!(service = SERVICE, peer = self.handle.peer.peer_id.short(), refused = known.len() - allowed, room, "Phone over its item budget");
+        let (known, too_long): (Vec<Item>, Vec<Item>) = known.into_iter().partition(|item| spoken_length(&item.text) <= MAX_SPOKEN_LENGTH);
+        let mut queue = lock(&self.shared.queue);
+        for item in &too_long {
+            queue.withdraw(self.handle.key, item.item_id);
+            // What a phone always heard of a sentence whose clip is too long to send: it speaks it itself.
+            self.fail(item.item_id, SYNTHESIS_FAILED);
         }
-        known[allowed..].iter().for_each(|item| self.fail(item.item_id, HELPER_BUSY));
-        let accepted: Vec<Item> = known.into_iter().take(allowed).collect();
+        if !too_long.is_empty() {
+            phone_log!(info, self.shared, peer = self.handle.peer.peer_id.short(), items = too_long.len(), "Too long to make for a phone");
+        }
+        let known: Vec<Item> = known.into_iter().filter(|item| !self.handle.joins_the_one_in_the_making(batch_id, item)).collect();
+        let room = MAX_QUEUED_ITEMS_PER_PHONE.saturating_sub(queue.len_of(self.handle.key));
+        // The rest of a phone's plan can wait, a sentence its player stands before can't: the phone makes that one itself.
+        let has_to_wait = queue.is_over_budget(&self.handle.peer.peer_id, Instant::now(), true) && self.shared.has_own_work();
+        let (mut accepted, mut refused): (Vec<Item>, Vec<Item>) = known.into_iter().partition(|item| !(item.urgent && has_to_wait));
+        refused.extend(accepted.split_off(room.min(accepted.len())));
+        if !refused.is_empty() {
+            phone_log!(warn, self.shared, peer = self.handle.peer.peer_id.short(), refused = refused.len(), room, "Phone over its item budget");
+        }
+        for item in refused {
+            queue.withdraw(self.handle.key, item.item_id);
+            self.fail(item.item_id, HELPER_BUSY);
+        }
         if accepted.is_empty() {
             return;
         }
-        let queued = {
-            let mut queue = lock(&self.shared.queue);
-            queue.push(self.handle.key, batch_id, accepted);
-            queue.len_of(self.handle.key)
-        };
+        queue.push(self.handle.key, &self.handle.peer.peer_id, batch_id, accepted);
+        let queued = queue.len_of(self.handle.key);
+        drop(queue);
         self.shared.work.notify_all();
         self.shared.notify(ServerEvent::Activity { peer_id: self.handle.peer.peer_id.clone(), queued, making: self.handle.is_making() });
     }
 
     fn cancel(&self, scope: CancelScope) {
-        let removed = lock(&self.shared.queue).cancel(self.handle.key, scope);
-        if let Some((batch, _)) = *lock(&self.handle.making)
-            && (scope == CancelScope::All || scope == CancelScope::Batch(batch))
-        {
-            self.handle.discard_current.store(true, Ordering::SeqCst);
-        }
+        let mut queue = lock(&self.shared.queue);
+        let removed = queue.cancel(self.handle.key, scope);
+        self.handle.cancel_the_one_in_the_making(scope);
+        drop(queue);
         debug!(service = SERVICE, peer = self.handle.peer.peer_id.short(), removed, "Phone items cancelled");
     }
 
@@ -410,75 +500,67 @@ impl SessionReader<'_> {
 
 /// One item at a time for all phones, through the gate.
 pub(super) fn maker_loop(shared: &Arc<Shared>) {
-    while !shared.stopping.load(Ordering::SeqCst) {
-        let next = {
-            let mut queue = lock(&shared.queue);
-            loop {
-                if shared.stopping.load(Ordering::SeqCst) {
-                    return;
-                }
-                if let Some(next) = queue.pop() {
-                    break next;
-                }
-                queue = shared.work.wait_timeout(queue, crate::socket::POLL).unwrap_or_else(std::sync::PoisonError::into_inner).0;
-            }
-        };
-        let Some(session) = lock(&shared.sessions).get(&next.session).cloned() else { continue };
-        if session.closed.load(Ordering::SeqCst) {
-            continue;
-        }
+    while let Some(next) = next_item(shared) {
+        let Some((session, next)) = next else { continue };
+        let item_id = next.item.item_id;
+        let failed = |error| vec![ServerMessage::ItemFailed { item_id, error }];
         let Some(engine) = lock(&session.engine).clone() else {
-            session.send(ServerMessage::ItemFailed { item_id: next.item.item_id, error: item_error(ENGINE_UNAVAILABLE) });
+            session.finish(failed(item_error(ENGINE_UNAVAILABLE)));
             continue;
         };
         if session.is_backlogged() {
-            debug!(service = SERVICE, peer = session.peer.peer_id.short(), item_id = next.item.item_id, "Item refused: the phone is behind on reading clips");
-            session.send(ServerMessage::ItemFailed { item_id: next.item.item_id, error: item_error(HELPER_BUSY) });
+            debug!(service = SERVICE, peer = session.peer.peer_id.short(), item_id, "Item refused: the phone is behind on reading clips");
+            session.finish(failed(item_error(HELPER_BUSY)));
             continue;
         }
-        *lock(&session.making) = Some((next.batch_id, next.item.item_id));
-        session.discard_current.store(false, Ordering::SeqCst);
         notify_activity(shared, &session);
 
         let priority = if next.urgent { GatePriority::PhoneUrgent } else { GatePriority::PhoneFill };
         let text = speakable_text(&next.item.text);
         let started = Instant::now();
-        let result = {
+        let (result, worked) = {
             let _turn = shared.deps.gate.acquire(priority);
-            engine.synthesize(&text, &next.item.voice_id)
+            let begun = Instant::now();
+            // A voice that panics costs this item, not the one thread that makes them all.
+            let made = catch_unwind(AssertUnwindSafe(|| engine.synthesize(&text, &next.item.voice_id)));
+            (made.unwrap_or_else(|_| Err(item_error(SYNTHESIS_FAILED))), begun.elapsed())
         };
+        if shared.has_own_work() {
+            lock(&shared.queue).count_work(&session.peer.peer_id, worked, Instant::now());
+        }
         let make_ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
+        let sample_rate = engine.sample_rate();
         drop(engine);
-        *lock(&session.making) = None;
 
-        if session.discard_current.load(Ordering::SeqCst) || session.closed.load(Ordering::SeqCst) {
-            debug!(service = SERVICE, item_id = next.item.item_id, "Made item discarded (cancelled)");
+        let text_length = clip_text_length(&next.item.text, session.phone_minor);
+        let clip = result.and_then(|samples| clip_messages(item_id, text_length, &samples, sample_rate, make_ms));
+        let error = clip.as_ref().err().map(|error| error.name.clone());
+        if !session.finish(clip.unwrap_or_else(failed)) {
+            debug!(service = SERVICE, item_id, "Made item discarded (cancelled)");
+        } else if let Some(error) = error {
+            phone_log!(warn, shared, item_id, error = %error, "Clip failed for a phone");
         } else {
-            let text_length = clip_text_length(&next.item.text, session.phone_minor);
-            match result.and_then(|samples| clip_messages(next.item.item_id, text_length, &samples, sample_rate_of(&session), make_ms)) {
-                Ok(messages) => {
-                    debug!(
-                        service = SERVICE,
-                        peer = session.peer.peer_id.short(),
-                        item_id = next.item.item_id,
-                        make_ms,
-                        urgent = next.urgent,
-                        "Clip made for a phone"
-                    );
-                    messages.into_iter().for_each(|message| session.send(message));
-                }
-                Err(error) => {
-                    warn!(service = SERVICE, item_id = next.item.item_id, error = %error.name, "Clip failed for a phone");
-                    session.send(ServerMessage::ItemFailed { item_id: next.item.item_id, error });
-                }
-            }
+            debug!(service = SERVICE, peer = session.peer.peer_id.short(), item_id, make_ms, urgent = next.urgent, "Clip made for a phone");
         }
         notify_activity(shared, &session);
     }
 }
 
-fn sample_rate_of(session: &SessionHandle) -> Option<u32> {
-    lock(&session.engine).as_ref().map(|engine| engine.sample_rate())
+/// Waits for the next item; from here on it is the one its session is making. `None` when the server stops,
+/// `Some(None)` for an item whose session is gone.
+fn next_item(shared: &Shared) -> Option<Option<(Arc<SessionHandle>, Queued)>> {
+    let mut queue = lock(&shared.queue);
+    while !shared.stopping.load(Ordering::SeqCst) {
+        if let Some(next) = queue.pop(Instant::now(), shared.has_own_work()) {
+            let session = lock(&shared.sessions).get(&next.session).filter(|session| !session.closed.load(Ordering::SeqCst)).cloned();
+            return Some(session.map(|session| {
+                session.begin(next.batch_id, next.item.clone());
+                (session, next)
+            }));
+        }
+        queue = shared.work.wait_timeout(queue, crate::socket::POLL).unwrap_or_else(std::sync::PoisonError::into_inner).0;
+    }
+    None
 }
 
 fn notify_activity(shared: &Shared, session: &SessionHandle) {
@@ -488,8 +570,7 @@ fn notify_activity(shared: &Shared, session: &SessionHandle) {
 
 /// PCM16 (the WAV encoder's rule), padded to one FLAC block, bounded like the phone bounds it (`text_length`:
 /// [`clip_text_length`]), then FLAC in chunks.
-fn clip_messages(item_id: u32, text_length: usize, samples: &[f32], sample_rate: Option<u32>, make_ms: u32) -> Result<Vec<ServerMessage>, ItemError> {
-    let sample_rate = sample_rate.ok_or_else(|| item_error(ENGINE_UNAVAILABLE))?;
+fn clip_messages(item_id: u32, text_length: usize, samples: &[f32], sample_rate: u32, make_ms: u32) -> Result<Vec<ServerMessage>, ItemError> {
     let mut pcm: Vec<i16> = samples.iter().map(|&sample| pcm16_from_f32(sample)).collect();
     if pcm.len() < MIN_CLIP_SAMPLES {
         pcm.resize(MIN_CLIP_SAMPLES, 0);
@@ -516,4 +597,32 @@ fn clip_messages(item_id: u32, text_length: usize, samples: &[f32], sample_rate:
             }))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+
+    use super::*;
+    use crate::identity::StaticKeys;
+
+    /// A phone that asks and never reads would make the computer keep every answer.
+    #[test]
+    fn a_session_ends_when_too_much_waits_for_its_phone() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let keys = StaticKeys::generate().unwrap();
+        let peer = PeerRecord { peer_id: keys.peer_id(), name: "Phone".into(), static_public: *keys.public() };
+        let (outbox, waiting) = mpsc::channel();
+        let handle = SessionHandle::new(1, peer, PROTOCOL_MINOR, outbox, socket);
+
+        let mut sent = 0;
+        while !handle.closed.load(Ordering::SeqCst) && sent < MAX_OUTBOX_BYTES {
+            handle.send(ServerMessage::Pong { t_ms: 0 });
+            sent += 1;
+        }
+
+        assert_eq!(waiting.try_iter().filter(|waiting| matches!(waiting, Outgoing::Message(..))).count(), MAX_OUTBOX_BYTES / MESSAGE_OVERHEAD_BYTES);
+        assert_eq!(sent, MAX_OUTBOX_BYTES / MESSAGE_OVERHEAD_BYTES + 1);
+    }
 }

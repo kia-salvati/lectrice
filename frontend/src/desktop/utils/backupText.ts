@@ -65,14 +65,14 @@ export const summaryLines = ({ booksHere, booksMissing, booksWithNothing, booksS
 
 export const reportTitle = ({ booksFailed }: RestoreReport): string => (booksFailed > 0 ? 'Not everything was restored' : 'Backup restored');
 
-/** What it came to. A line only where it says something. */
-export const reportLines = ({ booksUpdated, booksUnchanged, booksWaiting, booksLeftOut, booksWithNothing, booksSkipped, booksFailed, bookmarksLeftOut, notesLeftOut, notesReplaced, notesNotUsed, openBookKeptPlace, settings }: RestoreReport): string[] => [
+/** What it came to. A line only where it says something. `openBooks`: how many were named as open; the core doesn't say which of them had another place. */
+export const reportLines = ({ booksUpdated, booksUnchanged, booksWaiting, booksLeftOut, booksWithNothing, booksSkipped, booksFailed, bookmarksLeftOut, notesLeftOut, notesReplaced, notesNotUsed, openBookKeptPlace, settings }: RestoreReport, openBooks: number): string[] => [
   ...(booksFailed > 0 ? [`${books(booksFailed)} could not be changed and ${booksFailed === 1 ? 'is' : 'are'} as before. Restore the backup again to try once more`] : []),
   ...(booksUpdated > 0 ? [`${books(booksUpdated)} restored`] : []),
   ...(booksUnchanged > 0 ? [`${books(booksUnchanged)} had everything already`] : []),
   ...(booksWaiting > 0 ? [`${books(booksWaiting)} ${booksWaiting === 1 ? 'waits for its PDF: open it, and it continues' : 'wait for their PDF: open it, and they continue'} at the old place`] : []),
   ...withNothing(booksWithNothing, 'had'),
-  ...(openBookKeptPlace ? ['The open book kept its place'] : []),
+  ...(openBookKeptPlace ? [openBooks > 1 ? 'The open books kept their places' : 'The open book kept its place'] : []),
   ...(settings !== null ? ['The settings from the backup are in use'] : []),
   ...(notesReplaced > 0 ? [notesReplaced === 1 ? '1 note here was replaced by the one in the backup, which was changed later' : `${formatCount(notesReplaced)} notes here were replaced by the ones in the backup, which were changed later`] : []),
   ...(notesNotUsed > 0 ? [notesNotUsed === 1 ? '1 note in the backup was not used: its bookmark has another one here' : `${formatCount(notesNotUsed)} notes in the backup were not used: their bookmarks have others here`] : []),

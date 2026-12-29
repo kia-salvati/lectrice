@@ -12,7 +12,7 @@ interface NoteCardProps {
   card: NoteCardState;
   /** The note as it is kept; null without one. */
   note: string | null;
-  /** "p. 265" */
+  /** "p. 265"; empty for a note whose sentence isn't in the text any more. */
   pageText: string;
   onWrite: (text: string) => void;
   /** The cursor is in the field. */
@@ -84,7 +84,7 @@ export const NoteCard = ({ blockIndex, ...props }: NoteCardProps & { blockIndex:
 
 /** The same card in the middle of the window, opened from the list: the book behind it doesn't move. */
 export const NoteDialog = (props: NoteCardProps) => (
-  <ModalDialog title={`Bookmark · ${props.pageText}`} onClose={props.onClose} footer={<div className={`${styles.foot} ${styles.wideFoot}`}><NoteActions {...props} /></div>}>
+  <ModalDialog title={props.pageText === '' ? 'Bookmark' : `Bookmark · ${props.pageText}`} onClose={props.onClose} footer={<div className={`${styles.foot} ${styles.wideFoot}`}><NoteActions {...props} /></div>}>
     <div onKeyDown={(event) => {
       if (event.key !== 'Escape' && isClosingKey(event) && !isComposing(event)) props.onClose();
     }}><NoteBody {...props} /></div>

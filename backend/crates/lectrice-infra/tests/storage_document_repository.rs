@@ -4,9 +4,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use lectrice_domain::{
-    AppError, AppResult, Block, BlockKind, Bookmark, BoundingBox, Document, DocumentId, DocumentMeta, DocumentReader, DocumentWriter, EncodedImage, ErrorName,
-    FailedUpdate, FigureImage, FigureRegion, ImageFormat, ImageId, ListOptions, PageLabel, PendingFigure, PendingFigures, Sentence, SentenceId, Timestamp,
-    TocEntry,
+    AppError, AppResult, Block, BlockKind, BookLength, Bookmark, BoundingBox, Document, DocumentId, DocumentMeta, DocumentReader, DocumentWriter, EncodedImage,
+    ErrorName, FailedUpdate, FigureImage, FigureRegion, ImageFormat, ImageId, ListOptions, PageLabel, PendingFigure, PendingFigures, Sentence, SentenceId,
+    Timestamp, TocEntry,
 };
 use lectrice_infra::FsDocumentRepository;
 use tempfile::TempDir;
@@ -147,7 +147,7 @@ fn unknown_document_is_none() {
 }
 
 #[test]
-fn library_layout_has_only_the_three_files() {
+fn library_layout_has_only_the_four_files() {
     let data_dir = TempDir::new().unwrap();
     let repository = FsDocumentRepository::new(data_dir.path());
     let saved = document(id_for(1));
@@ -157,7 +157,7 @@ fn library_layout_has_only_the_three_files() {
     repository.mark_opened(&saved.id, at(8)).unwrap();
 
     let directory = data_dir.path().join("library").join(saved.id.as_str());
-    assert_eq!(file_names(&directory), ["document.json", "meta.json", "original.pdf"]);
+    assert_eq!(file_names(&directory), ["document.json", "length.json", "meta.json", "original.pdf"]);
 }
 
 #[test]
@@ -315,15 +315,15 @@ fn a_deleted_document_is_gone_with_its_folder() {
     repository.delete(&saved.id).unwrap();
 }
 
-/// A document's disk use is its three files.
+/// A document's disk use is its four files.
 #[test]
-fn library_usage_is_the_size_of_the_three_files() {
+fn library_usage_is_the_size_of_the_four_files() {
     let data_dir = TempDir::new().unwrap();
     let repository = FsDocumentRepository::new(data_dir.path());
     let saved = document(id_for(1));
     repository.save(&saved, PDF_BYTES, &meta(5)).unwrap();
     let folder = data_dir.path().join("library").join(saved.id.as_str());
-    let expected: u64 = ["original.pdf", "document.json", "meta.json"].iter().map(|file| fs::metadata(folder.join(file)).unwrap().len()).sum();
+    let expected: u64 = ["original.pdf", "document.json", "meta.json", "length.json"].iter().map(|file| fs::metadata(folder.join(file)).unwrap().len()).sum();
 
     assert_eq!(repository.library_usage().unwrap()[0].bytes, expected);
 }
@@ -461,6 +461,82 @@ fn saved_by_0_4_0(data_dir: &Path, book: &Document) -> std::path::PathBuf {
         "sourceFileName":"a-book.pdf","pageCount":12,"sentenceCount":4,"cleanerVersion":1}"#;
     fs::write(folder.join("meta.json"), meta).unwrap();
     folder.join("meta.json")
+}
+
+/// Its text has no numbers yet: the list doesn't wait for them, and they are kept once they were counted.
+#[test]
+fn a_book_of_an_older_version_gets_its_length_afterwards() {
+    let data_dir = TempDir::new().unwrap();
+    let book = document(id_for(1));
+    saved_by_0_4_0(data_dir.path(), &book);
+    let repository = FsDocumentRepository::new(data_dir.path());
+    let reading = || repository.list_recent(ListOptions::default()).unwrap().items[0].reading.clone();
+    assert_eq!(reading(), None);
+
+    let of_another_text = BookLength::of(&Document { cleaner_version: 2, ..book.clone() });
+    repository.save_length(&book.id, &of_another_text).unwrap();
+    assert_eq!(reading(), None);
+
+    let length = BookLength::of(&book);
+    repository.save_length(&book.id, &length).unwrap();
+    assert_eq!(reading(), Some(length.progress_at(Some(SentenceId(2)))));
+    assert!(reading().unwrap().left.text.chars == 0 && reading().unwrap().is_finished, "the place is the last line of the code");
+
+    repository.save_length(&id_for(7), &length).unwrap();
+    assert!(!data_dir.path().join("library").join(id_for(7).as_str()).exists(), "a book that is gone doesn't come back");
+}
+
+#[test]
+fn what_is_left_follows_the_place_and_a_new_text() {
+    let data_dir = TempDir::new().unwrap();
+    let repository = FsDocumentRepository::new(data_dir.path());
+    let saved = document(id_for(1));
+    repository.save(&saved, PDF_BYTES, &meta(5)).unwrap();
+    let chars_left = || repository.find_summary(&saved.id).unwrap().unwrap().reading.unwrap().left.text.chars;
+    assert_eq!(chars_left(), 8);
+    save_position(&repository, &saved.id, moved_to(1)).unwrap();
+    assert_eq!(chars_left(), 4);
+
+    let mut newer = Document { cleaner_version: 2, ..saved.clone() };
+    newer.blocks[0].sentences[1].text = "Two and a half.".into();
+    repository.replace(&newer, PDF_BYTES, &meta(6), &Some).unwrap();
+    assert_eq!(chars_left(), 15);
+}
+
+/// Only a number less to show, and it is counted again.
+#[test]
+fn a_damaged_length_file_costs_only_the_length() {
+    let data_dir = TempDir::new().unwrap();
+    let repository = FsDocumentRepository::new(data_dir.path());
+    let saved = document(id_for(1));
+    repository.save(&saved, PDF_BYTES, &meta(5)).unwrap();
+    let path = data_dir.path().join("library").join(saved.id.as_str()).join("length.json");
+    let whole = fs::read(&path).unwrap();
+    for damaged in [&whole[..whole.len() / 2], b"", b"[]", b"{}"] {
+        fs::write(&path, damaged).unwrap();
+        let summary = repository.find_summary(&saved.id).unwrap().unwrap();
+        assert_eq!((summary.title.as_str(), summary.reading), ("A Book", None));
+        assert!(repository.list_damaged().unwrap().is_empty() && repository.find(&saved.id).unwrap().is_some());
+    }
+    repository.save_length(&saved.id, &BookLength::of(&saved)).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), whole);
+}
+
+#[test]
+fn books_are_listed_by_a_rule_for_their_names() {
+    let data_dir = TempDir::new().unwrap();
+    let repository = FsDocumentRepository::new(data_dir.path());
+    for number in 1..=5 {
+        repository.save(&document(id_for(number)), PDF_BYTES, &meta(i64::from(number))).unwrap();
+    }
+    repository.set_custom_title(&id_for(2), Some("Shore Birds")).unwrap();
+    repository.set_custom_title(&id_for(4), Some("Shore Lines")).unwrap();
+    let shore = |title: &str, file_name: &str| title.starts_with("Shore") && file_name == "a-book.pdf";
+
+    let page = repository.list_named(ListOptions { limit: Some(1), offset: Some(1) }, &shore).unwrap();
+
+    assert_eq!((page.total, page.items.len(), page.items[0].title.as_str()), (2, 1, "Shore Birds"), "the newest first");
+    assert_eq!(repository.list_recent(ListOptions::default()).unwrap().total, 5);
 }
 
 fn json(path: &Path) -> serde_json::Value {
@@ -779,7 +855,7 @@ fn a_damaged_book_is_saved_anew_with_one_copy_of_what_was_damaged() {
 
         assert_eq!(repository.find_summary(&book.id).unwrap().unwrap().last_sentence_id, Some(SentenceId(2)));
         assert_eq!(fs::read(folder.join("meta.damaged.json")).unwrap(), torn);
-        assert_eq!(file_names(&folder), ["document.json", "meta.damaged.json", "meta.json", "original.pdf"]);
+        assert_eq!(file_names(&folder), ["document.json", "length.json", "meta.damaged.json", "meta.json", "original.pdf"]);
         assert!(repository.list_damaged().unwrap().is_empty());
     }
 

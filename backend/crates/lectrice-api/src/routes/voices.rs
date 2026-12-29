@@ -3,11 +3,11 @@ use axum::extract::{Path, State};
 use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use lectrice_app::UseCase;
-use lectrice_app::speech::VoiceList;
-use lectrice_domain::{Voice, VoiceId};
-use serde::Serialize;
+use lectrice_app::speech::{VoiceList, VoiceSampleArgs};
+use lectrice_domain::{PauseStyle, Voice, VoiceId};
+use serde::{Deserialize, Serialize};
 
-use super::extract::{CancelOnDrop, invalid, run_blocking};
+use super::extract::{CancelOnDrop, ValidQuery, invalid, run_blocking};
 use crate::context::Ctx;
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -30,16 +30,33 @@ pub async fn list_voices(State(state): State<AppState>, Ctx(ctx): Ctx) -> Result
     Ok(present(list))
 }
 
-/// `GET /api/voices/{voiceId}/sample`: the voice reading one fixed sentence (made once, then kept).
-pub async fn get_voice_sample(State(state): State<AppState>, Ctx(ctx): Ctx, Path(voice): Path<String>) -> Result<Response, ApiError> {
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SampleQuery {
+    pauses: Option<PauseStyle>,
+}
+
+/// `GET /api/voices/{voiceId}/sample`: the voice reading one fixed sentence (made once, then kept). With `?pauses=natural` it reads a title
+/// and three sentences instead, with the pauses of that setting. Cancelled as an import is.
+pub async fn get_voice_sample(
+    State(state): State<AppState>,
+    Ctx(ctx): Ctx,
+    Path(voice): Path<String>,
+    ValidQuery(SampleQuery { pauses }): ValidQuery<SampleQuery>,
+) -> Result<Response, ApiError> {
     let voice = voice.trim();
     if voice.is_empty() {
         return Err(invalid("voiceId must not be empty"));
     }
-    let voice_id = VoiceId::new(voice);
+    let args = VoiceSampleArgs { voice_id: VoiceId::new(voice), pauses };
     let speech = state.services.speech()?;
+    let running = state.running.start(&ctx);
     let _cancel_on_disconnect = CancelOnDrop(ctx.cancellation.clone());
-    let sample = run_blocking(move || speech.voice_sample.run(&ctx, voice_id)).await?;
+    let sample = run_blocking(move || {
+        let _running = running;
+        speech.voice_sample.run(&ctx, args)
+    })
+    .await?;
     Ok(([(CONTENT_TYPE, sample.mime_type)], sample.bytes).into_response())
 }
 
@@ -72,6 +89,24 @@ mod tests {
         assert!(app.data_dir.path().join("samples/fake-engine/af_heart.v1.wav").is_file());
         let (status, body) = app.json(get("/api/voices/zz_nobody/sample")).await;
         assert_eq!((status, error_name(&body)), (StatusCode::BAD_REQUEST, "VoiceUnknown"));
+    }
+
+    #[tokio::test]
+    async fn the_pauses_can_be_heard_with_a_sample_of_their_own() {
+        let app = TestApp::new();
+        let mut lengths = Vec::new();
+        for pauses in ["short", "natural", "long"] {
+            let (status, _, bytes) = app.send(get(&format!("/api/voices/af_heart/sample?pauses={pauses}"))).await;
+            assert_eq!(status, StatusCode::OK);
+            lengths.push(bytes.len());
+        }
+
+        assert!(lengths.is_sorted_by(|shorter, longer| shorter < longer), "{lengths:?}");
+        assert_eq!(app.engine.calls(), 4, "a title and three sentences, made once");
+        for wrong in ["pauses=huge", "pauses=", "style=long"] {
+            let (status, body) = app.json(get(&format!("/api/voices/af_heart/sample?{wrong}"))).await;
+            assert_eq!((status, error_name(&body)), (StatusCode::BAD_REQUEST, "RequestInvalid"), "{wrong}");
+        }
     }
 
     #[tokio::test]

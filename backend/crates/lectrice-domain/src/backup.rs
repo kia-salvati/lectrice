@@ -8,11 +8,10 @@ use std::marker::PhantomData;
 use serde::de::{Error as _, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::audiobook::is_plain_id;
+use crate::backup_settings::BackupSettings;
 use crate::bookmarks::{Bookmark, MAX_BOOKMARKS, nearest_free};
 use crate::clock::Timestamp;
 use crate::document::{Document, DocumentMeta};
-use crate::export::ExportSpeed;
 use crate::ids::{DocumentId, SentenceId};
 use crate::names::{MAX_BOOK_NAME_CHARS, clean_name};
 use crate::notes::{Choice, checked_note, choose};
@@ -24,9 +23,6 @@ const MAX_WAITING_BOOKMARKS: usize = 20_000;
 /// The same for the characters of their notes.
 const MAX_WAITING_NOTE_CHARS: usize = 500_000;
 const MAX_APP_VERSION_CHARS: usize = 40;
-/// Pixels; each device rounds to a size of its own.
-const TEXT_SIZES: std::ops::RangeInclusive<u32> = 8..=100;
-const THEMES: [&str; 4] = ["system", "light", "dark", "black"];
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Backup {
@@ -50,48 +46,6 @@ pub enum BackupDevice {
     Android,
     #[serde(other)]
     Other,
-}
-
-/// The settings the shells keep. What a device doesn't have, or a backup doesn't say, is `None`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct BackupSettings {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub voice_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub speed_percent: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub read_skipped: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub read_footnotes: Option<bool>,
-    /// In pixels.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub text_size: Option<u32>,
-    /// `system`, `light`, `dark` or `black`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub theme: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub step_back: Option<bool>,
-    /// Whether the computer stays awake while a book plays.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub stay_awake: Option<bool>,
-    /// Whether single letters are keys.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub letter_keys: Option<bool>,
-}
-
-impl BackupSettings {
-    /// The speed is a step there is, the text size is one that can be read, and the voice and the theme are names. Whether this device has
-    /// that voice is for the shell to see.
-    pub fn checked(self) -> Self {
-        Self {
-            voice_id: self.voice_id.filter(|id| is_plain_id(id)),
-            speed_percent: self.speed_percent.map(|percent| u32::from(ExportSpeed::nearest(percent).percent())),
-            text_size: self.text_size.map(|size| size.clamp(*TEXT_SIZES.start(), *TEXT_SIZES.end())),
-            theme: self.theme.filter(|theme| THEMES.contains(&theme.as_str())),
-            ..self
-        }
-    }
 }
 
 /// One book: known by its PDF, never by its title.
@@ -791,31 +745,6 @@ mod tests {
         }
         let (kept, skipped) = checked_books([Some(backup.clone()), None, Some(backup)], at(100));
         assert_eq!((kept.len(), skipped), (1, 2), "a second entry for a book isn't believed");
-    }
-
-    #[test]
-    fn settings_are_brought_into_range() {
-        let settings = |speed, size, voice: &str, theme: &str| BackupSettings {
-            speed_percent: Some(speed),
-            text_size: Some(size),
-            voice_id: Some(voice.into()),
-            theme: Some(theme.into()),
-            ..BackupSettings::default()
-        };
-        assert_eq!(settings(112, 4_000, "af_heart", "black").checked(), settings(110, 100, "af_heart", "black"));
-        let checked = settings(u32::MAX, 0, "a voice\n", "<b>").checked();
-        assert_eq!((checked.speed_percent, checked.text_size, checked.voice_id, checked.theme), (Some(200), Some(8), None, None));
-    }
-
-    #[test]
-    fn a_setting_that_a_file_or_an_app_does_not_know_changes_nothing_else() {
-        let settings = BackupSettings { step_back: Some(true), stay_awake: Some(false), letter_keys: Some(false), ..BackupSettings::default() };
-        let written = serde_json::to_value(&settings).unwrap();
-        assert_eq!(written, serde_json::json!({ "stepBack": true, "stayAwake": false, "letterKeys": false }));
-        assert_eq!(serde_json::from_value::<BackupSettings>(written).unwrap().checked(), settings);
-        let read = |file: &str| serde_json::from_str::<BackupSettings>(file).unwrap();
-        assert_eq!(read(r#"{ "stepBack": true }"#), BackupSettings { step_back: Some(true), ..BackupSettings::default() }, "a file of an older app");
-        assert_eq!(read(r#"{ "stepBack": true, "somethingNew": [1] }"#), read(r#"{ "stepBack": true }"#), "a file of a newer one");
     }
 
     /// One was backed up by a version that didn't save what is around a place.

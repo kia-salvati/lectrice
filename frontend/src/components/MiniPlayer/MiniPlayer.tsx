@@ -1,5 +1,7 @@
 import { Fragment, useEffect, useRef } from 'react';
 import controls from '../../styles/controls.module.css';
+import { roomOfPlayerInDialog, useReservedRoom } from '../../hooks/reservedRoom';
+import type { KeptFocus } from '../../hooks/useKeptFocus';
 import type { PlayerState, StatusPart } from '../../utils/playerStatus';
 import type { SleepPart } from '../../utils/sleepText';
 import { ListIcon, LocateIcon, MoonIcon, MoreIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon, WaitIcon } from '../icons/icons';
@@ -7,6 +9,8 @@ import styles from './MiniPlayer.module.css';
 
 interface MiniPlayerProps {
   playerState: PlayerState;
+  /** Without an engine Play has it loaded again; else it does nothing then. */
+  canBringVoice: boolean;
   /** Joined with " · "; only a part that shrinks gets the ellipsis. */
   statusParts: readonly StatusPart[];
   /** The running sleep timer. Beside the status, not in it: a screen reader would say the whole status every minute. */
@@ -16,6 +20,10 @@ interface MiniPlayerProps {
   /** Auto-scroll was interrupted by the reader; offer a way back. */
   showBackToCurrent: boolean;
   onTogglePlay: () => void;
+  /** Of a finished book: these two take the place of the three buttons. */
+  onStartAgain: () => void;
+  onLibrary: () => void;
+  focus: KeptFocus;
   onPrevious: () => void;
   onNext: () => void;
   onBackToCurrent: () => void;
@@ -53,10 +61,14 @@ const STATUS_CLASS: Record<PlayerState, string> = {
 
 const pillButton = `${controls.iconButton} ${styles.pillButton}`;
 
-export const MiniPlayer = ({ playerState, statusParts, sleep, canGoBack, canGoForward, showBackToCurrent, onTogglePlay, onPrevious, onNext, onBackToCurrent, offers, popover, popoverId, isPopoverOpen, onPopoverOpenChange, showChaptersButton, isChaptersOpen, chaptersPanelId, onToggleChapters }: MiniPlayerProps) => {
+export const MiniPlayer = ({ playerState, canBringVoice, statusParts, sleep, canGoBack, canGoForward, showBackToCurrent, onTogglePlay, onStartAgain, onLibrary, focus: { mainRef, onFocus, onBlur }, onPrevious, onNext, onBackToCurrent, offers, popover, popoverId, isPopoverOpen, onPopoverOpenChange, showChaptersButton, isChaptersOpen, chaptersPanelId, onToggleChapters }: MiniPlayerProps) => {
   const pillRef = useRef<HTMLDivElement>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const play = PLAY_BUTTON[playerState];
+  const isFinished = playerState === 'ended';
+  /** The settings have a player of their own while they are open. */
+  const isUnderDialog = useReservedRoom(roomOfPlayerInDialog) > 0;
+  const look = `${styles.pill}${isFinished ? ` ${styles.finished}` : ''}${isUnderDialog ? ` ${styles.unseen}` : ''}`;
 
   // A disclosure, not a modal: Escape or a click outside closes it; focus is never trapped.
   useEffect(() => {
@@ -79,10 +91,14 @@ export const MiniPlayer = ({ playerState, statusParts, sleep, canGoBack, canGoFo
   }, [isPopoverOpen, onPopoverOpenChange]);
 
   return (
-    <div className={styles.pill} ref={pillRef}>
-      <button type="button" className={pillButton} aria-label="Previous sentence" disabled={!canGoBack} onClick={onPrevious}><PrevIcon /></button>
-      <button type="button" className={`${controls.iconButton} ${controls.play} ${styles.pillPlay}`} aria-label={play.label} aria-busy={play.busy} disabled={play.disabled} onClick={onTogglePlay}>{play.icon}</button>
-      <button type="button" className={pillButton} aria-label="Next sentence" disabled={!canGoForward} onClick={onNext}><NextIcon /></button>
+    <div className={look} ref={pillRef} onFocus={onFocus} onBlur={onBlur}>
+      {!isFinished && (
+        <>
+          <button type="button" className={pillButton} aria-label="Previous sentence" disabled={!canGoBack} onClick={onPrevious}><PrevIcon /></button>
+          <button type="button" ref={mainRef} className={`${controls.iconButton} ${controls.play} ${styles.pillPlay}`} aria-label={play.label} aria-busy={play.busy} disabled={play.disabled && !canBringVoice} onClick={onTogglePlay}>{play.icon}</button>
+          <button type="button" className={pillButton} aria-label="Next sentence" disabled={!canGoForward} onClick={onNext}><NextIcon /></button>
+        </>
+      )}
       <span role="status" className={STATUS_CLASS[playerState]}>
         {statusParts.map((part, at) => (
           <Fragment key={at}>
@@ -91,6 +107,12 @@ export const MiniPlayer = ({ playerState, statusParts, sleep, canGoBack, canGoFo
           </Fragment>
         ))}
       </span>
+      {isFinished && (
+        <>
+          <button type="button" ref={mainRef} className={controls.button} onClick={onStartAgain}>Start again</button>
+          <button type="button" className={controls.button} onClick={onLibrary}>Library</button>
+        </>
+      )}
       {sleep && <span className={styles.sleep} role="img" aria-label={sleep.spoken}><MoonIcon />{sleep.text}</span>}
       {showBackToCurrent && <button type="button" className={pillButton} aria-label="Scroll to the current sentence" onClick={onBackToCurrent}><LocateIcon /></button>}
       {showChaptersButton && <button type="button" className={pillButton} aria-label="Chapters" aria-expanded={isChaptersOpen} aria-controls={chaptersPanelId} data-chapters-trigger onClick={onToggleChapters}><ListIcon /></button>}

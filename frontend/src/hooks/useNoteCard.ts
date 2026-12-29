@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useAnnounce } from '../components/Announcer/useAnnounce';
 import type { Bookmark } from '../types/api';
-import type { DocumentId } from '../types/document';
+import type { Block, DocumentId } from '../types/document';
 import { pressAnswer } from '../utils/bookmarkPress';
 import { signStateOf } from '../utils/bookmarkText';
+import { movedSentence } from '../utils/movedSentence';
 import { noteToKeep } from '../utils/noteText';
-import { keepLeftNote, setOpenDraft, takeLeftNote } from './leftNotes';
-import type { LeftNote } from './leftNotes';
+import { keepUnsaved, keepUntilSaved, setOpenDraft, takeLeftNote } from './leftNotes';
+import type { LeftNote, TypedNote } from './leftNotes';
 import type { Bookmarks } from './useBookmarks';
 
 /** What is typed is saved this long after the last letter, also while the card stays open. */
@@ -79,9 +80,10 @@ const isUnsaved = (draft: Draft): boolean => {
   const note = noteToKeep(draft.text);
   return note !== draft.sent || note !== draft.saved;
 };
+const typedIn = (documentId: DocumentId, draft: Draft): TypedNote => ({ documentId, sentenceId: draft.sentenceId, before: draft.saved, note: noteToKeep(draft.text) });
 
-/** Writing and reading a bookmark's note: which card is open, when what is typed is saved, and what can be undone. */
-export const useNoteCard = (documentId: DocumentId, bookmarks: Bookmarks): NoteCard => {
+/** Writing and reading a bookmark's note: which card is open, when what is typed is saved, and what can be undone. With another text (`blocks`) it goes along with its sentence. */
+export const useNoteCard = (documentId: DocumentId, blocks: readonly Block[], bookmarks: Bookmarks): NoteCard => {
   const announce = useAnnounce();
   const { items, saveNote } = bookmarks;
   const [card, setCard] = useState<NoteCardState | null>(null);
@@ -110,6 +112,7 @@ export const useNoteCard = (documentId: DocumentId, bookmarks: Bookmarks): NoteC
       if (problem === null) draft.saved = note;
       // The server still has the one before, and the next try sends it again.
       else if (draft.sent === note) Object.assign(draft, { sent: draft.saved, answer: Promise.resolve(null) });
+      keepUnsaved();
       return problem;
     });
     return draft.answer;
@@ -131,6 +134,7 @@ export const useNoteCard = (documentId: DocumentId, bookmarks: Bookmarks): NoteC
   const write = useCallback((text: string) => {
     if (draftRef.current === null) return;
     draftRef.current.text = text;
+    keepUnsaved();
     clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => void saveNow(), SAVE_AFTER_MS);
   }, [saveNow]);
@@ -158,13 +162,29 @@ export const useNoteCard = (documentId: DocumentId, bookmarks: Bookmarks): NoteC
     if (draft === null) return;
     draftRef.current = null;
     setCard(null);
-    void saveDraft(draft).then((problem) => {
+    const saving = saveDraft(draft);
+    void (isUnsaved(draft) ? keepUntilSaved(() => typedIn(documentId, draft), saving) : saving).then((problem) => {
       if (problem === null) tellSaved(draft);
-      else keepLeftNote({ documentId, sentenceId: draft.sentenceId, before: draft.saved, note: noteToKeep(draft.text), problem });
     });
   }, [documentId, saveDraft, tellSaved]);
 
   useEffect(() => leave, [leave]);
+
+  const blocksRef = useRef(blocks);
+  useLayoutEffect(() => {
+    const before = blocksRef.current;
+    if (before === blocks) return;
+    blocksRef.current = blocks;
+    // Its "Undo" would change another sentence now.
+    setMessage(null);
+    const draft = draftRef.current;
+    if (draft === null) return;
+    const sentenceId = movedSentence(before, blocks, draft.sentenceId);
+    if (sentenceId === null || sentenceId === draft.sentenceId) return;
+    draft.sentenceId = sentenceId;
+    // The field is another one there, and starts with what was typed.
+    setCard((shown) => shown && { ...shown, sentenceId, startText: draft.text });
+  }, [blocks]);
 
   const finishForWindow = useCallback(async (): Promise<boolean> => {
     const draft = draftRef.current;
@@ -175,12 +195,14 @@ export const useNoteCard = (documentId: DocumentId, bookmarks: Bookmarks): NoteC
   }, [close]);
 
   const isOpen = card !== null;
+  const isWriting = card?.isWriting ?? false;
   useEffect(() => {
     if (!isOpen) return;
     setOpenDraft({
+      isWriting,
       unsaved: () => {
         const draft = draftRef.current;
-        return draft !== null && isUnsaved(draft) ? { documentId, sentenceId: draft.sentenceId, before: draft.saved, note: noteToKeep(draft.text) } : null;
+        return draft !== null && isUnsaved(draft) ? typedIn(documentId, draft) : null;
       },
       finish: finishForWindow,
     });
@@ -191,7 +213,7 @@ export const useNoteCard = (documentId: DocumentId, bookmarks: Bookmarks): NoteC
       window.removeEventListener('blur', save);
       setOpenDraft(null);
     };
-  }, [isOpen, documentId, finishForWindow, saveNow]);
+  }, [isOpen, isWriting, documentId, finishForWindow, saveNow]);
 
   const open = (sentenceId: number, place: NoteCardState['place'], isWriting: boolean, left?: LeftNote, note = bookmarkOf(sentenceId)?.note ?? '') => {
     leave();
@@ -274,9 +296,7 @@ export const useNoteCard = (documentId: DocumentId, bookmarks: Bookmarks): NoteC
       case 'noteSaved': {
         const { sentenceId, before, saved } = message;
         announce('The note is as it was before');
-        void saveNote(sentenceId, before).then((problem) => {
-          if (problem !== null) keepLeftNote({ documentId, sentenceId, before: saved, note: before, problem });
-        });
+        void keepUntilSaved(() => ({ documentId, sentenceId, before: saved, note: before }), saveNote(sentenceId, before));
       }
     }
   };

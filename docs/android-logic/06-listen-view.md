@@ -23,6 +23,7 @@ again, returning to the text at the same sentence. Optionally (a setting, off by
    (voice, export, library…).
 6. Back to reading: the chevron (top left), the system back gesture (predictive preview R13b: the stage shrinks toward the
    pill), or dragging the top bar down. All three return to the reader **at the current sentence** with follow-scroll on.
+   A place found with the search leads there, too: the view closes, and the text shows the place.
 7. With the setting "Listen view over the lock screen" on: if the Listen view is open when the screen turns off, it shows
    above the lock screen when the screen turns on again (N2L).
 
@@ -30,7 +31,7 @@ again, returning to the text at the same sentence. Optionally (a setting, off by
 
 ### 3.1 Layout (412 × 915; 360 × 800 values in brackets; v2 brief §5.3)
 
-- Full screen, `bg` (white / dark / black, same as the reader), `fg`. Status bar on top; no scrim needed.
+- Full screen, `bg` (of the chosen paper, same as the reader), `fg`. Status bar on top; no scrim needed.
 - **Top bar** (y = status inset, height 56): `expand_more` icon button 48 at x 4 ("Back to reading"); text block from x 56 to
   right 16: line 1 `body-s` `fg2` = book title; line 2 16/22 500 `fg` = **current section title** (the TOC path entry after
   the chapter; else the chapter title; else "p. {label}"), 1 line, ellipsis. The whole bar is the **drag-down handle**.
@@ -88,15 +89,21 @@ No double-tap. Vertical swipes on the teleprompter do nothing (they'd be confuse
 - Reduced motion: both instant.
 - The view can only be opened from the expanded pill (the collapsed button has no status). After closing, the pill is
   **expanded**.
+- It belongs to the heard book. When another book takes over, it closes at once, without the transform, and doesn't come back
+  by itself.
 
 ### 3.5 Sheets over the Listen view
 
 | Button | Sheet | Behaviour |
 |---|---|---|
-| Speed | R13s: small auto-height sheet (`bg2`, top radius 28, handle, header "Speed" + close) with the 6-segment control | a tap applies at once and closes the sheet |
+| Speed | R13s: small auto-height sheet (`bg2`, top radius 28, handle, header "Speed" + close) with the speed control of file 16 §3.3 | everything applies at once; one of the six known speeds closes the sheet, − and + keep it open |
 | Sleep | small sheet with the sleep chips (file 15) | a tap applies and closes |
-| Chapters | the full-height outline (file 07) | an entry → jump, the sheet closes, **the Listen view stays** with that entry's first sentence current |
+| Chapters | the full-height outline (file 07) | an entry → jump, the sheet closes, **the Listen view stays** with that entry's first sentence current; a place that was found closes the view (§2, step 6) |
 | More | the player sheet at half (file 05 §3.6) | as in the reader; its "Library" row closes the Listen view and goes to the Library |
+
+**Messages in the Listen view:** what the app has to say (file 25 §3.6), the message about a bookmark and "Back to p. …" stand
+above the thumb zone, turned in the column of the text. The hint (§3.8) waits until they are gone. While the view is open no
+added book opens by itself (file 03 §3.4).
 
 ### 3.6 Over the lock screen (setting, off by default)
 
@@ -107,12 +114,16 @@ No double-tap. Vertical swipes on the teleprompter do nothing (they'd be confuse
   full-screen intents are for calls and alarms, v2 brief §2.)
 - While shown over the lock screen (`KeyguardManager.isKeyguardLocked`), N2L: a 16 dp `lock` icon in the status area,
   "Swipe up to unlock" (`caption` `fg2`) at the very bottom; the thumb zone moves up by 24.
-- **Allowed while locked:** play/pause, ⏮ ⏭, swipes, section jumps, Speed, Sleep, "Back to p. …", setting a bookmark.
+- **Allowed while locked:** play/pause, ⏮ ⏭, swipes, section jumps, Speed, Sleep, "Back to p. …", setting a bookmark, and "Try again"
+  after the voice has stopped (it is Play).
 - **Needs unlocking:** the chevron, back and drag-down (going to the reader), Chapters (it leads to search, bookmarks and their
-  names), **More** (library, export, save/share), and taking a bookmark away (it can lose a name). These call `KeyguardManager.requestDismissKeyguard`; on success the action continues; on cancel
-  nothing happens.
-- The window is dimmed by the system's normal screen timeout (we don't keep the screen on). The lock-screen media card
-  still exists (file 09).
+  notes), **More** (library, export, save/share), opening a bookmark that is there (its sheet shows the note), and "Use this phone’s
+  voice" (it chooses another sound for the book). These call `KeyguardManager.requestDismissKeyguard`; on success the action continues;
+  on cancel nothing happens.
+- **Only the heard book is ever drawn here.** The app's messages aren't shown over the lock screen, not even for a moment: they
+  can name another book, and their buttons change what is heard. They are there after unlocking.
+- The window is dimmed by the system's normal screen timeout, also with "Keep the screen on" (file 04 §3.8): that ends as soon as
+  the phone is locked. The lock-screen media card still exists (file 09).
 
 ### 3.7 Live region and TalkBack
 
@@ -124,7 +135,16 @@ No double-tap. Vertical swipes on the teleprompter do nothing (they'd be confuse
 ### 3.8 Hint (R13h)
 
 Shown once ever, on the first open, 12 dp above the thumb zone (`inverseBg` tooltip + "Got it"). Counts as seen after
-any teleprompter tap or swipe. DataStore `hint.stage`.
+any teleprompter tap or swipe. DataStore `hint.stage`. It waits while the voice has stopped (§3.9).
+
+### 3.9 Why the voice has stopped
+
+- The banner of the reader (file 12 §3.1), with the same words and buttons, stands between the top bar and the text. The text gets the
+  room that is left and shows only the current sentence.
+- **Too little room** for one line of the sentence (a small phone, large letters): the banner takes the place of the whole top bar
+  (Android's Back still leads to the reader), and its text scrolls above its own two buttons. It never reaches the thumb zone.
+- It can be closed. Closed here it is closed in the reader, and the other way round.
+- TalkBack says the reason as soon as the voice stops.
 
 ## 4. States
 
@@ -134,7 +154,8 @@ any teleprompter tap or swipe. DataStore `hint.stage`.
 | Preparing | right progress text "Preparing audio…" with spinner; ⏯ with the ring |
 | Catching up | right progress text **new** "Catching up…" with spinner |
 | Finished | current slot: **new** "Finished" (Noto Serif 28 `fg`) with the last sentence above it; ⏯ = play from the start |
-| No voice / engine failed | the Listen view can't open (the status tap goes to S2 / R9, file 05) |
+| No model | the Listen view can't open (the status tap goes to S2, file 05); if it is open, its buttons are off |
+| The voice has stopped (no voice, three sentences failed, no sound, audiobook file gone) | the Listen view can't open: the status tap shows the banner (file 12 §3.1). If it is open, it stays, looks paused, and ⏯ tries again; the reason stands in it, with its button (§3.9) |
 | No TOC | progress shows the book; section buttons disabled; Chapters opens R8c |
 | Offline | no difference |
 | 200 % font | the current sentence 28 × 2 drops to the 24/34 step first, then clips at 6 lines with an ellipsis; thumb-zone labels wrap to 2 lines |
@@ -148,7 +169,8 @@ any teleprompter tap or swipe. DataStore `hint.stage`.
 - **Screen off with the setting off:** the Listen view is still open after unlock (we didn't close it); playback continued
   in the background.
 - **Rotation:** the view stays open (`rememberSaveable listenOpen`), re-laid out per orientation.
-- **Process death while open:** restored as reader state; reopens the Listen view at the saved sentence, paused.
+- **Process death while open:** restored as reader state; reopens the Listen view at the saved sentence, paused, once its book is
+  the heard one again (file 25 §3.7).
 - **Notification tap while the Listen view is open:** brings the app to the front, unchanged.
 - **Over the lock screen, the user taps More and cancels the unlock:** stays on the Listen view.
 
@@ -177,6 +199,7 @@ any teleprompter tap or swipe. DataStore `hint.stage`.
 | Live region only while paused | Opus | 2026-10-24 |
 | "Table" card title, "Finished" and "Catching up…" texts | Opus (new copy) | 2026-10-24 |
 | Landscape two-column layout | Opus (not drawn yet) | 2026-10-24 |
+| The app's messages are shown in the Listen view, never over the lock screen | Opus | 2026-12-26 |
 
 ## 9. Done when
 
@@ -187,6 +210,10 @@ any teleprompter tap or swipe. DataStore `hint.stage`.
 - [ ] Code cue shows the R13c card; with read code on, the card shows the code sentence.
 - [ ] With the setting on: open the view, press power, press power again → the view is above the lock screen with N2L
       marks; play/pause works; More asks to unlock. With the setting off: the normal lock screen.
+- [ ] Another book takes over while the view is open: it closes, and the reader stands where the text was.
+- [ ] Over the lock screen no message is seen at wake-up; it is there after unlocking.
+- [ ] The voice stops while the view is open: the reason and its button are there, at 360 dp and 200 % font, too, and cover none of the
+      view's buttons.
 - [ ] Reduced motion: no transform, no glide, no flash animation (the icon still shows 600 ms).
 - [ ] 360 dp matches R13-light-360; black matches R13-black.
 

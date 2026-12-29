@@ -1,15 +1,18 @@
 //! The library on disk (`FsDocumentRepository`, with `CachedLibrary` in front), the sentence audio cache
 //! with its eviction (`FsAudioCache`), the voice samples (`FsVoiceSampleCache`) the export job records
-//! (`FsExportRecordStore`) and the restored places of books that aren't here (`FsWaitingPlaces`).
+//! (`FsExportRecordStore`), the restored places of books that aren't here (`FsWaitingPlaces`) and the choices in the list of corrections
+//! (`FsCorrectionStore`).
 
 mod atomic_file;
 mod audio_cache;
 mod book_text;
 mod cached_library;
+mod corrections;
 mod document_repository;
 mod export_records;
 #[cfg(test)]
 mod interrupted_tests;
+mod json_file;
 mod path_component;
 mod salvage;
 mod voice_samples;
@@ -17,6 +20,7 @@ mod waiting_places;
 
 pub use audio_cache::FsAudioCache;
 pub use cached_library::CachedLibrary;
+pub use corrections::FsCorrectionStore;
 pub use document_repository::FsDocumentRepository;
 pub use export_records::FsExportRecordStore;
 #[cfg(feature = "ffmpeg-export")]

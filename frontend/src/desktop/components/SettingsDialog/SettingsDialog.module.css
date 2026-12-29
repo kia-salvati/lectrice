@@ -1,5 +1,5 @@
 /* As in the dialog around it, 4px of room keep focus rings whole where something scrolls. */
-.body { display: grid; grid-template-columns: 11rem 1fr; gap: 1rem; margin: -4px; padding: 4px; }
+.body { --scroll-box-overhang: 4px; display: grid; grid-template-columns: 11rem 1fr; gap: 1rem; margin: -4px; padding: 4px; }
 .tabs { display: grid; align-content: start; gap: .25rem; }
 .tab {
   text-align: left;

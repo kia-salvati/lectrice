@@ -5,17 +5,18 @@ mod support;
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use lectrice_link::client::{ClientEvent, ClosedReason, Session};
 use lectrice_link::limits::{
-    CLIP_CHUNK_BYTES, MAX_CLIP_SECONDS, MAX_HALF_OPEN_PER_ADDRESS, MAX_ITEMS_PER_BATCH, MAX_TEXT_BYTES, PHONE_ITEMS_PER_MINUTE, SESSION_PROLOGUE, Timing,
+    CLIP_CHUNK_BYTES, MAX_CLIP_SECONDS, MAX_ENDING_SESSIONS, MAX_HALF_OPEN_PER_ADDRESS, MAX_ITEMS_PER_BATCH, MAX_QUEUED_ITEMS_PER_PHONE, MAX_SPOKEN_LENGTH,
+    PHONE_ITEMS_PER_MINUTE, SESSION_PROLOGUE, Timing,
 };
-use lectrice_link::server::{PairingStatus, ServerEvent};
-use lectrice_link::testing::{RawComputer, RawPhone};
+use lectrice_link::server::{GatePriority, PairingStatus, ServerEvent};
+use lectrice_link::testing::{Faults, FaultyLink, RawComputer, RawPhone};
 use lectrice_link::{
     ByeReason, ClientMessage, ClipChunk, EngineOffer, Item, Load, Make, Open, Ready, ServerMessage, StaticKeys, Welcome, decode_client_message, encode_clip,
 };
@@ -54,12 +55,8 @@ fn raw_session(computer: &Computer, phone: &Phone) -> RawPhone {
     raw
 }
 
-fn session_ended(computer: &Computer) -> bool {
-    computer.events.any(|event| matches!(event, ServerEvent::SessionEnded { .. }))
-}
-
 fn long_item(item_id: u32) -> Item {
-    Item { item_id, voice_id: VOICE.into(), text: format!("{item_id} {}", "word ".repeat(MAX_TEXT_BYTES / 5 - 4)), urgent: false }
+    Item { item_id, voice_id: VOICE.into(), text: format!("{item_id} {}", "word ".repeat(MAX_SPOKEN_LENGTH / 5 - 4)), urgent: false }
 }
 
 /// Someone on the path between the phone and the computer: passes bytes on and can send the phone's last chunk again.
@@ -105,23 +102,128 @@ impl Recorder {
 
 // ---- A paired phone that misbehaves ----
 
+/// Asks for long sentences and reads none of the clips, until the computer makes no more of them. Each clip is about a megabyte.
+fn leave_unread(computer: &Computer, raw: &mut RawPhone) -> u32 {
+    let made = || computer.engine.made.load(Ordering::SeqCst) as u32;
+    let before = made();
+    let clips = MAX_ITEMS_PER_BATCH as u32;
+    raw.send(&ClientMessage::Open(open_request())).unwrap();
+    raw.send(&ClientMessage::Make(Make { batch_id: 1, items: (0..clips).map(long_item).collect() })).unwrap();
+    let is_done = || {
+        // It has to show that it is alive.
+        raw.send(&ClientMessage::Ping { t_ms: 0 }).unwrap();
+        made() > before && computer.server().sessions().iter().all(|session| session.queued == 0 && !session.making)
+    };
+    assert!(wait_until(FLOOD_WAIT, is_done));
+    assert!(made() - before < clips, "more than the sockets hold is waiting");
+    made() - before
+}
+
+/// The connections of a phone that comes back and never reads would pile up, each with all that waits for it.
 #[test]
-fn a_phone_that_floods_pings_and_never_reads_is_dropped() {
+fn a_phone_that_comes_back_again_and_again_leaves_no_old_sessions_behind() {
     let (computer, phone) = paired();
-    let mut raw = raw_session(&computer, &phone);
-    let started = Instant::now();
-    let mut sent = 0u64;
-    // Every ping gets a pong the phone never reads: the computer must end the session, not queue pongs for ever.
-    while !session_ended(&computer) && started.elapsed() < FLOOD_WAIT {
-        if raw.send(&ClientMessage::Ping { t_ms: sent }).is_err() {
-            break;
-        }
-        sent += 1;
+    let mut left = Vec::new();
+    for _ in 0..3 {
+        let mut raw = raw_session(&computer, &phone);
+        leave_unread(&computer, &mut raw);
+        left.push(raw);
+        assert!(wait_until(Duration::from_secs(2), || computer.server().sessions().len() == 1), "{} sessions", computer.server().sessions().len());
     }
-    assert!(wait_until(WAIT, || session_ended(&computer)), "the session ended after {sent} unread pongs");
-    assert!(computer.server().sessions().is_empty());
-    // The limit is 16 MB of waiting pongs (128 bytes each in the count), on top of what the sockets hold.
-    assert!(sent > 16 * 1024 * 1024 / 128, "{sent} pings: the outbox limit ended it, not something earlier");
+}
+
+/// An old session can't end while the computer loads a model for it. A phone that comes back much too fast doesn't make them pile up.
+#[test]
+fn a_phone_has_only_a_few_old_sessions_that_are_still_busy_and_is_let_in_when_they_are_gone() {
+    let (computer, phone) = paired();
+    computer.engine.opening_ms.store(6_000, Ordering::SeqCst);
+    let mut left = Vec::new();
+    for _ in 0..10 {
+        let mut raw = raw_session(&computer, &phone);
+        let _ = raw.send(&ClientMessage::Open(open_request()));
+        left.push(raw);
+        assert!(computer.server().sessions().len() <= MAX_ENDING_SESSIONS + 1, "{} sessions", computer.server().sessions().len());
+    }
+
+    computer.engine.opening_ms.store(0, Ordering::SeqCst);
+    assert!(wait_until(WAIT, || computer.server().sessions().len() <= 1));
+    let session = phone.connect(computer.address).unwrap();
+    session.open(open_request(), WAIT).unwrap();
+    session.make(Make { batch_id: 1, items: vec![item(1, true)] }).unwrap();
+    assert!(matches!(next_result(&session, WAIT), Some(ClientEvent::Clip { item_id: 1, .. })));
+}
+
+/// "Forget" and a change of the model reach a phone also when much is waiting for it, and end the session when it doesn't listen.
+#[test]
+fn a_session_that_the_computer_ends_says_goodbye_before_all_that_waits_and_is_gone_soon() {
+    for reads in [true, false] {
+        let (computer, phone) = paired();
+        let mut raw = raw_session(&computer, &phone);
+        let made = leave_unread(&computer, &mut raw);
+        assert!(computer.server().forget(&phone.keys.peer_id()).unwrap());
+        if reads {
+            let mut clips = 0;
+            loop {
+                match raw.receive(WAIT).unwrap() {
+                    ServerMessage::Bye(reason) => break assert_eq!(reason, ByeReason::Unpaired),
+                    message => clips += u32::from(matches!(message, ServerMessage::Clip(ClipChunk { last: true, .. }))),
+                }
+            }
+            assert!(clips < made, "{clips} of {made} clips came before the goodbye");
+        }
+        assert!(wait_until(WAIT, || computer.server().sessions().is_empty()), "reads: {reads}");
+    }
+}
+
+/// On a weak network a connection stops without a word, and the phone comes back while the computer still thinks it is there. It gets what it
+/// asks for each time, also while the computer makes an audiobook of its own.
+#[test]
+fn a_phone_on_a_weak_network_is_let_in_and_helped_each_time_it_comes_back() {
+    let (computer, phone) = paired();
+    let (exporting, export) = own_export(&computer);
+    let mut lines = Vec::new();
+    for round in 0..12 {
+        let line = FaultyLink::start(computer.address).unwrap();
+        let session = phone.connect(line.address()).unwrap_or_else(|error| panic!("round {round}: {error}"));
+        session.open(open_request(), WAIT).unwrap();
+        let first = round * 4;
+        session.make(Make { batch_id: 1, items: (first..first + 4).map(|id| item(id, id == first)).collect() }).unwrap();
+        for id in first..first + 4 {
+            assert!(matches!(next_result(&session, WAIT), Some(ClientEvent::Clip { item_id, .. }) if item_id == id), "round {round}, sentence {id}");
+        }
+        line.set(Faults { stall: true, ..Faults::default() });
+        lines.push((line, session));
+        thread::sleep(Duration::from_millis(250));
+    }
+    exporting.store(false, Ordering::SeqCst);
+    export.join().unwrap();
+}
+
+#[test]
+fn a_new_connection_is_no_new_budget() {
+    let (computer, phone) = paired();
+    let (exporting, export) = own_export(&computer);
+    let mut first = raw_session(&computer, &phone);
+    first.send(&ClientMessage::Open(open_request())).unwrap();
+    ask_all(&mut first, 0..BUDGET, false);
+    assert_eq!(answers(&mut first, BUDGET), (BUDGET, 0));
+    drop(first);
+
+    let mut second = raw_session(&computer, &phone);
+    second.send(&ClientMessage::Open(open_request())).unwrap();
+    ask_all(&mut second, BUDGET..BUDGET + 4, false);
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(computer.engine.made.load(Ordering::SeqCst), BUDGET as usize, "the export goes first");
+
+    exporting.store(false, Ordering::SeqCst);
+    export.join().unwrap();
+    // Ten seconds after the last own speech; the phone shows meanwhile that it is there.
+    let started = Instant::now();
+    while computer.engine.made.load(Ordering::SeqCst) < BUDGET as usize + 4 && started.elapsed() < WAIT {
+        second.send(&ClientMessage::Ping { t_ms: 0 }).unwrap();
+        thread::sleep(Duration::from_millis(200));
+    }
+    assert_eq!(answers(&mut second, 4), (4, 0), "and then the phone's");
 }
 
 #[test]
@@ -147,31 +249,176 @@ fn a_phone_that_never_reads_its_clips_stops_getting_them_made() {
     assert!(made() < items as usize / 2, "{} of {items} clips were made for a phone that reads nothing", made());
 }
 
-#[test]
-fn items_past_the_minute_budget_are_refused_as_helper_busy() {
-    let (computer, phone) = paired();
-    let mut raw = raw_session(&computer, &phone);
-    raw.send(&ClientMessage::Open(open_request())).unwrap();
-    assert!(matches!(raw.receive(WAIT).unwrap(), ServerMessage::Ready(_)));
-    let asked = (PHONE_ITEMS_PER_MINUTE as u32).next_multiple_of(MAX_ITEMS_PER_BATCH as u32) + 2 * MAX_ITEMS_PER_BATCH as u32;
-    for first in (0..asked).step_by(MAX_ITEMS_PER_BATCH) {
-        raw.send(&ClientMessage::Make(Make { batch_id: first, items: (first..first + MAX_ITEMS_PER_BATCH as u32).map(|id| item(id, true)).collect() }))
-            .unwrap();
+/// Asks for the items from `first` on, all at once, as no Lectrice phone does.
+fn ask_all(raw: &mut RawPhone, items: std::ops::Range<u32>, urgent: bool) {
+    let items: Vec<_> = items.map(|id| item(id, urgent)).collect();
+    for (batch, items) in items.chunks(MAX_ITEMS_PER_BATCH).enumerate() {
+        raw.send(&ClientMessage::Make(Make { batch_id: batch as u32, items: items.to_vec() })).unwrap();
     }
-    let (mut clips, mut busy) = (0u32, 0u32);
-    while clips + busy < asked {
+}
+
+/// Reads until so many items have their answer: how many clips came, and how many were refused as `HelperBusy`.
+fn answers(raw: &mut RawPhone, count: u32) -> (u32, u32) {
+    let (mut clips, mut busy) = (0, 0);
+    while clips + busy < count {
         match raw.receive(WAIT).unwrap() {
             ServerMessage::Clip(ClipChunk { last: true, .. }) => clips += 1,
             ServerMessage::ItemFailed { error, .. } => {
                 assert_eq!((error.name.as_str(), error.code), ("HelperBusy", 5006));
                 busy += 1;
             }
+            // The answer to the last ping: another one now would only go round in circles.
+            ServerMessage::Pong { .. } => continue,
             _ => {}
         }
         // A hand-driven phone has to show it is alive itself, or the computer takes it for gone.
         raw.send(&ClientMessage::Ping { t_ms: 0 }).unwrap();
     }
-    assert_eq!((clips, busy), (PHONE_ITEMS_PER_MINUTE as u32, asked - PHONE_ITEMS_PER_MINUTE as u32));
+    (clips, busy)
+}
+
+const BUDGET: u32 = PHONE_ITEMS_PER_MINUTE as u32;
+
+/// A phone asks for its next sentences as the first ones arrive. On a fast computer that is more than the budget in a minute.
+#[test]
+fn a_fast_computer_with_nothing_else_to_do_makes_the_whole_plan() {
+    let (computer, phone) = paired();
+    let mut raw = raw_session(&computer, &phone);
+    raw.send(&ClientMessage::Open(open_request())).unwrap();
+    for first in (0..2 * BUDGET).step_by(12) {
+        ask_all(&mut raw, first..first + 12, false);
+        assert_eq!(answers(&mut raw, 12), (12, 0), "from item {first} on");
+    }
+}
+
+/// The budget keeps one phone from taking the computer's own exports and read-ahead away: what is over it waits for them.
+#[test]
+fn past_its_budget_a_phone_waits_for_the_computers_own_work_and_loses_nothing() {
+    let (computer, phone) = paired();
+    let mut raw = raw_session(&computer, &phone);
+    raw.send(&ClientMessage::Open(open_request())).unwrap();
+    let (exporting, export) = own_export(&computer);
+
+    ask_all(&mut raw, 0..BUDGET, false);
+    assert_eq!(answers(&mut raw, BUDGET), (BUDGET, 0));
+    ask_all(&mut raw, BUDGET..BUDGET + 12, false);
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(computer.engine.made.load(Ordering::SeqCst), BUDGET as usize, "the export goes first");
+
+    // The player stands before such a sentence: it hears at once that the phone has to make it itself.
+    ask_all(&mut raw, BUDGET..BUDGET + 1, true);
+    assert_eq!(answers(&mut raw, 1), (0, 1));
+
+    exporting.store(false, Ordering::SeqCst);
+    export.join().unwrap();
+    let started = Instant::now();
+    let mut clips = 0;
+    while clips < 11 && started.elapsed() < Duration::from_secs(20) {
+        raw.send(&ClientMessage::Ping { t_ms: 0 }).unwrap();
+        clips += u32::from(matches!(raw.receive(WAIT).unwrap(), ServerMessage::Clip(ClipChunk { last: true, .. })));
+    }
+    assert_eq!((clips, computer.engine.made.load(Ordering::SeqCst)), (11, BUDGET as usize + 11), "all but the refused one come after the export");
+}
+
+/// The computer's own export, until it is told to stop.
+fn own_export(computer: &Computer) -> (Arc<AtomicBool>, thread::JoinHandle<()>) {
+    let exporting = Arc::new(AtomicBool::new(true));
+    let export = thread::spawn({
+        let (gate, exporting) = (computer.gate.clone(), exporting.clone());
+        move || {
+            while exporting.load(Ordering::SeqCst) {
+                drop(gate.acquire(GatePriority::OwnExport));
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+    });
+    assert!(wait_until(WAIT, || computer.gate.own_active_within(Duration::from_secs(1))));
+    (exporting, export)
+}
+
+/// Not only the number of the sentences counts, also how long the voice worked for them.
+#[test]
+fn after_much_work_for_a_phone_its_plan_waits_for_the_computers_own_and_what_its_player_needs_does_not() {
+    let (computer, phone) = paired();
+    let mut raw = raw_session(&computer, &phone);
+    raw.send(&ClientMessage::Open(open_request())).unwrap();
+    let (exporting, export) = own_export(&computer);
+    let made = || computer.engine.made.load(Ordering::SeqCst);
+
+    raw.send(&ClientMessage::Make(Make { batch_id: 0, items: vec![Item { text: "SLOW".into(), ..item(0, false) }] })).unwrap();
+    ask_all(&mut raw, 1..3, false);
+    let started = Instant::now();
+    while made() == 0 && started.elapsed() < SLOW * 2 {
+        raw.send(&ClientMessage::Ping { t_ms: 0 }).unwrap();
+        thread::sleep(Duration::from_millis(100));
+    }
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(made(), 1, "its plan waits");
+    ask_all(&mut raw, 3..4, true);
+    assert!(wait_until(WAIT, || made() == 2), "its player doesn't");
+
+    exporting.store(false, Ordering::SeqCst);
+    export.join().unwrap();
+    assert_eq!(answers(&mut raw, 4), (4, 0), "and nothing was refused");
+}
+
+/// Nothing goes before a sentence that has begun, so a very long one isn't begun at all.
+#[test]
+fn a_text_that_is_too_long_is_refused_before_the_voice_works_on_it() {
+    let (computer, phone) = paired();
+    let mut raw = raw_session(&computer, &phone);
+    raw.send(&ClientMessage::Open(open_request())).unwrap();
+    let texts = ["a".repeat(MAX_SPOKEN_LENGTH), "a".repeat(MAX_SPOKEN_LENGTH + 1), "9 ".repeat(MAX_SPOKEN_LENGTH / 6), "A lamp.".to_string()];
+    let items = (0..).zip(&texts).map(|(id, text)| Item { text: text.clone(), ..item(id, id % 2 == 0) }).collect();
+    raw.send(&ClientMessage::Make(Make { batch_id: 1, items })).unwrap();
+
+    let (mut clips, mut refused) = (Vec::new(), Vec::new());
+    while clips.len() + refused.len() < texts.len() {
+        match raw.receive(WAIT).unwrap() {
+            ServerMessage::Clip(ClipChunk { last: true, item_id, .. }) => clips.push(item_id),
+            // The phones that are out there know this answer.
+            ServerMessage::ItemFailed { item_id, error } if (error.name.as_str(), error.code) == ("SpeechSynthesisFailed", 2003) => refused.push(item_id),
+            _ => {}
+        }
+    }
+    clips.sort_unstable();
+    assert_eq!((clips, refused, computer.engine.made.load(Ordering::SeqCst)), (vec![0, 3], vec![1, 2], 2));
+}
+
+/// Whatever a phone has waiting, the computer's own listener goes next.
+#[test]
+fn a_long_queue_of_a_phone_keeps_the_computers_listener_waiting_for_one_sentence_at_most() {
+    const MAKING: Duration = Duration::from_millis(300);
+    let computer = Computer::start_with(MAKING, patient());
+    let mut phone = patient_phone("Test phone");
+    phone.pair_with(&computer, computer.address);
+    let mut raw = raw_session(&computer, &phone);
+    raw.send(&ClientMessage::Open(open_request())).unwrap();
+    ask_all(&mut raw, 0..MAX_QUEUED_ITEMS_PER_PHONE as u32, true);
+    assert!(wait_until(WAIT, || computer.server().sessions().iter().any(|session| session.making)));
+    for _ in 0..4 {
+        let before = computer.engine.made.load(Ordering::SeqCst);
+        drop(computer.gate.acquire(GatePriority::OwnNow));
+        assert!(computer.engine.made.load(Ordering::SeqCst) <= before + 1);
+        thread::sleep(MAKING / 2);
+    }
+}
+
+#[test]
+fn items_past_the_ones_that_may_wait_are_refused_as_helper_busy() {
+    let (computer, phone) = paired();
+    let mut raw = raw_session(&computer, &phone);
+    raw.send(&ClientMessage::Open(open_request())).unwrap();
+    let own = computer.gate.acquire(GatePriority::OwnNow);
+    ask_all(&mut raw, 0..1, false);
+    assert!(wait_until(WAIT, || computer.server().sessions().iter().any(|session| session.making)));
+
+    let (waiting, refused) = (MAX_QUEUED_ITEMS_PER_PHONE as u32, 40);
+    ask_all(&mut raw, 1..1 + waiting + refused, false);
+
+    assert_eq!(answers(&mut raw, refused), (0, refused));
+    assert_eq!(computer.server().sessions()[0].queued, waiting as usize);
+    drop(own);
 }
 
 #[test]

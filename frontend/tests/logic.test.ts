@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseRoute, routeHref } from '../src/config/routes.ts';
 import { createSentenceAudioBuffer, holdsSentence } from '../src/hooks/sentenceAudioBuffer.ts';
-import type { SentenceAudioRequest } from '../src/api/contract.ts';
+import type { ClipSound } from '../src/hooks/sentenceAudioBuffer.ts';
+import type { SentenceAudioRequest, SentenceClip } from '../src/api/contract.ts';
 import { isInProgress, isStatusInProgress } from '../src/utils/exportStatus.ts';
 import { pollDelay } from '../src/utils/poll.ts';
 import { newRequestId } from '../src/utils/requestId.ts';
@@ -22,32 +23,34 @@ test('a route survives the round trip, and anything malformed is the library', (
   }
 });
 
-interface PendingAudio { request: SentenceAudioRequest; signal: AbortSignal | undefined; resolve: (blob: Blob) => void; reject: (cause: unknown) => void; }
+interface PendingAudio { request: SentenceAudioRequest; signal: AbortSignal | undefined; resolve: (clip: SentenceClip) => void; reject: (cause: unknown) => void; }
+
+const SOUND: ClipSound = { documentId: 'doc', voiceId: 'voice', readAloud: { skippedBlocks: true, footnotes: false }, pauses: 'long', clipGapMs: 240 };
 
 const fakeAudioSource = () => {
   const pending: PendingAudio[] = [];
-  const fetchAudio = (request: SentenceAudioRequest, signal?: AbortSignal) => new Promise<Blob>((resolve, reject) => {
+  const fetchAudio = (request: SentenceAudioRequest, signal?: AbortSignal) => new Promise<SentenceClip>((resolve, reject) => {
     pending.push({ request, signal, resolve, reject });
   });
   return { pending, fetchAudio };
 };
 
-test('the audio buffer shares one request per sentence and sends the latest context', async () => {
+test('the audio buffer shares one request per sentence and sends its sound and the latest speed', async () => {
   const source = fakeAudioSource();
-  const buffer = createSentenceAudioBuffer(source.fetchAudio, 'doc', 'voice');
-  buffer.setContext({ rate: 1.5, readAloud: { skippedBlocks: true, footnotes: false } });
+  const buffer = createSentenceAudioBuffer(source.fetchAudio, SOUND);
+  buffer.setRate(1.5);
   const first = buffer.get(3);
   assert.equal(buffer.get(3), first);
   assert.equal(source.pending.length, 1);
-  assert.deepEqual(source.pending[0].request, { documentId: 'doc', sentenceId: 3, voiceId: 'voice', rate: 1.5, readAloud: { skippedBlocks: true, footnotes: false } });
-  source.pending[0].resolve(new Blob(['x']));
-  assert.equal(await (await first).text(), 'x');
+  assert.deepEqual(source.pending[0].request, { ...SOUND, sentenceId: 3, rate: 1.5 });
+  source.pending[0].resolve({ audio: new Blob(['x']), pauseMs: 250 });
+  assert.equal((await first).pauseMs, 250);
   buffer.clear();
 });
 
 test('the audio buffer aborts what is no longer wanted and retries a failed sentence', async () => {
   const source = fakeAudioSource();
-  const buffer = createSentenceAudioBuffer(source.fetchAudio, 'doc', 'voice');
+  const buffer = createSentenceAudioBuffer(source.fetchAudio, SOUND);
   void buffer.get(1);
   const kept = buffer.get(2);
   buffer.keepOnly([2]);
@@ -72,7 +75,7 @@ test('only queued and running exports are polled', () => {
 });
 
 test('a sentence already in the player is not loaded again when a read-aloud switch or the voice changes', () => {
-  const buffer = createSentenceAudioBuffer(fakeAudioSource().fetchAudio, 'doc', 'voice');
+  const buffer = createSentenceAudioBuffer(fakeAudioSource().fetchAudio, SOUND);
   const loaded = { documentId: 'doc', buffer, sentenceId: 4, reloadToken: 0 };
   assert.equal(holdsSentence(loaded, 'doc', 4, 0), true);
   assert.equal(holdsSentence(loaded, 'doc', 5, 0), false, 'another sentence');

@@ -4,7 +4,9 @@ use axum::extract::{Multipart, Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lectrice_app::UseCase;
-use lectrice_app::documents::{DocumentOverview, GetDocumentArgs, GetFigureImageArgs, ImportPdfArgs, ImportedPdf, OpenedDocument, SaveReadingPositionArgs};
+use lectrice_app::documents::{
+    DocumentOverview, FindDocumentsArgs, GetDocumentArgs, GetFigureImageArgs, ImportPdfArgs, ImportedPdf, OpenedDocument, SaveReadingPositionArgs,
+};
 use lectrice_app::library::{PurgeRemovedDocumentsArgs, RenameDocumentArgs};
 use lectrice_domain::{AppError, DamagedBook, Document, DocumentId, DocumentSummary, ErrorName, ImageId, ListOptions, Page, SentenceId, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -40,6 +42,14 @@ impl ListQuery {
         }
         Ok(options)
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FindBody {
+    query: String,
+    limit: Option<usize>,
+    offset: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -137,6 +147,25 @@ pub async fn list_documents(
     let options = query.validate()?;
     let documents = state.services.documents.clone();
     let page = run_blocking(move || documents.list_recent.run(&ctx, options)).await?;
+    Ok(Json(page))
+}
+
+/// `POST /api/documents/find` with `{ query, limit?, offset? }` → the same page as the list, with only the books that have the words in their
+/// name or file name. The words are in the body, because addresses end up in logs. Cancelled as an import is, by the next letter typed.
+pub async fn find_documents(
+    State(state): State<AppState>,
+    Ctx(ctx): Ctx,
+    ValidJson(FindBody { query, limit, offset }): ValidJson<FindBody>,
+) -> Result<Json<Page<DocumentSummary>>, ApiError> {
+    let options = ListQuery { limit, offset }.validate()?;
+    let documents = state.services.documents.clone();
+    let running = state.running.start(&ctx);
+    let _cancel_on_disconnect = CancelOnDrop(ctx.cancellation.clone());
+    let page = run_blocking(move || {
+        let _running = running;
+        documents.find.run(&ctx, FindDocumentsArgs { query, options })
+    })
+    .await?;
     Ok(Json(page))
 }
 
@@ -515,6 +544,50 @@ mod tests {
         assert_eq!((status, body["id"].as_str(), body["isOutdated"].as_bool()), (StatusCode::OK, Some(id.as_str()), Some(false)));
         let (status, body) = app.json(get(&format!("{}/summary", document_path(UNKNOWN_ID)))).await;
         assert_error(status, &body, StatusCode::NOT_FOUND, "DocumentNotFound");
+    }
+
+    /// The fake book reads "Intro", "One." and "Two.", an address that nobody reads, and "Code example." instead of a line of code.
+    #[tokio::test]
+    async fn every_answer_with_a_book_says_what_is_left_of_it() {
+        let app = TestApp::new();
+        let (_, imported) = app.json(upload("book.pdf", PDF_BYTES)).await;
+        let id = imported["document"]["id"].as_str().unwrap().to_string();
+        let length =
+            |chars, sentence, paragraph, title| json!({ "chars": chars, "sentenceBreaks": sentence, "paragraphBreaks": paragraph, "titleBreaks": title });
+        let (nothing, cues, skipped) = (length(0, 0, 0, 0), length(13, 0, 0, 0), length(10, 0, 0, 0));
+        let new = json!({ "isFinished": false, "left": { "text": length(13, 1, 1, 1), "cues": cues, "skipped": skipped, "footnotes": nothing } });
+        assert_eq!(imported["document"]["reading"], new);
+
+        app.send(put_json(&position_path(&id), r#"{ "sentenceId": 2, "listened": true }"#)).await;
+        let begun = json!({ "isFinished": false, "left": { "text": length(4, 0, 1, 0), "cues": cues, "skipped": skipped, "footnotes": nothing } });
+        let summary = app.json(get(&format!("{}/summary", document_path(&id)))).await.1;
+        let list = app.json(get(DOCUMENTS_PATH)).await.1;
+        assert_eq!((&summary["reading"], &list["items"][0]["reading"]), (&begun, &begun));
+
+        app.send(put_json(&position_path(&id), r#"{ "sentenceId": 5, "listened": true }"#)).await;
+        let finished = app.json(get(DOCUMENTS_PATH)).await.1["items"][0]["reading"].clone();
+        assert_eq!((finished["isFinished"].as_bool(), &finished["left"]["text"], &finished["left"]["cues"]), (Some(true), &nothing, &cues));
+    }
+
+    #[tokio::test]
+    async fn books_are_found_by_name_with_the_answer_of_the_list() {
+        let app = TestApp::new();
+        app.import_book().await;
+        let find = |body: &str| {
+            let mut request = put_json("/api/documents/find", body);
+            *request.method_mut() = axum::http::Method::POST;
+            request
+        };
+
+        let (status, found) = app.json(find(r#"{ "query": "fake b\u00f6ok" }"#)).await;
+        assert_eq!((status, &found), (StatusCode::OK, &app.json(get(DOCUMENTS_PATH)).await.1));
+        assert_eq!(app.json(find(r#"{ "query": "tides", "limit": 5, "offset": 0 }"#)).await.1, json!({ "items": [], "total": 0, "limit": 5, "offset": 0 }));
+        assert_eq!(app.json(find(r#"{ "query": "" }"#)).await.1["total"], 1);
+        for wrong in ["{}", r#"{ "query": 1 }"#, r#"{ "query": "a", "limit": 0 }"#, r#"{ "query": "a", "limit": 101 }"#, r#"{ "query": "a", "offset": -1 }"#] {
+            let (status, body) = app.json(find(wrong)).await;
+            assert_error(status, &body, StatusCode::BAD_REQUEST, "RequestInvalid");
+        }
+        assert_eq!(app.send(get("/api/documents/find")).await.0, StatusCode::METHOD_NOT_ALLOWED);
     }
 
     #[tokio::test]

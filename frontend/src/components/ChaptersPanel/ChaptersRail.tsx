@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { BookSearch } from '../../hooks/useBookSearch';
 import type { PanelFocusRequest } from '../../hooks/useChaptersPanel';
+import type { FoundSteps } from '../../hooks/useFoundSteps';
 import controls from '../../styles/controls.module.css';
 import type { TocEntry } from '../../types/document';
 import { childrenText, entryLength, flattenTocTree, isChapterNode, isPartNode, nodeView } from '../../utils/toc';
@@ -9,8 +10,9 @@ import { ChevronIcon, CloseIcon, LocateIcon } from '../icons/icons';
 import { ChaptersEmpty } from './ChaptersEmpty';
 import styles from './ChaptersRail.module.css';
 import panel from './ChaptersPanel.module.css';
-import { centreIn, findDeepestRendered, keepInView, isChaptersKey, moveBetweenRows, panelRows, rowOf } from './panelRows';
+import { centreIn, findDeepestRendered, focusList, keepFoundInView, keepInView, isChaptersKey, moveBetweenRows, panelRows, rowOf } from './panelRows';
 import { SearchField } from './SearchField';
+import { StepsRow } from './StepsRow';
 import { TocRow } from './TocRow';
 
 interface ChaptersRailProps {
@@ -25,6 +27,7 @@ interface ChaptersRailProps {
   /** Each new one takes the focus: to the field, or to the current chapter, which is scrolled to. */
   focusRequest: PanelFocusRequest;
   search: BookSearch;
+  steps: FoundSteps;
   /** The <BookmarkList/> above the chapters. */
   bookmarkList: React.ReactNode;
   /** The <FoundList/>, in place of everything else while there is something to look for. */
@@ -51,7 +54,7 @@ const canExpand = (node: TocNode): boolean => node.children.length > 0 && !isPar
  * The whole book as one tree: parts as group headings, a length- and progress-bar on every chapter, sections inline.
  * View state: which rows are expanded (the current path at first) and the filter.
  */
-export const ChaptersRail = ({ bookTitle, toc, tree, sentenceCount, currentSentenceId, location, pageLabelOf, focusRequest, search, bookmarkList, foundList, backLine, onSelect, onClose, onLeave }: ChaptersRailProps) => {
+export const ChaptersRail = ({ bookTitle, toc, tree, sentenceCount, currentSentenceId, location, pageLabelOf, focusRequest, search, steps, bookmarkList, foundList, backLine, onSelect, onClose, onLeave }: ChaptersRailProps) => {
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set(location?.path ?? []));
   const [settle, setSettle] = useState<Settle>('centre');
   const railRef = useRef<HTMLElement>(null);
@@ -63,7 +66,7 @@ export const ChaptersRail = ({ bookTitle, toc, tree, sentenceCount, currentSente
   const isFlat = useMemo(() => nodes.every((node) => node.children.length === 0), [nodes]);
   const widestChapter = useMemo(() => Math.max(1, ...nodes.filter(isChapterNode).map((node) => entryLength(toc, node.index, sentenceCount))), [nodes, toc, sentenceCount]);
   const isFinding = search.foldedQuery !== '';
-  const { setQuery } = search;
+  const { setQuery, putAway } = search;
   const path = location?.path ?? NO_PATH;
   const pathRef = useRef(path);
   useEffect(() => {
@@ -72,10 +75,10 @@ export const ChaptersRail = ({ bookTitle, toc, tree, sentenceCount, currentSente
 
   /** Expands the current path, centres the current row and moves focus into it. */
   const goToCurrent = useCallback((currentPath: readonly number[]) => {
-    setQuery('');
+    putAway();
     setExpanded((previous) => new Set([...previous, ...currentPath]));
     setSettle('focus');
-  }, [setQuery]);
+  }, [putAway]);
 
   // Opened by a key or a button of the ⋯ panel.
   useEffect(() => {
@@ -104,6 +107,10 @@ export const ChaptersRail = ({ bookTitle, toc, tree, sentenceCount, currentSente
     const row = findDeepestRendered(bodyRef.current, path);
     if (row) keepInView(bodyRef.current, row);
   }, [path]);
+
+  useLayoutEffect(() => {
+    if (bodyRef.current && steps.shown !== null) keepFoundInView(bodyRef.current);
+  }, [steps.shown]);
 
   const toggleExpanded = (index: number, open: boolean) => setExpanded((previous) => {
     const next = new Set(previous);
@@ -198,7 +205,8 @@ export const ChaptersRail = ({ bookTitle, toc, tree, sentenceCount, currentSente
         <button type="button" className={`${controls.iconButton} ${styles.headButton}`} aria-label="Close the chapters rail" title="Close (C)" onClick={onClose}><CloseIcon /></button>
       </div>
       <div className={styles.tools}>
-        <SearchField search={search} fieldRef={fieldRef} listRef={bodyRef} onLeave={onLeave} />
+        <SearchField search={search} fieldRef={fieldRef} onList={() => focusList(bodyRef.current)} onStep={steps.step} onLeave={onLeave} />
+        {isFinding && <StepsRow search={search} steps={steps} />}
       </div>
       <div ref={bodyRef} className={styles.body}>
         {isFinding ? foundList : (

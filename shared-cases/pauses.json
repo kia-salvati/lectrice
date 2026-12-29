@@ -1,0 +1,71 @@
+{
+  "about": "The quiet between two sentences that are read. `quietMs`: how long it is from the last word to the next, at 1x, for each setting; `inTheClips` of it is in the clips themselves (after the last word, before the first), so the pause that is added is the rest. `blocks` in the order of the book: `sentences` has one sign for each sentence, `s` for one with something to say and `-` for a silent one (`speechText` is empty). Sentences are numbered from 0 through the whole book; code and tables have their cue as one more sentence after their own. `after`: every sentence that is read and has something to say, in order, with the kind of the pause after it; null: nothing comes any more.",
+  "inTheClips": { "after": 90, "before": 60 },
+  "quietMs": {
+    "short": { "sentence": 150, "paragraph": 150, "title": 150 },
+    "natural": { "sentence": 400, "paragraph": 700, "title": 850 },
+    "long": { "sentence": 650, "paragraph": 1050, "title": 1100 }
+  },
+  "cases": [
+    {
+      "name": "sentences and paragraphs", "readSkipped": false, "readFootnotes": false,
+      "blocks": [{ "kind": "paragraph", "sentences": "ss" }, { "kind": "paragraph", "sentences": "s" }, { "kind": "note", "sentences": "s" }],
+      "after": [[0, "sentence"], [1, "paragraph"], [2, "paragraph"], [3, null]]
+    },
+    {
+      "name": "one sentence is the whole book", "readSkipped": false, "readFootnotes": false,
+      "blocks": [{ "kind": "paragraph", "sentences": "s" }],
+      "after": [[0, null]]
+    },
+    {
+      "name": "before and after a title, and two titles in a row", "readSkipped": false, "readFootnotes": false,
+      "blocks": [{ "kind": "paragraph", "sentences": "s" }, { "kind": "heading", "sentences": "s" }, { "kind": "heading", "sentences": "s" }, { "kind": "paragraph", "sentences": "s" }],
+      "after": [[0, "title"], [1, "title"], [2, "title"], [3, null]]
+    },
+    {
+      "name": "a title of two sentences", "readSkipped": false, "readFootnotes": false,
+      "blocks": [{ "kind": "heading", "sentences": "ss" }, { "kind": "paragraph", "sentences": "s" }],
+      "after": [[0, "sentence"], [1, "title"], [2, null]]
+    },
+    {
+      "name": "a list: short between its items, long before and after it", "readSkipped": false, "readFootnotes": false,
+      "blocks": [{ "kind": "paragraph", "sentences": "s" }, { "kind": "listItem", "sentences": "ss" }, { "kind": "listItem", "sentences": "s" }, { "kind": "paragraph", "sentences": "s" }],
+      "after": [[0, "paragraph"], [1, "sentence"], [2, "sentence"], [3, "paragraph"], [4, null]]
+    },
+    {
+      "name": "a list before a title", "readSkipped": false, "readFootnotes": false,
+      "blocks": [{ "kind": "listItem", "sentences": "s" }, { "kind": "heading", "sentences": "s" }, { "kind": "listItem", "sentences": "s" }],
+      "after": [[0, "title"], [1, "title"], [2, null]]
+    },
+    {
+      "name": "the cues of code and tables", "readSkipped": false, "readFootnotes": false,
+      "blocks": [{ "kind": "paragraph", "sentences": "s" }, { "kind": "code", "sentences": "sss" }, { "kind": "table", "sentences": "s" }, { "kind": "heading", "sentences": "s" }],
+      "after": [[0, "paragraph"], [4, "paragraph"], [6, "title"], [7, null]]
+    },
+    {
+      "name": "code read aloud, line by line", "readSkipped": true, "readFootnotes": false,
+      "blocks": [{ "kind": "heading", "sentences": "s" }, { "kind": "code", "sentences": "ss" }, { "kind": "caption", "sentences": "s" }, { "kind": "paragraph", "sentences": "s" }],
+      "after": [[0, "title"], [1, "sentence"], [2, "paragraph"], [4, "paragraph"], [5, null]]
+    },
+    {
+      "name": "a caption that isn't read is not there", "readSkipped": false, "readFootnotes": false,
+      "blocks": [{ "kind": "listItem", "sentences": "s" }, { "kind": "figure", "sentences": "" }, { "kind": "caption", "sentences": "s" }, { "kind": "listItem", "sentences": "s" }],
+      "after": [[0, "sentence"], [2, null]]
+    },
+    {
+      "name": "a footnote between two items, not read", "readSkipped": false, "readFootnotes": false,
+      "blocks": [{ "kind": "listItem", "sentences": "s" }, { "kind": "footnote", "sentences": "ss" }, { "kind": "listItem", "sentences": "s" }],
+      "after": [[0, "sentence"], [3, null]]
+    },
+    {
+      "name": "a footnote between two items, read", "readSkipped": false, "readFootnotes": true,
+      "blocks": [{ "kind": "listItem", "sentences": "s" }, { "kind": "footnote", "sentences": "ss" }, { "kind": "listItem", "sentences": "s" }],
+      "after": [[0, "paragraph"], [1, "sentence"], [2, "paragraph"], [3, null]]
+    },
+    {
+      "name": "silent sentences add nothing and hide nothing", "readSkipped": false, "readFootnotes": false,
+      "blocks": [{ "kind": "paragraph", "sentences": "s-s-" }, { "kind": "paragraph", "sentences": "--" }, { "kind": "heading", "sentences": "s" }, { "kind": "paragraph", "sentences": "-" }],
+      "after": [[0, "sentence"], [2, "title"], [6, null]]
+    }
+  ]
+}

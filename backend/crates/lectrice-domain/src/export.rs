@@ -7,7 +7,9 @@ use crate::clock::Timestamp;
 use crate::document::ReadAloud;
 use crate::error::{AppError, ErrorName};
 use crate::ids::{DocumentId, ExportId, SentenceId, VoiceId};
+use crate::pauses::PauseStyle;
 use crate::places::PlaceAnchor;
+use crate::spoken::Corrections;
 
 const PERCENT: f32 = 100.0;
 
@@ -144,7 +146,8 @@ pub enum PauseReason {
     /// The app or the device stopped the work (also a stop or restart of the program).
     System,
     StorageFull,
-    /// The other model bundle was needed for listening.
+    /// The voice it is made with isn't there at the moment: the other model bundle was needed for listening, or the voice doesn't work
+    /// (then the export's `error` is `SpeechEngineUnavailable`).
     EngineSwitch,
 }
 
@@ -199,11 +202,16 @@ pub struct AudioExport {
     pub paused_by: Option<PauseReason>,
     #[serde(default)]
     pub stage: ExportStage,
-    /// What stopped it: `StorageFull` while paused for space, any name when failed.
+    /// What stopped it: any name when failed. While paused, `StorageFull` for space, `SpeechEngineUnavailable` when the voice doesn't work and
+    /// `SpeechSynthesisFailed` when it couldn't read several sentences in a row.
     #[serde(default)]
     pub error: Option<ErrorName>,
     pub sentences_done: u32,
     pub sentences_total: u32,
+    /// Sentences of the finished parts that the voice couldn't read: the file goes on with the next one there (none in records saved before
+    /// v0.6).
+    #[serde(default)]
+    pub sentences_left_out: u32,
     /// Finished parts of about ten listening-minutes each (records saved before v0.2 have none).
     #[serde(default)]
     pub parts_done: u32,
@@ -245,6 +253,12 @@ pub struct ExportRecord {
     pub export: AudioExport,
     #[serde(flatten)]
     pub read_aloud: ReadAloud,
+    /// For the whole file, whatever the listener's setting is by now. Records saved before v0.6 have none and end as they began: short.
+    #[serde(default)]
+    pub pauses: PauseStyle,
+    /// The same for the corrections of what is spoken; without them in the older records.
+    #[serde(default)]
+    pub corrections: Corrections,
     pub created_at: Timestamp,
     /// Set once the job is done, while the file is in app storage.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -255,7 +269,7 @@ pub struct ExportRecord {
     /// The chapter marks inside the finished parts, measured from the start of the export's output.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chapters: Vec<ChapterMark>,
-    /// The 1x samples that went into the finished parts (they hold fewer when the speed is baked in). Chapter marks are
+    /// The 1x samples that went into the finished parts, pauses included (they hold fewer when the speed is baked in). Chapter marks are
     /// timed from it. 0 in records saved before v0.2, which were all made at 1x.
     #[serde(default)]
     pub source_samples: u64,
@@ -396,7 +410,8 @@ mod tests {
         let export = &record.export;
         assert_eq!((export.speed, export.engine_id.as_str(), export.range, export.title.as_str()), (ExportSpeed::NORMAL, "", None, ""));
         assert_eq!((export.paused_by, export.stage, export.error, export.file_bytes, &export.location), (None, ExportStage::Parts, None, None, &None));
-        assert_eq!(record.source_samples, 0);
+        assert_eq!((record.source_samples, export.sentences_left_out, record.pauses), (0, 0, PauseStyle::Short));
+        assert_eq!(record.corrections, Corrections::default());
         assert_eq!(serde_json::to_value(&record).unwrap()["export"]["speedPercent"], 100);
     }
 

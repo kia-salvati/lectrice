@@ -1,3 +1,4 @@
+import { PlayerRoom } from '../../components/PlayerRoom/PlayerRoom';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
 import centered from '../../styles/centered.module.css';
 import controls from '../../styles/controls.module.css';
@@ -13,7 +14,7 @@ interface OpeningDocumentProps {
 export const OpeningDocument = ({ isUpdating, onCancel }: OpeningDocumentProps) => {
   useEscapeKey(onCancel, isUpdating);
   return (
-    <div className={centered.centered}>
+    <PlayerRoom className={centered.centered}>
       <div className={styles.opening} role="status">
         {isUpdating ? (
           <>
@@ -24,6 +25,6 @@ export const OpeningDocument = ({ isUpdating, onCancel }: OpeningDocumentProps) 
         ) : <p className={centered.text}>Opening document…</p>}
       </div>
       {isUpdating && <div className={centered.actions}><button type="button" className={controls.button} onClick={onCancel}>Cancel</button></div>}
-    </div>
+    </PlayerRoom>
   );
 };

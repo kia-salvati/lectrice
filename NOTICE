@@ -21,3 +21,10 @@ This product includes the Adobe Glyph List
 A program made of the core contains jpeg-encoder (MIT or Apache-2.0, and the IJG license for parts of it):
 
   This software is based in part on the work of the Independent JPEG Group.
+
+The web page contains two fonts, unchanged, both under the SIL Open Font License 1.1 (its text is beside each of them):
+
+  Atkinson Hyperlegible, Copyright 2020 Braille Institute of America, Inc.
+  (frontend/src/assets/fonts/atkinson-hyperlegible)
+  OpenDyslexic, Copyright (c) 2019-07-29, Abbie Gonzalez, with Reserved Font Name OpenDyslexic
+  (frontend/src/assets/fonts/opendyslexic)

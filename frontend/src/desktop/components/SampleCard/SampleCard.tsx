@@ -20,17 +20,21 @@ interface SampleButtonLook { icon: React.ReactNode; label: string; busy: boolean
 
 const BUTTON: Record<SampleState, SampleButtonLook> = {
   idle: { icon: <PlayIcon />, label: 'Play sample', busy: false, disabled: false },
-  loading: { icon: <WaitIcon />, label: 'Play sample', busy: true, disabled: false },
+  loading: { icon: <WaitIcon />, label: 'Stop sample', busy: true, disabled: false },
   playing: { icon: <PauseIcon />, label: 'Stop sample', busy: false, disabled: false },
   engineLoading: { icon: <WaitIcon />, label: 'Starting the voice', busy: true, disabled: true },
 };
 
 export const SampleCard = ({ voiceLabel, state, failed, onToggle }: SampleCardProps) => {
   const look = BUTTON[state];
+  const press = (event: React.MouseEvent) => {
+    // The second click of a double-click.
+    if (event.detail <= 1) onToggle();
+  };
   const className = [controls.iconButton, controls.play, look.busy ? desktop.spin : ''].join(' ');
   return (
     <div className={styles.card}>
-      <button type="button" className={className} aria-label={look.label} aria-busy={look.busy} disabled={look.disabled} onClick={onToggle}>{look.icon}</button>
+      <button type="button" className={className} aria-label={look.label} aria-busy={look.busy} disabled={look.disabled} onClick={press}>{look.icon}</button>
       <div className={styles.text}>
         {/* Keeps the line's height until the voices arrive, so the card doesn't jump. */}
         <span className={styles.voice}>{voiceLabel || ' '}</span>

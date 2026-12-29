@@ -13,7 +13,7 @@ const app = await openApp();
 after(() => app.close());
 const { useBookRename } = await app.load<typeof import('../src/hooks/useBookRename.ts')>('/src/hooks/useBookRename.ts');
 
-const book = (title: string, pdfTitle = '0123456789'): DocumentSummary => ({ id: 'bird-book', title, pdfTitle, sourceFileName: 'birds.pdf', pageCount: 3, sentenceCount: 9, cleanerVersion: 1, addedAt: '', lastOpenedAt: '', listenedAt: null, lastSentenceId: null });
+const book = (title: string, pdfTitle = '0123456789'): DocumentSummary => ({ id: 'bird-book', title, pdfTitle, sourceFileName: 'birds.pdf', pageCount: 3, sentenceCount: 9, cleanerVersion: 1, addedAt: '', lastOpenedAt: '', listenedAt: null, lastSentenceId: null, reading: null });
 
 test('what is asked for: a name, the PDF\'s own one, or nothing at all', () => {
   assert.equal(nameToSave(book('0123456789'), '  The  Bird Atlas '), 'The Bird Atlas');

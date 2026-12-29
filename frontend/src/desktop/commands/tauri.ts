@@ -88,6 +88,7 @@ export const createTauriDesktopCommands = (): DesktopCommands => {
       await hearsOpenedFiles;
       return call<OpenedFiles>('take_opened_files');
     },
+    takeDroppedFiles: () => call<OpenedFiles>('take_dropped_files'),
     dropOpenedFiles: (tokens) => call<void>('drop_opened_files', { tokens }),
     onOpenedFiles(listener) {
       openedFilesListeners.add(listener);
@@ -117,7 +118,8 @@ export const createTauriDesktopCommands = (): DesktopCommands => {
     listeningState: ({ playing, stayAwake }) => call<void>('listening_state', { playing, stayAwake }),
     backupSave: (settings) => call<SavedBackup | null>('backup_save', { settings }),
     backupOpen: () => call<{ token: string; summary: BackupSummary } | null>('backup_open'),
-    backupRestore: ({ token, withSettings, openBook }) => call<RestoreReport>('backup_restore', { token, withSettings, openBook }),
+    // A shell before desktop 0.4 takes one book, `openBook`, and passes over the rest.
+    backupRestore: ({ token, withSettings, openBooks }) => call<RestoreReport>('backup_restore', { token, withSettings, openBooks, openBook: openBooks[0] ?? null }),
     backupDiscard: (token) => call<void>('backup_discard', { token }),
     backupWaiting: () => call<number>('backup_waiting'),
     backupForgetWaiting: () => call<number>('backup_forget_waiting'),

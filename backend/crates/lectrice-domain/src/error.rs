@@ -82,6 +82,7 @@ error_registry! {
     VoiceUnknown            => (2001, 400, true,  "Unknown voice."),
     SpeechEngineUnavailable => (2002, 503, true,  "The speech engine isn't available."),
     SpeechSynthesisFailed   => (2003, 500, false, "Speech generation failed."),
+    CorrectionNotFound      => (2004, 404, true,  "Lectrice's list doesn't have this entry."),
     ExportNotFound          => (3001, 404, true,  "Export not found."),
     ExportNotReady          => (3002, 409, true,  "The audio file isn't ready yet."),
     ExportFormatUnsupported => (3003, 400, true,  "That audio format isn't supported."),
@@ -222,8 +223,8 @@ mod tests {
     /// the five device-neutral 4xxx names (Android spec C4), `FileUnreadable` (C26), the three audiobook names
     /// the six helper names 5001–5006, and `RequestForbidden`
     /// and `PdfTooComplex`, the PDF worker's `PdfReadFailed`, `PdfReaderMissing` and `NotEnoughMemory`, `PageNotFound`,
-    /// `TooManyBookmarks`, `DocumentDamaged`, and the two backup names.
-    const SPEC_ERROR_COUNT: usize = 46;
+    /// `TooManyBookmarks`, `DocumentDamaged`, `CorrectionNotFound`, and the two backup names.
+    const SPEC_ERROR_COUNT: usize = 47;
 
     /// The mirrors in the other apps read the registry from this file's text, one entry per line.
     #[test]

@@ -13,7 +13,7 @@ use lectrice_domain::audiobook::{MAP_FORMAT, MAP_VERSION};
 use lectrice_domain::{
     AppError, AppResult, Audio, AudioCache, AudioDecoder, AudioExport, AudioExporter, AudioKey, ChapterMark, Document, DocumentReader, ErrorName, ExportFormat,
     ExportPart, ExportRecord, ExportSpeed, ExportTarget, ExportWriter, ExportedFile, LectriceMap, Sentence, SentenceId, SentenceMark, SpeechEngine,
-    SpeechRequest, TimeStretch, TimeStretcher, VoiceId, export_file_stem, text_hash,
+    TimeStretch, TimeStretcher, VoiceId, export_file_stem, text_hash,
 };
 use tracing::{info, warn};
 
@@ -21,7 +21,7 @@ use super::carry_over::carry_over;
 use super::jobs::ExportSettings;
 use super::plan::{ExportPlan, ExportStep, PartPlan, PlanOptions, export_plan, spoken_chars};
 use super::progress::{SynthesisRate, checkpoint, percent, time_spent};
-use crate::speech::{CancelHandle, SpeechJob, SpeechOutcome, SpeechPriority, SpeechWorker, elapsed_ms};
+use crate::speech::{CancelHandle, LeftOut, SpeechOutcome, SpeechPriority, SpeechWorker, SpokenWords, elapsed_ms};
 use crate::units::MILLIS_PER_SECOND;
 
 const NAME: &str = "ExportRunner";
@@ -77,6 +77,8 @@ pub(crate) struct FinishedPart {
     pub chapters: Vec<ChapterMark>,
     pub sentences: Vec<SentenceMark>,
     pub source_samples: u64,
+    /// Sentences left out so far, those of the parts before it included.
+    pub sentences_left_out: u32,
 }
 
 /// What one part holds besides its audio.
@@ -143,6 +145,8 @@ enum Prepared {
         clip: Clip,
         chars: u64,
         mark: (SentenceId, String),
+        /// After its audio.
+        pause_ms: u32,
     },
 }
 
@@ -161,6 +165,7 @@ struct RunState {
     cached: u32,
     synthesized: u32,
     silent: u32,
+    left_out: LeftOut,
 }
 
 /// What one run works on: the job, its document and plan, and where its output goes.
@@ -228,6 +233,7 @@ impl ExportRunner {
             cached: 0,
             synthesized: 0,
             silent: 0,
+            left_out: LeftOut::after(export.sentences_left_out),
         };
         let mut parts = record.parts.clone();
         let mut chapter_marks = record.chapters.clone();
@@ -243,9 +249,13 @@ impl ExportRunner {
             parts.push(part.clone());
             chapter_marks.extend(marks.iter().cloned());
             sentence_marks.extend(sentences.iter().cloned());
-            report.part_finished(FinishedPart { part, chapters: marks, sentences, source_samples: state.source_samples });
+            let (source_samples, sentences_left_out) = (state.source_samples, state.left_out.count);
+            report.part_finished(FinishedPart { part, chapters: marks, sentences, source_samples, sentences_left_out });
         }
 
+        if state.output_samples == 0 && state.left_out.count > 0 {
+            return Err(AppError::new(ErrorName::SpeechSynthesisFailed).with_detail("the voice could read none of the sentences"));
+        }
         if state.output_samples == 0 {
             return Err(AppError::new(ErrorName::Internal).with_detail("the export has no audio (no sentence to speak)"));
         }
@@ -262,7 +272,7 @@ impl ExportRunner {
         } else if export.format == ExportFormat::M4b {
             info!(service = NAME, export_id = %export.id, "export resumed from parts made before sentence maps; no map");
         }
-        info!(service = NAME, export_id = %export.id, path = %file.path.display(), bytes = file.size_bytes, parts = parts.len(), chapters = chapter_marks.len(), cached = state.cached, synthesized = state.synthesized, elapsed_ms = elapsed_ms(state.started), "export file written");
+        info!(service = NAME, export_id = %export.id, path = %file.path.display(), bytes = file.size_bytes, parts = parts.len(), chapters = chapter_marks.len(), cached = state.cached, synthesized = state.synthesized, left_out = state.left_out.count, elapsed_ms = elapsed_ms(state.started), "export file written");
         let duration_seconds = u32::try_from(duration_ms.div_ceil(MILLIS_PER_SECOND as u64)).unwrap_or(u32::MAX);
         Ok(Some(FinishedFile { file, duration_seconds }))
     }
@@ -293,28 +303,33 @@ impl ExportRunner {
         loop {
             while window.len() < PIPELINE_DEPTH {
                 let Some(step) = steps.next() else { break };
-                window.push_back(self.prepare(run.document, export.voice_id.clone(), step));
+                window.push_back(self.prepare(run.document, run.record, step));
             }
             let Some(prepared) = window.pop_front() else { break };
             if stop.load(Ordering::SeqCst) {
                 return Ok(None);
             }
-            let (clip, chars, (sentence_id, hash)) = match prepared {
+            let (clip, chars, (sentence_id, hash), pause_ms) = match prepared {
                 Prepared::Chapter(title) => {
                     marks.push(ChapterMark { title, start_ms: part_start.mark_ms(state.source_samples, run.sample_rate, export.speed) });
                     continue;
                 }
-                Prepared::Sentence { clip, chars, mark } => (clip, chars, mark),
+                Prepared::Sentence { clip, chars, mark, pause_ms } => (clip, chars, mark, pause_ms),
             };
             let mut began = None;
             match receive(clip, stop, state, report)? {
                 Received::Stopped => return Ok(None),
                 Received::Silent => {}
+                Received::LeftOut => {
+                    warn!(service = NAME, export_id = %export.id, sentence_id = sentence_id.0, left_out = state.left_out.count, "sentence left out, the voice can't read it")
+                }
                 Received::Audio { audio, synthesis_began } => {
                     began = synthesis_began;
                     sentences.push(SentenceMark(sentence_id, hash, part_start.mark_ms(state.source_samples, run.sample_rate, export.speed)));
-                    state.output_samples += writer.append(&audio)?;
-                    state.source_samples += audio.samples.len() as u64;
+                    // The pause goes with the sentence before it, so a chapter begins with its title.
+                    let heard = run.record.pauses.finish(Arc::unwrap_or_clone(audio), pause_ms);
+                    state.output_samples += writer.append(&heard)?;
+                    state.source_samples += heard.samples.len() as u64;
                 }
             }
 
@@ -371,36 +386,37 @@ impl ExportRunner {
         }
     }
 
-    fn prepare(&self, document: &Document, voice_id: VoiceId, step: &ExportStep<'_>) -> Prepared {
+    fn prepare(&self, document: &Document, record: &ExportRecord, step: &ExportStep<'_>) -> Prepared {
         match step {
             ExportStep::Chapter(title) => Prepared::Chapter(title.clone()),
-            ExportStep::Sentence(sentence) => Prepared::Sentence {
-                clip: self.clip(document, voice_id, sentence),
+            ExportStep::Sentence(sentence, pause) => Prepared::Sentence {
+                clip: self.clip(document, record, sentence),
                 chars: spoken_chars(sentence),
                 mark: (sentence.id, text_hash(sentence.spoken_text())),
+                pause_ms: pause.map_or(0, |kind| record.pauses.added_ms(kind)),
             },
         }
     }
 
     /// A cached clip, or a request to the speech worker. Sentences with nothing to say (e.g. only a URL) add no audio.
-    fn clip(&self, document: &Document, voice_id: VoiceId, sentence: &Sentence) -> Clip {
-        let text = sentence.spoken_text().trim();
-        if text.is_empty() {
+    fn clip(&self, document: &Document, record: &ExportRecord, sentence: &Sentence) -> Clip {
+        if sentence.is_silent() {
             return Clip::Silent;
         }
-        let key = AudioKey {
+        let scope = AudioKey {
             document_id: document.id.clone(),
             cleaner_version: document.cleaner_version,
             engine_id: self.deps.engine.id().to_string(),
-            voice_id: voice_id.clone(),
+            voice_id: record.export.voice_id.clone(),
             sentence_id: sentence.id,
+            correction: None,
         };
-        if let Some(audio) = self.cached(&key) {
+        let words = SpokenWords::of(sentence, &scope, &record.corrections);
+        if let Some(audio) = self.cached(&words.key) {
             return Clip::Ready(Arc::new(audio));
         }
         let (sender, receiver) = mpsc::sync_channel(1);
-        let job = SpeechJob { key, request: SpeechRequest { text: text.to_string(), voice_id }, priority: SpeechPriority::Export };
-        let cancel = self.deps.worker.submit_with(job, move |outcome| {
+        let cancel = self.deps.worker.submit_with(words.job(SpeechPriority::Export), move |outcome| {
             let _ = sender.send(outcome);
         });
         Clip::Pending(PendingSpeech { receiver, cancel })
@@ -438,6 +454,8 @@ enum Received {
         synthesis_began: Option<Instant>,
     },
     Silent,
+    /// The voice can't read it.
+    LeftOut,
     Stopped,
 }
 
@@ -449,15 +467,21 @@ fn receive(clip: Clip, stop: &AtomicBool, state: &mut RunState, report: &mut dyn
         }
         Clip::Ready(audio) => {
             state.cached += 1;
+            state.left_out.note_read();
             Ok(Received::Audio { audio, synthesis_began: None })
         }
         Clip::Pending(pending) => {
             let asked = Instant::now();
             loop {
                 match pending.receiver.recv_timeout(STOP_POLL) {
-                    Ok(outcome) => {
+                    Ok(Ok(audio)) => {
                         state.synthesized += 1;
-                        return Ok(Received::Audio { audio: outcome?, synthesis_began: pending.cancel.began() });
+                        state.left_out.note_read();
+                        return Ok(Received::Audio { audio, synthesis_began: pending.cancel.began() });
+                    }
+                    Ok(Err(error)) => {
+                        state.left_out.leave_out(error)?;
+                        return Ok(Received::LeftOut);
                     }
                     Err(RecvTimeoutError::Timeout) if stop.load(Ordering::SeqCst) => return Ok(Received::Stopped),
                     Err(RecvTimeoutError::Timeout) if pending.cancel.began().is_none() && asked.elapsed() >= WAITING_AFTER => report.waiting(),

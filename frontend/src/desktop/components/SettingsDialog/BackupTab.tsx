@@ -61,8 +61,8 @@ const RestoreQuestion = ({ summary, isRestoring, problem, onRestore, onClose }: 
   );
 };
 
-const RestoredReport = ({ report, onClose }: { report: RestoreReport; onClose: () => void }) => {
-  const lines = reportLines(report);
+const RestoredReport = ({ report, openBooks, onClose }: { report: RestoreReport; openBooks: number; onClose: () => void }) => {
+  const lines = reportLines(report, openBooks);
   return (
     <ModalDialog title={reportTitle(report)} showClose={false} isMessage onClose={onClose} footer={<button type="button" className={`${controls.button} ${controls.primary}`} onClick={onClose}>Done</button>}>
       <div className={styles.stack}>{lines.length > 0 ? <Lines lines={lines} /> : <p>There was nothing new in it.</p>}</div>
@@ -103,7 +103,7 @@ export const BackupTab = ({ backup, waitingBooks }: { backup: Backup; waitingBoo
       {waitingBooks > 0 && <WaitingBooks count={waitingBooks} isBusy={isBusy} onForget={backup.forgetWaiting} />}
       {problem !== null && step.kind === 'idle' && <Problem text={problem} />}
       {(step.kind === 'asking' || step.kind === 'restoring') && <RestoreQuestion key={step.token} summary={step.summary} isRestoring={step.kind === 'restoring'} problem={problem} onRestore={backup.restore} onClose={backup.close} />}
-      {step.kind === 'restored' && <RestoredReport report={step.report} onClose={backup.close} />}
+      {step.kind === 'restored' && <RestoredReport report={step.report} openBooks={step.openBooks} onClose={backup.close} />}
     </div>
   );
 };

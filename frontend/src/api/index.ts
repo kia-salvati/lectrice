@@ -1,14 +1,15 @@
 import { getSentenceAudio, stopReadAhead } from './audio';
 import { cancelRequest } from './client';
 import type { LectriceApi } from './contract';
-import { getDocument, getDocumentSummary, importPdf, listDamagedBooks, listDocuments, renameDocument, saveReadingPosition } from './documents';
+import { listCorrections, switchCorrection } from './corrections';
+import { findDocuments, getDocument, getDocumentSummary, importPdf, listDamagedBooks, listDocuments, renameDocument, saveReadingPosition } from './documents';
 import { cancelExport, exportFileUrl, getExport, listExports, pauseExport, resumeExport, startExport } from './exports';
 import { getHealth } from './health';
 import { getDocumentImage, getPageImage } from './images';
 import { deleteBookmark, listBookmarks, searchDocument, setBookmark } from './places';
 import { getVoiceSample, listVoices } from './voices';
 
-const httpApi: LectriceApi = { cancelRequest, getHealth, listVoices, getVoiceSample, listDocuments, listDamagedBooks, importPdf, getDocument, getDocumentSummary, renameDocument, saveReadingPosition, searchDocument, listBookmarks, setBookmark, deleteBookmark, getDocumentImage, getPageImage, getSentenceAudio, stopReadAhead, startExport, listExports, getExport, pauseExport, resumeExport, cancelExport, exportFileUrl };
+const httpApi: LectriceApi = { cancelRequest, getHealth, listVoices, getVoiceSample, listDocuments, findDocuments, listDamagedBooks, importPdf, getDocument, getDocumentSummary, renameDocument, saveReadingPosition, searchDocument, listBookmarks, setBookmark, deleteBookmark, getDocumentImage, getPageImage, getSentenceAudio, stopReadAhead, listCorrections, switchCorrection, startExport, listExports, getExport, pauseExport, resumeExport, cancelExport, exportFileUrl };
 
 // Vite replaces VITE_API_MODE at build time, so an http build drops the mock and its sample book.
 const loadApi = async (): Promise<LectriceApi> => {

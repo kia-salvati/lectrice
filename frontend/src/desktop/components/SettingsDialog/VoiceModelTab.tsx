@@ -4,7 +4,7 @@ import controls from '../../../styles/controls.module.css';
 import type { ModelBundle, ModelBundleId, ModelImportKind, ModelStatus, ModelTransfer, TransferErrorName } from '../../commands/types';
 import { VARIANT_NOTE } from '../../config';
 import desktop from '../../styles/controls.module.css';
-import { engineFailedText, switchFailedText } from '../../utils/engineText';
+import { downloadHelps, noVoiceText, switchFailedText } from '../../utils/engineText';
 import { formatApproxTimeLeft, formatMb, formatProgressMb, formatRetryIn, percentOf } from '../../utils/format';
 import { brokenCopyText, importFileLabel, importText } from '../../utils/importText';
 import { modelBuildLine } from '../../utils/modelName';
@@ -101,7 +101,7 @@ const ModelCard = (props: { bundle: ModelBundle; onUse: () => void; onAskDelete:
   let state: React.ReactNode;
   if (transfer) state = <TransferState transfer={transfer} bundle={bundle} status={status} onDownload={props.onDownload} onPause={props.onPause} onCancel={props.onCancel} onImport={props.onImport} importKind={props.importKind} />;
   else if (bundle.active && status.engine === 'loading') state = <span className={desktop.actions}><span className={`${desktop.ok} ${desktop.spin}`}><WaitIcon /></span><span>Switching… The voice restarts in a few seconds.</span></span>;
-  else if (bundle.active && status.engine === 'failed') state = <><span className={desktop.errorText}>{engineFailedText(status.engineMemory)}</span><div className={desktop.actions}><button type="button" className={controls.button} onClick={props.onUse}>Try again</button></div></>;
+  else if (bundle.active && status.engine === 'failed') state = <><span className={desktop.errorText}>{noVoiceText(status.engineTrouble)}</span><div className={desktop.actions}><button type="button" className={controls.button} onClick={props.onUse}>Try again</button>{downloadHelps(status.engineTrouble) !== 'no' && <button type="button" className={controls.button} disabled={isTransferBusy(status)} onClick={() => props.onDownload(bundle.id)}>Download the voice again</button>}</div></>;
   else if (bundle.active) state = <span className={desktop.ok}><CheckIcon /><span>In use · {formatMb(bundle.installedBytes)} on disk</span></span>;
   else if (bundle.installed) {
     const failedSwitch = status.failedSwitch?.bundleId === bundle.id ? status.failedSwitch : null;

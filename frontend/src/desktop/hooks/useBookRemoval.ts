@@ -31,8 +31,8 @@ const without = (books: readonly RemovableBook[], documentId: DocumentId): reado
   return others.length === books.length ? books : others;
 };
 
-/** "Remove from library": the question, the removal, and the seconds in which it can be undone. */
-export const useBookRemoval = (commands: DesktopCommands, report: ReportCommandError): BookRemoval => {
+/** "Remove from library": the question, the removal, and the seconds in which it can be undone. `stopHearing` ends the voice of the book, if it is the heard one, and saves its place. */
+export const useBookRemoval = (commands: DesktopCommands, report: ReportCommandError, stopHearing: (documentId: DocumentId) => Promise<void>): BookRemoval => {
   const [asking, setAsking] = useState<BookRemoval['asking']>(null);
   const [removed, setRemoved] = useState<readonly RemovableBook[]>([]);
   /** How many removals the shell hasn't answered yet. */
@@ -56,11 +56,11 @@ export const useBookRemoval = (commands: DesktopCommands, report: ReportCommandE
     const { documentId, title } = asking;
     setAsking(null);
     setUnderWay((count) => count + 1);
-    commands.bookRemove(documentId, deleteExports).then(() => {
+    stopHearing(documentId).then(() => commands.bookRemove(documentId, deleteExports)).then(() => {
       setRemoved((books) => [...without(books, documentId), { documentId, title }]);
       setListVersion((version) => version + 1);
     }).catch(report('book_remove', "Couldn't remove the book")).finally(() => setUnderWay((count) => count - 1));
-  }, [asking, commands, report]);
+  }, [asking, commands, report, stopHearing]);
 
   const undo = useCallback(() => {
     if (removed.length === 0) return;

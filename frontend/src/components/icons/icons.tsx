@@ -8,11 +8,11 @@ export const PrevIcon = () => <Icon size={20}><path fill="currentColor" d="M6 5h
 
 export const NextIcon = () => <Icon size={20}><path fill="currentColor" d="M16 5h2v14h-2zM4 5v14l11-7z" /></Icon>;
 
-export const PlayIcon = () => <Icon size={22}><path fill="currentColor" d="M7 4v16l14-8z" /></Icon>;
+export const PlayIcon = ({ size = 22 }: { size?: number }) => <Icon size={size}><path fill="currentColor" d="M7 4v16l14-8z" /></Icon>;
 
-export const PauseIcon = () => <Icon size={22}><path fill="currentColor" d="M6 4h4v16H6zM14 4h4v16h-4z" /></Icon>;
+export const PauseIcon = ({ size = 22 }: { size?: number }) => <Icon size={size}><path fill="currentColor" d="M6 4h4v16H6zM14 4h4v16h-4z" /></Icon>;
 
-export const WaitIcon = () => <Icon size={22}><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray="14 8" /></Icon>;
+export const WaitIcon = ({ size = 22 }: { size?: number }) => <Icon size={size}><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray="14 8" /></Icon>;
 
 export const MoreIcon = () => (
   <Icon size={20}>
@@ -39,9 +39,13 @@ export const ListIcon = () => <Icon size={20}><path fill="currentColor" d="M4 6h
 
 export const ChevronIcon = () => <Icon size={16}><path fill="none" stroke="currentColor" strokeWidth="2" d="M9 6l6 6-6 6" /></Icon>;
 
+export const UpIcon = () => <Icon size={18}><path fill="none" stroke="currentColor" strokeWidth="2" d="M6 15l6-6 6 6" /></Icon>;
+
+export const DownIcon = () => <Icon size={18}><path fill="none" stroke="currentColor" strokeWidth="2" d="M6 9l6 6 6-6" /></Icon>;
+
 export const EditIcon = () => <Icon size={18}><path fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" d="M4 20l1-4L16 5l3 3L8 19zM14 7l3 3" /></Icon>;
 
-export const CheckIcon = () => <Icon size={14}><path fill="none" stroke="currentColor" strokeWidth="2.2" d="M5 12l5 5 9-10" /></Icon>;
+export const CheckIcon = ({ size = 14 }: { size?: number }) => <Icon size={size}><path fill="none" stroke="currentColor" strokeWidth="2.2" d="M5 12l5 5 9-10" /></Icon>;
 
 export const FindIcon = () => <Icon size={16}><path fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20" /></Icon>;
 
@@ -74,10 +78,18 @@ export const PlusIcon = () => <Icon size={16}><path stroke="currentColor" stroke
 
 export const CloseIcon = () => <Icon size={18}><path stroke="currentColor" strokeWidth="2" d="M6 6l12 12M18 6L6 18" /></Icon>;
 
+/** A page with a plus: a PDF that is being added. */
+export const AddPdfIcon = () => <Icon size={20}><path fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" d="M13 3H6v18h12V8zM13 3v5h5M12 11.5v6M9 14.5h6" /></Icon>;
+
+/** A loudspeaker with two waves. */
+export const SpeakerIcon = () => <Icon size={18}><path fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" d="M4 9.5v5h3.5L12 19V5L7.5 9.5zM15.5 9a4.5 4.5 0 0 1 0 6M18 6a9 9 0 0 1 0 12" /></Icon>;
+
+export const HeadphonesIcon = () => <Icon size={18}><path fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" d="M4 15v-2a8 8 0 0 1 16 0v2M4 14h3v6H4zM17 14h3v6h-3z" /></Icon>;
+
 export const TrashIcon = ({ size = 18 }: { size?: number }) => <Icon size={size}><path fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5" /></Icon>;
 
-export const InfoIcon = () => (
-  <Icon size={20}>
+export const InfoIcon = ({ size = 20 }: { size?: number }) => (
+  <Icon size={size}>
     <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="2" />
     <path stroke="currentColor" strokeWidth="2" d="M12 11v6" />
     <circle cx="12" cy="7.5" r="1.2" fill="currentColor" />

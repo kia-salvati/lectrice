@@ -2,7 +2,7 @@ import { WaitIcon, WarningIcon } from '../../../components/icons/icons';
 import controls from '../../../styles/controls.module.css';
 import type { PhonePairing } from '../../commands/types';
 import { PAIRING_TICK_MS, RELATIVE_TIME_TICK_MS } from '../../config';
-import { useNow } from '../../hooks/useNow';
+import { useNow } from '../../../hooks/useNow';
 import desktop from '../../styles/controls.module.css';
 import { codeAriaLabel, coolDownMinutes, countdownPercent, formatCountdown, groupCode, tryingText, WRONG_CODES_ALLOWED, wrongCodesText } from '../../utils/phoneHelper';
 import { DoneIcon } from '../icons';

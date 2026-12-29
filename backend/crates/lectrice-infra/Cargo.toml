@@ -79,6 +79,18 @@ name = "speech_kokoro"
 required-features = ["kokoro"]
 
 [[test]]
+name = "speech_pauses"
+required-features = ["kokoro"]
+
+[[test]]
+name = "longest_sentence"
+required-features = ["kokoro"]
+
+[[test]]
+name = "heard_pauses"
+required-features = ["kokoro", "ffmpeg-export", "time-stretch"]
+
+[[test]]
 name = "helper_link"
 required-features = ["helper-client"]
 

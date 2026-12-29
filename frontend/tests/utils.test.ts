@@ -2,8 +2,8 @@ import { parseReadAloud, TEXT_ONLY } from '../src/utils/readAloud.ts';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatTimeLeft, formatRelativeTime } from '../src/utils/time.ts';
-import { buildPlaybackOrder, firstPlayableFromBlock, prefetchWindow, resolvePlayable, secondsBetween, startingSentenceId, stepFrom } from '../src/utils/playbackOrder.ts';
+import { formatClock, formatTimeLeft, formatTimeLeftWithClock, formatRelativeTime } from '../src/utils/time.ts';
+import { buildPlaybackOrder, firstPlayableFromBlock, listeningStart, prefetchWindow, resolvePlayable, secondsBetween, startingSentenceId, stepFrom } from '../src/utils/playbackOrder.ts';
 import { planPageMarkers } from '../src/utils/pages.ts';
 import { isSkippedBlock } from '../src/utils/blocks.ts';
 import { captionAfter, enlargeLabel, figureAltText, figureBox, missingImageNote } from '../src/utils/figures.ts';
@@ -13,18 +13,20 @@ import { createDialogSettleGate, waitForFileDialogToClose } from '../src/utils/f
 import type { DialogSettleEnv } from '../src/utils/fileDialogSettle.ts';
 import { playerState, playerStatusParts } from '../src/utils/playerStatus.ts';
 import type { PlayerState, StatusLocation, StatusPart } from '../src/utils/playerStatus.ts';
-import { exportTimeLeftText } from '../src/utils/exportStatus.ts';
+import { exportTimeLeftText, pauseReasonText, unreadText } from '../src/utils/exportStatus.ts';
 import { exportPhase } from '../src/utils/exportPhase.ts';
 import { focusMovedByKeyboard } from '../src/utils/events.ts';
 import { hasOwnMarker } from '../src/utils/listItems.ts';
 import { formatPages } from '../src/utils/numbers.ts';
-import { addedText, addingText, failedText, leftOutText, progressText, tooManyText } from '../src/utils/importQueueText.ts';
+import { addedNewsText, addedPdfs, addingText, failedText, leftOutText, progressText, tooManyText } from '../src/utils/importQueueText.ts';
 import { safeFileName } from '../src/utils/fileName.ts';
 import { serializeFormData } from '../src/utils/multipart.ts';
 import { percentRead } from '../src/utils/progress.ts';
 import { formatVoiceOption, groupVoices, voiceToUse } from '../src/utils/voices.ts';
 import { buildTocTree, chapterLabel, formatChapterPercent, childrenText, currentEntryIndex, entryEndSentenceId, entryLength, entryProgress, flattenTocTree, isChapterNode, isPartNode, nodeView, percentThrough, tocLocation, tocPath } from '../src/utils/toc.ts';
-import type { CleanDocument, TocEntry, TocLevel } from '../src/types/document.ts';
+import { secondsToHear } from '../src/utils/timeLeft.ts';
+import type { PauseStyle } from '../src/utils/timeLeft.ts';
+import type { CleanDocument, SpokenLength, TocEntry, TocLevel } from '../src/types/document.ts';
 import type { AudioExport, ExportStatus } from '../src/types/api.ts';
 import type { Voice } from '../src/types/voice.ts';
 
@@ -62,11 +64,28 @@ test('time left', () => {
   assert.equal(formatRelativeTime('2026-10-20T10:00:00Z', new Date('2026-10-21T11:00:00Z')), 'yesterday');
 });
 
+test('when the book is done: the minutes that are shown, from now on, over midnight too, and not beyond 12 hours', () => {
+  const clock = (hours: number, minutes: number) => formatClock(new Date(2026, 11, 26, hours, minutes));
+  const at = (hours: number, minutes: number, seconds = 0) => new Date(2026, 11, 26, hours, minutes, seconds);
+  assert.equal(formatTimeLeftWithClock(239 * 60, at(19, 41)), `3 h 59 min left · done at ${clock(23, 40)}`);
+  assert.equal(formatTimeLeftWithClock(238 * 60 + 5, at(19, 41, 55)), `3 h 59 min left · done at ${clock(23, 40)}`, 'the clock on the wall and the minutes add up');
+  assert.equal(formatTimeLeftWithClock(90 * 60, at(23, 10)), `1 h 30 min left · done at ${clock(0, 40)}`);
+  assert.equal(formatTimeLeftWithClock(20, at(23, 59)), `under a minute left · done at ${clock(0, 0)}`);
+  assert.equal(formatTimeLeftWithClock(720 * 60, at(8, 0)), `12 h 0 min left · done at ${clock(20, 0)}`);
+  assert.equal(formatTimeLeftWithClock(720 * 60 + 1, at(8, 0)), '12 h 1 min left');
+  // 36,000 letters with 800 pauses between sentences.
+  const length: SpokenLength = { chars: 36_000, sentenceBreaks: 800, paragraphBreaks: 0, titleBreaks: 0 };
+  const doneAt = (pauses: PauseStyle, rate: number) => formatTimeLeftWithClock(secondsToHear(length, { pauses, rate }), at(23, 0));
+  assert.deepEqual([doneAt('short', 1), doneAt('natural', 1), doneAt('long', 1), doneAt('natural', 2)], [
+    `34 min left · done at ${clock(23, 34)}`, `38 min left · done at ${clock(23, 38)}`, `42 min left · done at ${clock(23, 42)}`, `19 min left · done at ${clock(23, 19)}`,
+  ]);
+});
+
 test('skipped blocks off: cue instead of code, caption skipped silently', () => {
   const order = buildPlaybackOrder(doc, TEXT_ONLY);
   assert.deepEqual(order.sentenceIds, [0, 1, 4, 5, 7]);
   assert.deepEqual(order.blockIndexAt, [0, 1, 2, 2, 4]);
-  assert.deepEqual(order.charsFrom, [2 + 13 + 3 + 2 + 4, 13 + 3 + 2 + 4, 3 + 2 + 4, 2 + 4, 4, 0]);
+  assert.deepEqual(order.lengthFrom.map(({ chars }) => chars), [2 + 13 + 3 + 2 + 4, 13 + 3 + 2 + 4, 3 + 2 + 4, 2 + 4, 4, 0]);
   assert.equal(stepFrom(order, 0, 1), 1);
   assert.equal(stepFrom(order, 7, 1), null);
   assert.deepEqual(prefetchWindow(order, 1, 2), [1, 4, 5]);
@@ -84,7 +103,7 @@ test('footnotes are read where they stand, and only on request', () => {
   const off = buildPlaybackOrder(noted, TEXT_ONLY);
   assert.deepEqual(on.sentenceIds.slice(0, 3), [0, 90, 1]);
   assert.deepEqual(off.sentenceIds, buildPlaybackOrder(doc, TEXT_ONLY).sentenceIds);
-  assert.equal(on.charsFrom[0] - off.charsFrom[0], 'A note.'.length);
+  assert.equal(on.lengthFrom[0].chars - off.lengthFrom[0].chars, 'A note.'.length);
   assert.equal(resolvePlayable(off, 90), 1);   // turned off while a note is read: the text goes on
 });
 
@@ -145,11 +164,13 @@ test('silent sentences are skipped by playback but still resolve to the next pla
   const on = buildPlaybackOrder(silentDoc, { ...TEXT_ONLY, skippedBlocks: true });
   assert.deepEqual(off.sentenceIds, [0, 2, 3]);
   assert.deepEqual(on.sentenceIds, [0, 2, 5]);
-  assert.deepEqual(off.charsFrom, [4 + 3 + 13, 3 + 13, 13, 0]);   // speechText sizes the time left
+  assert.deepEqual(off.lengthFrom.map(({ chars }) => chars), [4 + 3 + 13, 3 + 13, 13, 0]);   // speechText sizes the time left
   assert.equal(resolvePlayable(off, 1), 2);   // mid-paragraph: the next sentence, not the paragraph's start
   assert.equal(resolvePlayable(on, 4), 5);
   assert.equal(resolvePlayable(off, 4), 3);   // switch off: a code line still maps to the cue
   assert.equal(resolvePlayable(off, 6), null);
+  assert.equal(startingSentenceId(off, 6), 3, 'behind the last one that is read: there, and not back to the beginning');
+  assert.deepEqual([null, 0, 3, 6, 99].map((left) => listeningStart(off, left)), [null, null, 0, 0, null], '"Listen to" a finished book: from its first sentence, as with ▶ in the library');
   assert.equal(stepFrom(off, 0, 1), 2);
 });
 
@@ -158,25 +179,26 @@ test('player state and status parts', () => {
   assert.equal(playerState('unreachable', 'paused'), 'engineFailed');
   assert.equal(playerState('checking', 'paused'), 'paused');
   assert.equal(playerState('ready', 'preparing'), 'preparing');
+  const partsOf = (state: PlayerState, location: StatusLocation, speedPercent: number) => playerStatusParts(state, location, speedPercent, 'The Long Book');
   const text = (parts: StatusPart[]) => parts.map((part) => part.text).join(' · ');
   const noChapter: StatusLocation = { pageText: 'p. 37', lastPageText: '412', chapter: null };
   const expected: Record<PlayerState, string> = {
-    engineFailed: 'Speech engine unavailable',
+    engineFailed: 'The voice stopped',
     preparing: 'Preparing audio…',
     playing: 'p. 37 of 412',
     paused: 'Paused · p. 37 of 412',
-    ended: 'Finished',
+    ended: 'Finished · The Long Book',
   };
-  for (const [state, line] of Object.entries(expected)) assert.equal(text(playerStatusParts(state as PlayerState, noChapter, 100)), line);
-  assert.equal(text(playerStatusParts('playing', noChapter, 125)), 'p. 37 of 412 · 1.25×');
+  for (const [state, line] of Object.entries(expected)) assert.equal(text(partsOf(state as PlayerState, noChapter, 100)), line);
+  assert.equal(text(partsOf('playing', noChapter, 125)), 'p. 37 of 412 · 1.25×');
   // With a chapter the "of 412" goes and only the name may shrink.
   const inChapter: StatusLocation = { pageText: 'p. 213', lastPageText: '412', chapter: { number: '7', name: 'Long Documents' } };
-  assert.deepEqual(playerStatusParts('playing', inChapter, 150), [
+  assert.deepEqual(partsOf('playing', inChapter, 150), [
     { text: 'Ch. 7', shrinks: false }, { text: 'Long Documents', shrinks: true }, { text: 'p. 213', shrinks: false }, { text: '1.5×', shrinks: false },
   ]);
-  assert.equal(text(playerStatusParts('paused', inChapter, 100)), 'Paused · Ch. 7 · Long Documents · p. 213');
+  assert.equal(text(partsOf('paused', inChapter, 100)), 'Paused · Ch. 7 · Long Documents · p. 213');
   const unnumbered: StatusLocation = { ...inChapter, chapter: { number: null, name: 'Preface' } };
-  assert.deepEqual(playerStatusParts('playing', unnumbered, 100), [{ text: 'Preface', shrinks: true }, { text: 'p. 213', shrinks: false }]);
+  assert.deepEqual(partsOf('playing', unnumbered, 100), [{ text: 'Preface', shrinks: true }, { text: 'p. 213', shrinks: false }]);
 });
 
 test('export phase', () => {
@@ -190,7 +212,14 @@ test('export phase', () => {
   assert.equal(exportPhase(job('running'), true), 'starting');
   const statuses: ExportStatus[] = ['queued', 'running', 'done', 'failed', 'cancelled'];
   for (const status of statuses) assert.equal(exportPhase(job(status), false), status);
-  assert.equal(exportPhase(job('paused'), false), 'failed', 'a paused export shows as stopped, and Try again continues it');
+  const paused = (pausedBy: AudioExport['pausedBy'], error: AudioExport['error'] = null): AudioExport => ({ ...job('paused'), pausedBy, error });
+  assert.deepEqual([paused('system'), paused('storageFull'), paused('user'), paused('engineSwitch')].map((export_) => exportPhase(export_, false)), ['failed', 'failed', 'paused', 'waitingForVoice']);
+  assert.equal(pauseReasonText(paused('user')), null, 'somebody pressed Pause');
+  assert.equal(pauseReasonText(paused('user', 'SpeechSynthesisFailed')), 'The voice could not read three sentences in a row.');
+  assert.equal(pauseReasonText(paused('user', 'SpeechEngineUnavailable')), 'The voice stopped.');
+  assert.equal(pauseReasonText(paused('engineSwitch', 'SpeechEngineUnavailable')), null, 'it goes on by itself');
+  const leftOut = (sentencesLeftOut?: number) => unreadText({ ...job('done'), sentencesLeftOut });
+  assert.deepEqual([undefined, 0, 1, 3].map(leftOut), [null, null, '1 sentence could not be read.', '3 sentences could not be read.']);
   const behind = { ...job('running'), waitingForOtherSpeech: true };
   assert.equal(exportPhase(behind, false), 'queued', 'other speech goes first, nothing of it is made yet');
   assert.equal(exportPhase({ ...behind, sentencesDone: 4 }, false), 'running', 'its progress stays');
@@ -201,7 +230,9 @@ test('export phase', () => {
 test('the import queue in words', () => {
   assert.equal(progressText(2, 5), '2 of 5 PDFs');
   assert.deepEqual([addingText(1), addingText(5)], ['Adding 1 PDF', 'Adding 5 PDFs']);
-  assert.deepEqual([addedText(1), addedText(4)], ['1 PDF added', '4 PDFs added']);
+  const lamp = { documentId: 'l', fileName: 'lamp.pdf', wasThere: false };
+  assert.deepEqual([addedPdfs([lamp, lamp]), addedPdfs([lamp, { documentId: 'k', fileName: 'kite.pdf', wasThere: true }])], [{ count: 1, known: 0, documentId: 'l', fileName: 'lamp.pdf' }, { count: 1, known: 1, fileName: 'lamp.pdf', documentId: null }]);
+  assert.deepEqual([addedNewsText({ count: 1, known: 0, fileName: 'lamp.pdf' }), addedNewsText({ count: 5, known: 0, fileName: 'lamp.pdf' })], ['lamp.pdf was added', '5 PDFs were added']);
   assert.equal(failedText(1, 5), '1 of 5 PDFs could not be opened');
   assert.equal(tooManyText(50), 'Lectrice takes 50 files at a time. The first 50 are being added.');
   assert.deepEqual([leftOutText(1, 50), leftOutText(10, 50)], ['1 file was left out. Lectrice takes 50 files at a time.', '10 files were left out. Lectrice takes 50 files at a time.']);
@@ -217,6 +248,7 @@ test('percent read', () => {
   assert.equal(percentRead(null, 70), null);
   assert.equal(percentRead(0, 70), 1);
   assert.equal(percentRead(69, 70), 100);
+  assert.equal(percentRead(997, 1000), 99, 'not all of it');
   assert.equal(percentRead(23, 70), 34);
 });
 
@@ -242,10 +274,12 @@ test('voices: option text and grouping by first appearance', () => {
 
 test('seconds between two sentences, resolving silent and skipped ids', () => {
   const order = buildPlaybackOrder(doc, TEXT_ONLY); // ids 0,1,4,5,7 with 2,13,3,2,4 characters
-  assert.equal(secondsBetween(order, 0, 4, 1, 1), 15);
-  assert.equal(secondsBetween(order, 4, null, 2, 1), 4.5);
-  assert.equal(secondsBetween(order, 2, 6, 1, 1), 18); // code line 2 → its block's cue (1); caption 6 → the next playable, 7
-  assert.equal(secondsBetween(order, 7, 0, 1, 1), 0);
+  const pace = { pauses: 'short', rate: 1 } as const; // 18 characters a second, and the pauses are in the clips
+  assert.equal(secondsBetween(order, 0, 4, pace), 15 / 18);
+  assert.equal(secondsBetween(order, 4, null, { ...pace, rate: 2 }), 9 / 18 / 2);
+  assert.equal(secondsBetween(order, 2, 6, pace), 18 / 18); // code line 2 → its block's cue (1); caption 6 → the next playable, 7
+  assert.equal(secondsBetween(order, 7, 0, pace), 0);
+  assert.ok(secondsBetween(order, 0, 4, { ...pace, pauses: 'natural' }) > 15 / 17.5, 'the pause after a sentence is part of the time');
 });
 
 // A parts › chapters › sections book (book A's shape) over sentences 0–99.

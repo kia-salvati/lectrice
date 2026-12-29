@@ -9,6 +9,9 @@ status · ⋯) that shrinks to a single round play button while you read, takes 
 the **player sheet** (speed, voice, sleep, chapters, export, library) or, by tapping its status, into the **Listen view**
 (file 06).
 
+The pill and the sheet belong to the **heard book** and are only in its own reader. On every other screen, also in the reader of
+another book, stands the small player: file 25 §3.5.
+
 ## 2. User flow
 
 1. In the reader, the expanded pill sits at the bottom. Tap ⏯ to play/pause, ⏮ ⏭ for the previous/next sentence.
@@ -18,8 +21,8 @@ the **player sheet** (speed, voice, sleep, chapters, export, library) or, by tap
 5. **Swipe the pill sideways** → next (finger moves left) / previous (finger moves right) sentence.
 6. While playing, scrolling the text down (or 4 s without touching) **collapses** the pill to a round play button with a
    thin progress line; scrolling up or swiping up on the button expands it again.
-7. In the player sheet: section jumps, a book slider, the **Chapters** button, speed, voice, sleep timer, "Read code &
-   tables aloud", "Export audiobook" (pushes the export page, file 10) and "Library".
+7. In the player sheet: section jumps, a book slider, **Chapters, Find, Bookmark, See page**, speed, voice, sleep timer, "The
+   page", what is read aloud, "Export audiobook" (pushes the export page, file 10) and "Library".
 8. The first time the pill shows while playing, a one-time hint explains the gestures (R1h).
 
 ## 3. Rules & logic
@@ -31,6 +34,7 @@ the **player sheet** (speed, voice, sleep, chapters, export, library) or, by tap
   icon ("Play"/"Pause") · ⏭ 48 ("Next sentence") · **status** (flex 1, min width 0, height 48, radius 12, one line,
   trailing `open_in_full` 16 `fg2`) · ⋯ 48 (`more_horiz`, "Player and settings").
 - The pill is under the sheet's scrim when a sheet is open (the sheet's own transport row takes over).
+- The small player has the same place and height, so nothing jumps when one follows the other.
 
 ### 3.2 Status text (one line)
 
@@ -48,7 +52,8 @@ Parts are joined with " · "; **fixed parts never shrink**; only a chapter name 
 | Catching up (audio ran out mid-play) | spinner 16 + `Catching up…` | Listen view | "Catching up" |
 | Finished | `Finished · play to start over` | Listen view | "Finished. Play to start over" |
 | No model | `Voice not installed` (`accent`) | **S2 Choose model** | "Voice not installed. Tap to download" |
-| Engine failed | `Voice unavailable` | **shows the R9 banner** (re-shows it if dismissed) | "Voice unavailable. Tap for details" |
+| The voice has stopped: no voice can be loaded, three sentences in a row failed, or the sound output doesn't work | `The voice stopped` | **shows the banner** with the reason (again, if it was closed; file 12 §3.1) | "The voice stopped. Tap for details" |
+| The audiobook file is gone (file 23 §3.7) | `File missing` | **shows its banner** | "File missing" |
 
 - Width rules: below 400 dp the speed part is dropped (it stays in the sheet and the Listen view); if the sleep part still
   doesn't fit, only the moon icon stays. The `open_in_full` icon is dropped below 400 dp.
@@ -111,26 +116,32 @@ The same rule holds on the lock screen and headset (file 09).
   2. **Book slider** (16 below): track 4 dp `line`, active `accent` (book percent), **buffered** part `accentContainer` from
      the thumb to `readyAheadMs` ahead (core C25; absent if 0), thumb 20 dp. **Chapter ticks** 2 × 8 dp `fg2` at the start of
      every chapter-like entry (file 07 `isChapterNode`), only if there are ≤ 60 of them. Under it: "Ch. 7 · 49 %" left,
-     "4 h 12 min left" right (`caption` `fg2`).
+     "4 h 12 min left" right (`caption` `fg2`): from the start of the sentence that is read, with the pauses, at the speed that is set
+     (README §4.7).
      - Dragging the thumb shows a bubble above it: "p. {label} · Ch. {n}" for the target. Release → jump to the first
        playable sentence with id ≥ `round(fraction × (sentenceCount − 1))`; play/pause kept; follow-scroll on.
      - TalkBack: a slider "Book position, 49 percent"; volume-style steps of 1 % jump to that place.
-  3. **Chapter line** (16 below): a full-width button (min height 56): line 1 `label` 16 500 "7. Long Documents › 7.3 Tables of
+  3. **Chapter line** (16 below): line 1 `label` 16 500 "7. Long Documents › 7.3 Tables of
      contents that tell the truth" (2 lines max), line 2 `body-s` `fg2` "38 % of this chapter · 9 min left in it · Page 265 · PDF
-     page 279 of 589", trailing **`toc` icon + "Chapters"** (`label` `accent`). Tap → the chapters outline (file 07).
-     No TOC: line 1 "Page 12 of 18 · PDF page 12", trailing "Chapters" still opens the outline (which shows R8c).
-  4. **Speed** header + Quiet's segmented control with the six speeds (height 40).
-  5. Rows (48–56, divider 1 dp `line`):
+     page 279 of 589".
+     No TOC: line 1 "Page 12 of 18 · PDF page 12".
+  4. **Four tools** under it: **Chapters** (the outline) · **Find** (the same sheet, opened in its field) · **Bookmark** (the
+     current sentence) · **See page** (the page of the PDF).
+  5. **Speed:** − and + in steps of 0.05, and the six known speeds one tap away (file 16 §3.3).
+  6. Rows (48–56, divider 1 dp `line`), first how it sounds, then the book:
      - `record_voice_over` **Voice** / "Heart · US · female" ⌄ → expands inline: 6 rows (the current voice first, then the
        5 other voices of its group) + text button "All 28 voices" (expands to all, grouped). Each row has a 48 `volume_up`
        sample button. File 16.
-     - `bedtime` **Sleep timer** / "Off" or "Stops at 23:41" ⌄ → inline chips. File 15.
-     - `menu_book` **Read code & tables aloud** + switch. Same value as Settings (global).
-     - `download` **Export audiobook** / "Pick the voice, quality and speed" › → pushes the export page (file 10). While an
-       export of this book runs: "Exporting · 42 %" + a 4 dp bar (120 wide) (R4x).
+     - `headphones` **Audio** (only with a linked audiobook, file 23) · `computer` **Computer helper** (file 24).
+     - `bedtime` **Sleep timer** / "Off", "Stops at 23:41" or "End of chapter" ⌄ → inline chips. File 15.
+     - **The page** / "Text size, paper, letters" › → file 04 §3.8.
+     - **Read aloud** / "Footnotes off · code and tables off" ⌄ → two switches, for all books, as in Settings.
+     - **Prepare while charging** (file 14).
+     - `download` **Export audiobook** / "Pick the voice, quality and speed" › → pushes the export page (file 10).
      - `menu_book` **Library** › → closes the sheet and goes to the Library (playback continues).
 - **Pushed page** (export): slides in from the right (320 ms), the sheet goes to full; its back arrow or system back pops it.
 - Back closes the pushed page first, then the sheet. Closing returns focus to ⋯.
+- When another book takes over, the sheet closes with everything that belongs to the voice (file 04 §3.9).
 
 ### 3.7 One-time hint (R1h)
 
@@ -141,25 +152,30 @@ The same rule holds on the lock screen and headset (file 09).
 
 ### 3.8 Playback state (what the pill renders)
 
-`PlaybackState` (from `PlaybackController.state`): `documentId`, `currentSentenceId`, `status`, `speed`, `voiceId`,
-`readSkipped`, `sleep` (file 15), `readyAheadMs`, `error: ErrorName?`.
+`PlaybackState` (from `PlaybackController.state`) is about the heard book, whatever the screen shows: `documentId`, `title`,
+`currentSentenceId`, `pageLabel`, `status`, `speed`, `voiceId`, `readAloud`, `source` (file 23), `sleep` (file 15),
+`readyAheadMs`, `error` and `voiceStop` (why the voice stopped), `isInterrupted` (a call has the sound), `isWaiting` (for a note
+or a sample), `wasPlayed`, `onItsWay` (the next book). The reader shows it only while its book is the heard one.
 
 ```mermaid
 stateDiagram-v2
   [*] --> Idle
   Idle --> VoiceMissing: no bundle installed
-  Idle --> Paused: book opened
+  Idle --> Paused: book opened, or brought back after a restart
+  Idle --> Finished: the same, when its saved place is its last sentence
+  Idle --> Preparing: "Listen to …", play on the card
   Paused --> Preparing: play
   Preparing --> Playing: first audio ready
-  Playing --> Paused: pause / audio focus loss / headphones unplugged / sleep timer
+  Playing --> Paused: pause / stop key / audio focus loss / headphones unplugged / sleep timer
   Playing --> CatchingUp: player buffering mid-play (not right after play or a jump)
   CatchingUp --> Playing: audio ready
   Playing --> Finished: last sentence ended
   Finished --> Preparing: play (from the first sentence)
   Preparing --> VoiceFailed: engine can't load
-  Playing --> Preparing: jump / voice change / read-code change while playing
-  VoiceFailed --> Preparing: Try again succeeds
-  VoiceMissing --> Paused: model installed
+  Playing --> VoiceFailed: three sentences in a row failed / no sound output
+  Playing --> Preparing: jump / another voice model loads / another book takes over
+  VoiceFailed --> Preparing: Play or Try again
+  VoiceMissing --> Preparing: Play, once a model is installed
 ```
 
 `Preparing` covers the engine load on the first play (up to 3–8 s on slow phones) plus the first sentence.
@@ -168,9 +184,11 @@ stateDiagram-v2
 
 | State | Pill | Sheet |
 |---|---|---|
-| Loading or updating the book | disabled (40 % `line` icons, no actions), but Play is kept for this book: the button looks like "Preparing", the book plays once it is there, and a second press takes that back (2026-12-25; before, Play started the book that was still in the player). Leaving the reader drops it, too | can't open |
+| Loading or updating the book, or it is on its way into the player | disabled (40 % `line` icons, no actions), but Play is kept for this book: the button looks like "Preparing", the book plays once it is there, and a second press takes that back. Leaving the reader while its text still loads drops it, too; once the text is there the book comes and plays | can't open |
 | Preparing | spinner status; the ⏯ circle becomes `accentContainer` with an `onAccentContainer` pause icon and a 2 dp `accent` ring spinning (R3) | same in its transport |
-| Error | "Voice unavailable" / "Voice not installed" | transport disabled; speed/voice/sleep still editable; export row disabled with "Needs the voice" (**new**) |
+| The voice has stopped | "The voice stopped" / "File missing" | everything can be pressed; Play tries again |
+| No model | "Voice not installed" | transport disabled; speed/voice/sleep still editable; export row disabled with "Needs the voice" |
+| Another book is heard | no pill: file 04 §3.9 | closed |
 | Offline | no difference | no difference |
 | Slow phone | "Catching up…"; the slow-phone tip (file 12) | — |
 | 200 % font | pill 72 dp, status one line with ellipsis (R12) | rows grow; the sheet scrolls inside |
@@ -183,6 +201,17 @@ stateDiagram-v2
 - **Collapsed while a snackbar shows:** the snackbar sits 12 above the collapsed button.
 - **The sheet open when playback finishes:** status rows update; the sheet stays.
 - **Voice changed in the sheet while paused:** only the next play uses it; nothing synthesizes until then.
+- **Other pauses in Settings, or a word switched there** (file 16 §3.6, §3.7): counts from the next sentence on, playing or paused; the one
+  that was begun is heard to its end as it was. The next Play then doesn't step back. A book that plays from its audiobook file stays as it
+  is. While a computer helps, it is the same.
+- **A sentence that was heard before such a change, or before another voice, and is started again** (a tap on it, the first sentence with ⏮)
+  comes with what is chosen now, and is heard to its end.
+- **A book that was read to its end** is Finished when it comes back, and Play, also on a headset, begins it again. From the Library and
+  after a restart the saved place decides: the last sentence that is read means read to the end. With "Go back" the player knows it. A
+  book that was paused in its last sentence and is still in the player reads that sentence to its end.
+- **A stop key** (headset, car) is a pause: the pill and the small player say "Paused", the sleep timer stands still, Play goes on at the same
+  sentence (file 09 §3.4).
+- **A book in which nothing is read aloud** (only footnotes, for example) can't be played; the button does nothing.
 - **Rotation with the sheet open:** stays open at the same detent (`rememberSaveable`).
 - **Export page open, export finishes:** the page changes from E2 to E4 in place.
 - **No TOC:** section buttons are disabled (`line` icons, `aria-disabled`, TalkBack "Previous section, unavailable").
@@ -193,13 +222,13 @@ stateDiagram-v2
 |---|---|
 | `PillPlayer` (expanded/collapsed/morph), `SpeedScrubber`, `HintTooltip`, `SheetScaffold`, `SegmentedControl`, `BookSlider` | `core:designsystem` |
 | `PlayerSheet` (content), `ReaderViewModel` actions (`play`, `pause`, `next`, `previous`, `jumpTo`, `setSpeed`, `setVoice`, `setReadSkipped`, `nextSection`, `previousSection`) | `feature:reader` |
-| `PlaybackController` interface | `core:model`; implemented by `MediaControllerPlaybackController` in `core:playback` |
+| `PlaybackController` interface | `core:model`; implemented by `Media3PlaybackController` in `core:playback` |
 | Pure helpers: `playerStatusParts` (port of `frontend/src/utils/playerStatus.ts`), `timeLeft`, `tocLocation`, `chapterLabel` | `core:model` |
 | Core | `playback_order`, `speak_sentence` (via the DataSource, file 09); **new** C25 `ready_ahead_ms` |
 
 ## 7. Data and persistence
 
-- DataStore: `hint.pill`, per-book `speed` and `voice` (file 16), global `readSkipped`.
+- DataStore: `hint.pill`; speed, voice and what is read aloud are for all books (file 16).
 - View state (`rememberSaveable`): sheet open + detent, pushed page, voice list expanded, sleep row expanded, pill
   collapsed.
 
@@ -211,6 +240,8 @@ stateDiagram-v2
 | Status tap opens the Listen view; ⋯ stays the player sheet; chapters two taps away (README §4.2) | design + Opus (best practice) | 2026-10-23 / 24 |
 | The chapter line gets a visible `toc` icon + "Chapters" label (the mockup's line has no icon) | Opus, part of the chapters decision | 2026-10-24 |
 | Below 360 dp the status becomes an icon button instead of hiding | Opus | 2026-10-24 |
+| ~~The chapter line is the button for the chapters~~ → four tools under it: Chapters, Find, Bookmark, See page | user (design option A) | 2026-12-23 |
+| The pill only in the heard book's reader, the small player elsewhere | user (design option A) | 2026-12-25 |
 | Strict previous/next sentence everywhere (no "restart current") | Opus | 2026-10-24 |
 | Pausing expands the pill | Opus | 2026-10-24 |
 | Slider is draggable (seek in the book) with a page/chapter bubble | Opus | 2026-10-24 |
@@ -222,11 +253,12 @@ stateDiagram-v2
 - [ ] The status text matches §3.2 for each situation at 412, 360 and 340 dp widths.
 - [ ] Collapse/expand follows §3.3 and never happens while paused.
 - [ ] Scrubber: release on 1.5× sets 1.5× (status shows it at ≥ 400 dp); release outside after hovering 1.25× sets 1.25×.
-- [ ] The sheet's half detent shows the transport, slider, chapter line and speed without scrolling on a 412 × 915 phone.
+- [ ] The sheet's half detent shows the transport, slider, chapter line and the four tools without scrolling on a 412 × 915
+      phone.
 - [ ] Slider drag shows the bubble and jumps on release.
 - [ ] R1h shows once and never again (also after a restart).
 - [ ] TalkBack can do everything without gestures (custom actions + buttons).
 
 ## 10. Design screens
 
-R1, R1c, R1t, R1h, R1s, R3, R4, R4x, R5, R6, R12.
+R1, R1c, R1t, R1h, R1s, R3, R4, R5, R6, R12.

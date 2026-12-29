@@ -2,7 +2,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use lectrice_domain::{AppResult, VoiceSampleCache, VoiceSampleKey};
+use lectrice_domain::{AppResult, SampleText, VoiceSampleCache, VoiceSampleKey};
 
 use super::atomic_file::write_atomically;
 use super::path_component::safe_component;
@@ -11,7 +11,8 @@ use super::storage_failed;
 const SAMPLES_DIR: &str = "samples";
 const SAMPLE_EXTENSION: &str = "wav";
 
-/// Voice samples at `<cache_dir>/samples/<engineId>/<voiceId>.v<version>.wav`, beside (not inside) the sentence cache.
+/// Voice samples at `<cache_dir>/samples/<engineId>/<voiceId>.v<version>.wav`, beside (not inside) the sentence cache, and the sentences of
+/// the pauses' sample at `<voiceId>.pauses-<sentence>.v<version>.wav`.
 /// An empty file (the system cleared it halfway) is a miss.
 pub struct FsVoiceSampleCache {
     root: PathBuf,
@@ -23,7 +24,11 @@ impl FsVoiceSampleCache {
     }
 
     fn path(&self, key: &VoiceSampleKey) -> AppResult<PathBuf> {
-        let file = format!("{}.v{}.{SAMPLE_EXTENSION}", safe_component(key.voice_id.as_str())?, key.version);
+        let text = match key.text {
+            SampleText::Voice => String::new(),
+            SampleText::Pauses(sentence) => format!(".pauses-{sentence}"),
+        };
+        let file = format!("{}{text}.v{}.{SAMPLE_EXTENSION}", safe_component(key.voice_id.as_str())?, key.version);
         Ok(self.root.join(safe_component(&key.engine_id)?).join(file))
     }
 }
@@ -49,10 +54,10 @@ impl VoiceSampleCache for FsVoiceSampleCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lectrice_domain::VoiceId;
+    use lectrice_domain::{SentenceId, VoiceId};
 
     fn key(version: u32) -> VoiceSampleKey {
-        VoiceSampleKey { engine_id: "engine-a".into(), voice_id: VoiceId::new("af_heart"), version }
+        VoiceSampleKey { engine_id: "engine-a".into(), voice_id: VoiceId::new("af_heart"), text: SampleText::Voice, version }
     }
 
     #[test]
@@ -66,6 +71,12 @@ mod tests {
         assert_eq!(samples.get(&key(1)).unwrap().as_deref(), Some(&b"RIFF"[..]));
         assert_eq!(samples.get(&key(2)).unwrap(), None);
         assert!(dir.path().join("samples/engine-a/af_heart.v1.wav").is_file());
+
+        let of_pauses = |sentence| VoiceSampleKey { text: SampleText::Pauses(SentenceId(sentence)), ..key(1) };
+        samples.put(&of_pauses(0), b"zero").unwrap();
+        samples.put(&of_pauses(3), b"three").unwrap();
+        assert_eq!(samples.get(&of_pauses(3)).unwrap().as_deref(), Some(&b"three"[..]));
+        assert_eq!(samples.get(&key(1)).unwrap().as_deref(), Some(&b"RIFF"[..]));
     }
 
     #[test]

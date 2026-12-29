@@ -1,5 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
-import { backupSavedAtSetting, letterKeysSetting, readAloudSetting, speedSetting, stayAwakeSetting, stepBackSetting, textSizeSetting, themeSetting, voiceSetting } from '../../hooks/settings';
+import { asOneLook } from '../../hooks/appearance';
+import { backupSavedAtSetting, letterKeysSetting, lettersSetting, linesSetting, paperSetting, pausesSetting, quietSetting, readAloudSetting, spacingSetting, speedSetting, stayAwakeSetting, stepBackSetting, textSizeSetting, voiceSetting, widthSetting } from '../../hooks/settings';
+import { correctionsRestored } from '../../hooks/corrections';
 import { useStoredSetting } from '../../hooks/storedSetting';
 import type { DocumentId } from '../../types/document';
 import { applyBackup, toBackup } from '../../utils/backupSettings';
@@ -10,7 +12,11 @@ import { backupProblem } from '../utils/backupText';
 import type { BackupAction } from '../utils/backupText';
 import type { ReportCommandError } from './useCommandErrors';
 
-const KEPT: SettingsToKeep = { voice: voiceSetting, speed: speedSetting, readAloud: readAloudSetting, textSize: textSizeSetting, theme: themeSetting, stepBack: stepBackSetting, stayAwake: stayAwakeSetting, letterKeys: letterKeysSetting };
+const KEPT: SettingsToKeep = {
+  voice: voiceSetting, speed: speedSetting, readAloud: readAloudSetting, textSize: textSizeSetting,
+  paper: paperSetting, letters: lettersSetting, lines: linesSetting, spacing: spacingSetting, width: widthSetting, quiet: quietSetting,
+  stepBack: stepBackSetting, stayAwake: stayAwakeSetting, letterKeys: letterKeysSetting, pauses: pausesSetting,
+};
 
 /** For the log, and for the toast that tells about a failure when the page is gone. */
 const FAILED: Record<BackupAction, { command: string; title: string }> = {
@@ -26,7 +32,8 @@ export type BackupStep =
   | { kind: 'busy' }
   | { kind: 'saved'; backup: SavedBackup }
   | { kind: 'asking' | 'restoring'; token: string; summary: BackupSummary }
-  | { kind: 'restored'; report: RestoreReport };
+  /** `openBooks`: how many were named as open. */
+  | { kind: 'restored'; report: RestoreReport; openBooks: number };
 
 export interface Backup {
   step: BackupStep;
@@ -47,8 +54,8 @@ export interface Backup {
 
 interface UseBackupArgs {
   commands: DesktopCommands;
-  /** The book in the reader: a restore leaves its place alone. */
-  openBook: DocumentId | null;
+  /** The book that is heard and the one on the screen, each once, asked at the moment of a restore: it leaves their places alone. */
+  openBooks: () => readonly DocumentId[];
   report: ReportCommandError;
   /** Books here may have other places, bookmarks and names now. */
   onBooksChanged: () => void;
@@ -57,7 +64,7 @@ interface UseBackupArgs {
 const IDLE: BackupStep = { kind: 'idle' };
 
 /** Saving and restoring a backup. The shell owns the file; the page gives and takes the settings. */
-export const useBackup = ({ commands, openBook, report, onBooksChanged }: UseBackupArgs): Backup => {
+export const useBackup = ({ commands, openBooks, report, onBooksChanged }: UseBackupArgs): Backup => {
   const [step, setStep] = useState<BackupStep>(IDLE);
   const [problem, setProblem] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useStoredSetting(backupSavedAtSetting);
@@ -120,9 +127,11 @@ export const useBackup = ({ commands, openBook, report, onBooksChanged }: UseBac
     const { token, summary } = step;
     askedRef.current = null;
     start({ kind: 'restoring', token, summary });
-    commands.backupRestore({ token, withSettings, openBook }).then((result) => {
-      if (result.settings !== null) applyBackup(result.settings, KEPT);
-      setStep({ kind: 'restored', report: result });
+    const open = openBooks();
+    commands.backupRestore({ token, withSettings, openBooks: open }).then((result) => {
+      const { settings } = result;
+      if (settings !== null) asOneLook(() => applyBackup(settings, KEPT));
+      setStep({ kind: 'restored', report: result, openBooks: open.length });
     }).catch((cause: unknown) => {
       const isTokenGood = !hasDesktopErrorName(cause, 'FileUnreadable');
       if (isTokenGood && isShownRef.current) {
@@ -133,7 +142,11 @@ export const useBackup = ({ commands, openBook, report, onBooksChanged }: UseBac
       }
       fail('restore', cause);
       // A restore that fails half-way has changed some books already.
-    }).finally(onBooksChanged);
+    }).finally(() => {
+      // The shell takes over the switches of "Words from Lectrice" itself.
+      if (withSettings) correctionsRestored();
+      onBooksChanged();
+    });
   };
 
   const forgetWaiting = () => {

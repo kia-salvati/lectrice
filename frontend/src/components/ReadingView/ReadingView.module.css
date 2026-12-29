@@ -1,8 +1,12 @@
-/* Everything here is in em, so it grows with the reading text (`--text-size`). A line is 32em wide: 65 to 70 characters at every size. */
-.article {
+/* Everything here is in em, so it grows with the reading text (`--text-size`). A line is usually 32em wide: 65 to 70 characters at every size. */
+.article, .section {
+  --gutter: 4.5rem;   /* beside the text, for the page numbers */
   --sign-room: max(var(--gutter), 44px);   /* free at the right of the text, for the bookmark signs */
+}
+:global([data-narrow]) .article, .section[data-narrow] { --gutter: 0rem; }
+.article {
   position: relative;
-  max-width: calc(32em + 2rem + 2 * var(--gutter));
+  max-width: calc(var(--text-width) + 2rem + 2 * var(--gutter));
   margin: 0 auto;
   padding: 2rem 1rem 9rem;   /* the bottom padding keeps the last lines clear of the pill */
   font-family: var(--serif);
@@ -10,10 +14,37 @@
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
-.block {
+/*
+ * Beside the open panel for the look of the page (`LookPanel`): in the middle of what is left of the window, or at its left edge. Never
+ * narrower: that would lay the book out anew, and show other lines than without the panel. No variable here for what is said twice: all of
+ * the text would inherit it, half a second of work in a long book.
+ */
+.besidePanel {
+  margin-right: max(0px, min((100% + var(--look-panel-room) - (var(--text-width) + 2rem + 2 * var(--gutter))) / 2, 100% - (var(--text-width) + 2rem + 2 * var(--gutter))));
+}
+/* There the panel is as wide as the window. */
+@media (max-width: 720px) { .besidePanel { margin-right: auto; } }
+/*
+ * Whatever may change here stands on the section itself too, or a change would go through the whole book at once (`hooks/openText.ts`). For the
+ * same reason a narrow window is an attribute and not a media query, and what the page's root may change besides has a fixed value here.
+ */
+.section {
+  --strip-height: 0;
   position: relative;
+  color: var(--fg);
+  font-family: var(--text-letters);
+  font-size: var(--text-size);
+  line-height: calc(1.7 * var(--line-factor));
+}
+/* Quiet around the paragraph that is read: one colour for all the others, read or not. What isn't text of the book (signs, page numbers) keeps its own. */
+.section[data-quiet] { color: var(--quiet); }
+.section[data-quiet] [data-read-now] { color: var(--fg); }
+/* Not positioned: a browser keeps a layer for each element that is, and goes through all of them for every change. */
+.block {
   padding-inline: var(--gutter) var(--sign-room);   /* on the block: it clips what leaves its box */
 }
+/* Its signs are placed from its top. */
+.withSigns { position: relative; }
 /*
  * Blocks far from the view are not laid out, so a long book opens sooner. Not in WebKit (the desktop app on Linux; only it knows
  * `-webkit-nbsp-mode`): there every letter typed into a field and every change of focus laid all of them out again, half a second in a book of 1,000 pages.
@@ -21,11 +52,15 @@
 @supports not (-webkit-nbsp-mode: space) {
   .block { content-visibility: auto; contain-intrinsic-size: auto 5.9em; }
 }
+/* There `hooks/openText.ts` alone keeps the text in place. Newer WebKits would move the page as well. */
+@supports (-webkit-nbsp-mode: space) {
+  .article { overflow-anchor: none; }
+}
 /* Always laid out: a figure's real height is known up front, and its picture loads by nearness to the view. */
 .figureBlock { content-visibility: visible; }
 /* Pulls a caption up to its figure or listing. On the block, not the text inside: a block clips what leaves its box. */
 .captionBlock { margin-top: -.3684em; }
-.heading1 { font-size: 1.3895em; line-height: 1.25; margin: 0 0 .606em; }
+.heading1 { font-size: 1.3895em; line-height: calc(1.25 * var(--line-factor)); margin: 0 0 .606em; }
 .heading2 { font-size: 1.0526em; margin: 1.6em 0 .5em; }
 .headingSmall { font-size: .9263em; margin: 1.3em 0 .4em; }
 .paragraph { margin: 0 0 1em; }
@@ -35,7 +70,7 @@
 .numberedItem { margin: 0 0 1em; padding-left: 1.25em; text-indent: -1.1em; }
 .note {
   margin: 0 0 1em;
-  font: .95em/1.6 var(--sans);
+  font: .95em/calc(1.6 * var(--line-factor)) var(--aside-letters);
   padding: .5rem .75rem;
   border-left: 3px solid var(--line);
   background: var(--bg2);
@@ -44,19 +79,20 @@
 .footnote {
   margin: -.35em 0 1em;
   padding-left: 1.25em;
-  font: .8125em/1.55 var(--serif);
+  font: .8125em/calc(1.55 * var(--line-factor)) var(--text-letters);
   color: var(--fg2);
 }
+.section[data-quiet] .block:not([data-read-now]) .footnote { color: inherit; }
 /*
  * A page number stands level with the line its sentence starts in. Where that is a new line it would stay at the end of the one before: word
  * joiners keep it with the sentence.
  */
 .margin { white-space: nowrap; }
 .margin::before, .margin::after { content: "\2060"; }
-@media (max-width: 720px) {
-  .article { padding-inline: 1rem 0; }
-  /* A picture has no sign beside it. */
-  .figureBlock { padding-inline-end: 1rem; }
-}
+:global([data-narrow]) .article { padding-inline: 1rem 0; }
+/* A picture has no sign beside it. */
+.section[data-narrow] .figureBlock { padding-inline-end: 1rem; }
+/* Here and not on the section: it counts in the letters of each. Buttons in the text don't take it over. */
+.heading1, .heading2, .headingSmall, .paragraph, .listItem, .numberedItem, .note, .footnote { letter-spacing: var(--letter-space); word-spacing: var(--word-space); }
 /* The words that are searched for (`useFoundMarks`). */
 ::highlight(found) { text-decoration: underline 2px var(--accent); text-underline-offset: .15em; }

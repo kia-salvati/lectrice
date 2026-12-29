@@ -48,6 +48,15 @@ export type EngineStatus = 'missing' | 'loading' | 'ready' | 'failed';
 /** The voice engine wasn't loaded because this much memory wasn't free. */
 export interface MemoryShortage { neededBytes: number; availableBytes: number; }
 
+/**
+ * `voiceFiles`: one is missing or damaged; `program`: the part of Lectrice that speaks is missing or of another version;
+ * `unknown`: it breaks again and again, or the shell doesn't say.
+ */
+export type VoiceTroubleReason = 'memory' | 'voiceFiles' | 'program' | 'unknown';
+
+/** Why there is no voice. `memory` without numbers: the system ended the voice while it spoke. */
+export interface VoiceTrouble { reason: VoiceTroubleReason; memory: MemoryShortage | null; }
+
 /** The last switch failed and the voice used before is back. */
 export interface FailedSwitch { bundleId: ModelBundleId; memory: MemoryShortage | null; }
 
@@ -83,8 +92,10 @@ export type ModelTransfer =
 export interface ModelStatus {
   bundles: readonly ModelBundle[];
   engine: EngineStatus;
-  /** With `engine: 'failed'`: too little memory was the reason. */
-  engineMemory: MemoryShortage | null;
+  /** With `engine: 'failed'`. */
+  engineTrouble: VoiceTrouble | null;
+  /** What the engine speaks with, or couldn't be loaded with. */
+  engineBundleId: ModelBundleId | null;
   failedSwitch: FailedSwitch | null;
   transfer: ModelTransfer;
   /** Free space on the drive that holds the models; null when the system can't tell. */
@@ -129,7 +140,7 @@ export type SaveAsResult = { outcome: 'saved'; path: string } | { outcome: 'canc
 /** The fixed list `open_link` accepts; never a free-form URL. */
 export type LinkId = 'releases' | 'source' | 'modelDownloads' | 'thirdPartyLicenses';
 
-export type LicenseTextId = 'lectrice' | 'kokoro' | 'sherpaOnnx' | 'espeakNg' | 'onnxruntime' | 'pdfium' | 'ffmpeg' | 'tauri' | 'react';
+export type LicenseTextId = 'lectrice' | 'kokoro' | 'sherpaOnnx' | 'espeakNg' | 'onnxruntime' | 'pdfium' | 'ffmpeg' | 'tauri' | 'react' | 'atkinsonHyperlegible' | 'openDyslexic';
 
 /** The license texts the app ships. A text this build doesn't carry (FFmpeg on Linux) is missing. */
 export interface Licenses {
@@ -198,9 +209,9 @@ export interface PhoneHelperStatus {
  */
 export type ExportAwake = 'notNeeded' | 'awake' | 'onBattery' | 'unavailable';
 
-/** A PDF opened with Lectrice from the file manager. The page never learns its path. */
+/** A PDF opened with Lectrice from the file manager, or dropped where the page can't get it itself. The page never learns its path. */
 export interface OpenedFile { token: string; name: string; sizeBytes: number; }
-/** `leftOut`: how many more were opened than the shell keeps waiting. */
+/** `leftOut`: how many more there were than the shell keeps waiting. */
 export interface OpenedFiles { files: OpenedFile[]; leftOut: number; }
 
 /** What went into a new backup file. */
@@ -278,6 +289,8 @@ export interface DesktopCommands {
   modelSetupDismiss(): Promise<void>;
   /** The files opened from outside that nobody took yet, each handed out once. */
   takeOpenedFiles(): Promise<OpenedFiles>;
+  /** The files of the last drop on the window, once, where the web view keeps them from the page. */
+  takeDroppedFiles(): Promise<OpenedFiles>;
   /** Files that were taken but won't be imported: the shell lets go of them. */
   dropOpenedFiles(tokens: string[]): Promise<void>;
   /** More files are waiting (the `opened-files` event). Returns the unsubscribe. */
@@ -309,8 +322,8 @@ export interface DesktopCommands {
   backupSave(settings: BackupSettings): Promise<SavedBackup | null>;
   /** Opens the file dialog and reads the file. Null when it was closed. Rejects with `BackupInvalid`, `BackupTooNew` or `FileUnreadable`. */
   backupOpen(): Promise<{ token: string; summary: BackupSummary } | null>;
-  /** The place of `openBook` stays as it is. After a failure the token is still good. */
-  backupRestore(request: { token: string; withSettings: boolean; openBook: DocumentId | null }): Promise<RestoreReport>;
+  /** The places of `openBooks` stay as they are: the book that is heard and the one on the screen. After a failure the token is still good. */
+  backupRestore(request: { token: string; withSettings: boolean; openBooks: readonly DocumentId[] }): Promise<RestoreReport>;
   /** The question was cancelled. */
   backupDiscard(token: string): Promise<void>;
   /** How many books of restored backups wait for their PDF. */

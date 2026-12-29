@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use lectrice_domain::{
-    AppResult, BackupBook, Block, BlockKind, Bookmark, DamagedDocument, Document, DocumentId, DocumentMeta, DocumentReader, DocumentWriter, FigureImage,
-    ImageFormat, ImageId, Sentence, SentenceId, Timestamp, WaitingPlaces, add_waiting,
+    AppResult, BackupBook, Block, BlockKind, BookLength, Bookmark, DamagedDocument, Document, DocumentId, DocumentMeta, DocumentReader, DocumentWriter,
+    FigureImage, ImageFormat, ImageId, Sentence, SentenceId, Timestamp, WaitingPlaces, add_waiting,
 };
 use tempfile::TempDir;
 
@@ -104,7 +104,10 @@ impl Library {
     /// The version of the book, after a look whether everything stands where it belongs.
     fn version(&self, books: &FsDocumentRepository, step: &str) -> u32 {
         let (document, meta) = (books.find(&id()).unwrap().unwrap(), books.find_meta(&id()).unwrap().unwrap());
-        assert_eq!(books.find_summary(&id()).unwrap().unwrap().cleaner_version, document.cleaner_version, "{step}");
+        let summary = books.find_summary(&id()).unwrap().unwrap();
+        assert_eq!(summary.cleaner_version, document.cleaner_version, "{step}");
+        let left = BookLength::of(&document).progress_at(meta.last_sentence_id);
+        assert!(summary.reading.is_none_or(|reading| reading == left), "{step}: numbers of another text");
         assert_places(&document, &meta, step);
         document.cleaner_version
     }
@@ -120,7 +123,8 @@ impl Library {
         let books = self.start();
         for entry in fs::read_dir(self.file("")).into_iter().flatten() {
             let name = entry.unwrap().file_name().into_string().unwrap();
-            assert!(["document.json", "meta.json", "meta.damaged.json", "original.pdf", "place.json"].contains(&name.as_str()), "{step}: {name}");
+            let known = ["document.json", "length.json", "meta.json", "meta.damaged.json", "original.pdf", "place.json"];
+            assert!(known.contains(&name.as_str()), "{step}: {name}");
         }
         books
     }
@@ -295,9 +299,8 @@ fn a_repair_finds_the_text_that_waits_for_its_place() {
         let library = Library::with_book(false);
         stop_at(change, Stop::Killed, || update(&library.books(), 1, 2)).map(|_| library)
     };
-    // The last change is the text that takes its place.
-    let library = (0..).map_while(cut_short).last().unwrap();
-    assert!(library.file("document.next.json").exists());
+    // Cut short at the change by which the text would have taken its place.
+    let library = (0..).map_while(cut_short).filter(|library| library.file("document.next.json").exists()).last().unwrap();
     let whole = fs::read(library.file("meta.json")).unwrap();
     fs::write(library.file("meta.json"), &whole[..whole.len() - 1]).unwrap();
 

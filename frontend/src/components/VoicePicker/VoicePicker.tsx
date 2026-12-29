@@ -1,33 +1,31 @@
-import { useId } from 'react';
+import { useEffect, useRef } from 'react';
 import controls from '../../styles/controls.module.css';
 import { formatVoiceOption } from '../../utils/voices';
-import type { VoiceGroup } from '../../utils/voices';
+import type { Voice } from '../../types/voice';
+import { ChevronIcon } from '../icons/icons';
 import styles from './VoicePicker.module.css';
 
 interface VoicePickerProps {
-  groups: VoiceGroup[];
-  value: string;
-  available: boolean;
-  /** The voice model in use, as a quiet line under the menu; null where it isn't known. */
-  modelName: string | null;
-  onChange: (voiceId: string) => void;
+  /** The one that reads; null while the voices aren't known. */
+  voice: Voice | null;
+  /** The line about the voice model. */
+  describedBy?: string;
+  /** The list was open just now: the focus comes back to where it had been. */
+  takesFocus: boolean;
+  onOpen: () => void;
 }
 
-export const VoicePicker = ({ groups, value, available, modelName, onChange }: VoicePickerProps) => {
-  const modelId = useId();
+/** The voice that reads, and the way to the list of all. */
+export const VoicePicker = ({ voice, describedBy, takesFocus, onOpen }: VoicePickerProps) => {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const takesFocusRef = useRef(takesFocus);
+  useEffect(() => {
+    if (takesFocusRef.current) buttonRef.current?.focus();
+  }, []);
+  const name = voice === null ? '' : formatVoiceOption(voice);
   return (
-    <>
-      <label>
-        <span>Voice</span>
-        <select className={controls.select} value={value} disabled={!available} aria-describedby={modelName === null ? undefined : modelId} onChange={(event) => onChange(event.target.value)}>
-          {groups.map((group) => (
-            <optgroup key={group.label} label={group.label}>
-              {group.voices.map((voice) => <option key={voice.id} value={voice.id}>{formatVoiceOption(voice)}</option>)}
-            </optgroup>
-          ))}
-        </select>
-      </label>
-      {modelName !== null && <p id={modelId} className={styles.model}>Voice model: {modelName}</p>}
-    </>
+    <button ref={buttonRef} type="button" className={`${controls.select} ${styles.voice}`} disabled={voice === null} aria-label={`Voice: ${name}`} aria-describedby={describedBy} onClick={onOpen}>
+      <span className={styles.name}>{name}</span><ChevronIcon />
+    </button>
   );
 };

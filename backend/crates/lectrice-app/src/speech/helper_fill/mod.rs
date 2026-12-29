@@ -3,19 +3,22 @@
 //! come back go into the normal audio cache under the normal keys (first writer wins). The local read-ahead is paused
 //! for that book meanwhile and the local engine stays unloaded. When the link goes, the in-flight items
 //! are forgotten and the local read-ahead resumes: the player only ever reads the cache or the local engine, so a
-//! lost link can't make a gap.
+//! lost link can't make a gap. What the helper refuses for good, the local read-ahead makes, as near to the listener as it always does.
 //!
 //! The player's thread calls [`HelperFill::follow`] and [`HelperFill::urgent`]; the helper's thread delivers events.
 //! Commands to the helper are issued under this use case's lock (the port promises they return at once), so they
 //! reach the helper in the order the state changed.
 
 mod prepare;
+mod refusals;
 #[cfg(test)]
 mod tests;
 mod urgent;
 
 pub use prepare::HelperPrepareProgress;
 use prepare::PrepareTarget;
+pub use refusals::HELPER_ASK_AGAIN_AFTER;
+use refusals::Refusals;
 pub use urgent::{HELPER_COLD_GRACE, HELPER_CONNECT_WAIT, HELPER_NOW_GRACE, HelperWait, UrgentWait};
 
 use std::collections::{HashMap, HashSet};
@@ -23,13 +26,14 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use lectrice_domain::{
-    AppError, AppResult, Audio, AudioCache, AudioEncoder, AudioKey, AudioRetention, DocumentId, DocumentReader, ErrorName, HelperEngine, HelperEvent,
-    HelperEvents, HelperItem, HelperState, ReadAloud, SentenceId, SpeechEngine, SpeechHelper,
+    AppError, AppResult, Audio, AudioCache, AudioEncoder, AudioKey, AudioRetention, Corrections, DocumentId, DocumentReader, ErrorName, HelperEngine,
+    HelperEvent, HelperEvents, HelperItem, HelperState, ReadAloud, SpeechEngine, SpeechHelper,
 };
 use tracing::{debug, info, warn};
 
 use super::read_ahead::{ListenerPosition, ReadAhead, same_scope};
 use super::read_ahead_plan::{ReadAheadInput, chars_to_ms, plan_read_ahead};
+use super::words::SpokenWords;
 use crate::sync::lock;
 
 const NAME: &str = "HelperFill";
@@ -100,6 +104,7 @@ struct Anchor {
     key: AudioKey,
     rate: f32,
     read_aloud: ReadAloud,
+    corrections: Corrections,
 }
 
 impl Anchor {
@@ -109,9 +114,18 @@ impl Anchor {
 }
 
 struct Planned {
-    sentence_id: SentenceId,
-    text: String,
+    words: SpokenWords,
     estimated_ms: u64,
+}
+
+impl Planned {
+    fn new(words: SpokenWords) -> Self {
+        Self { estimated_ms: estimated_ms(&words.text), words }
+    }
+
+    fn key(&self) -> &AudioKey {
+        &self.words.key
+    }
 }
 
 struct Target {
@@ -120,13 +134,10 @@ struct Target {
     /// link becomes ready while the player waits for it, the fill must not start the computer on a later one first.
     current: Option<Planned>,
     plan: Vec<Planned>,
-    /// The helper refused these; the phone makes them when the player gets there.
-    failed: HashSet<SentenceId>,
 }
 
 struct InFlight {
-    key: AudioKey,
-    text: String,
+    words: SpokenWords,
     estimated_ms: u64,
     urgent: bool,
     /// Asked for a Prepare range, not the listener's plan.
@@ -140,6 +151,8 @@ struct FillState {
     in_flight: HashMap<u32, InFlight>,
     /// Clips taken out of flight and being written; still counted as asked for.
     storing: HashSet<AudioKey>,
+    /// For the listener's plan and the Prepare range alike.
+    refused: Refusals,
     next_item: u32,
     /// The document whose local read-ahead this use case paused.
     paused: Option<DocumentId>,
@@ -157,11 +170,19 @@ impl FillState {
     }
 
     fn asked_for(&self, key: &AudioKey) -> bool {
-        self.storing.contains(key) || self.in_flight.values().any(|flight| flight.key == *key)
+        self.storing.contains(key) || self.in_flight.values().any(|flight| flight.words.key == *key)
     }
 
     fn item_of(&self, key: &AudioKey) -> Option<u32> {
-        self.in_flight.iter().find(|(_, flight)| flight.key == *key).map(|(item_id, _)| *item_id)
+        self.in_flight.iter().find(|(_, flight)| flight.words.key == *key).map(|(item_id, _)| *item_id)
+    }
+
+    /// Refusals of a book or voice that nobody listens to or prepares any more.
+    fn forget_old_refusals(&mut self) {
+        let (target, prepare) = (&self.target, &self.prepare);
+        self.refused.keep(|key| {
+            target.as_ref().is_some_and(|target| target.anchor.same_scope(key)) || prepare.as_ref().is_some_and(|prepare| same_scope(&prepare.scope, key))
+        });
     }
 
     fn new_item_id(&mut self) -> u32 {
@@ -187,6 +208,11 @@ impl HelperEvents for Events {
 
 impl HelperFill {
     pub fn new(deps: HelperFillDeps) -> Arc<Self> {
+        Self::asking_again_after(deps, HELPER_ASK_AGAIN_AFTER)
+    }
+
+    /// Like [`Self::new`] with another wait after `HelperBusy` (tests shorten it).
+    pub fn asking_again_after(deps: HelperFillDeps, wait: Duration) -> Arc<Self> {
         Arc::new_cyclic(|me| Self {
             deps,
             state: Mutex::new(FillState {
@@ -195,6 +221,7 @@ impl HelperFill {
                 prepare: None,
                 in_flight: HashMap::new(),
                 storing: HashSet::new(),
+                refused: Refusals::new(wait),
                 next_item: 0,
                 paused: None,
                 first_link_until: None,
@@ -238,7 +265,7 @@ impl HelperFill {
     /// Re-plans from the listener's position (every audio request calls it) and asks for what is missing. Items the
     /// new plan doesn't want any more are cancelled on the helper (a jump wastes at most the item being made).
     pub fn follow(&self, position: ListenerPosition<'_>) {
-        let anchor = Anchor { key: position.key.clone(), rate: position.rate, read_aloud: position.read_aloud };
+        let anchor = Anchor { key: position.key.clone(), rate: position.rate, read_aloud: position.read_aloud, corrections: position.corrections.clone() };
         let mut state = self.lock();
         if state.target.as_ref().is_none_or(|target| target.anchor != anchor) {
             self.replan(&mut state, position, anchor);
@@ -257,6 +284,7 @@ impl HelperFill {
         self.drop_prepare(&mut state, document_id);
         if state.target.as_ref().is_some_and(|target| target.anchor.key.document_id == *document_id) {
             state.target = None;
+            state.forget_old_refusals();
             self.cancel_on_helper(&mut state);
             state.in_flight.clear();
             self.resume_local(&mut state);
@@ -273,27 +301,15 @@ impl HelperFill {
             read_aloud: anchor.read_aloud,
             minutes: HELPER_AHEAD_MINUTES,
         };
-        let plan: Vec<Planned> = plan_read_ahead(input)
-            .sentences
-            .into_iter()
-            .map(|sentence| {
-                let text = sentence.spoken_text().to_string();
-                Planned { sentence_id: sentence.id, estimated_ms: estimated_ms(&text), text }
-            })
-            .collect();
-        let wanted: HashSet<SentenceId> = plan.iter().map(|planned| planned.sentence_id).collect();
+        let plan: Vec<Planned> = plan_read_ahead(input).sentences.into_iter().map(|sentence| Planned::new(position.words_of(sentence))).collect();
+        let wanted: HashSet<&AudioKey> = plan.iter().map(Planned::key).collect();
         // The sentence asked for now and urgent items stay: the player is waiting for them. A Prepare range's items
         // don't depend on where the listener is.
         let keep = |flight: &InFlight| {
-            flight.prepare
-                || (anchor.same_scope(&flight.key)
-                    && (flight.urgent || flight.key.sentence_id == anchor.key.sentence_id || wanted.contains(&flight.key.sentence_id)))
+            let key = &flight.words.key;
+            flight.prepare || *key == anchor.key || wanted.contains(key) || (flight.urgent && anchor.same_scope(key))
         };
         let stale = state.in_flight.values().filter(|flight| !keep(flight)).count();
-        let failed = match state.target.take() {
-            Some(previous) if previous.anchor.same_scope(&anchor.key) => previous.failed,
-            _ => HashSet::new(),
-        };
         let planned = plan.len();
         let document_id = anchor.key.document_id.clone();
         info!(
@@ -316,10 +332,10 @@ impl HelperFill {
             .iter()
             .flat_map(|block| block.sentences.iter().chain(block.cue.iter()))
             .find(|sentence| sentence.id == anchor.key.sentence_id)
-            .map(|sentence| sentence.spoken_text().to_string())
-            .filter(|text| !text.trim().is_empty())
-            .map(|text| Planned { sentence_id: anchor.key.sentence_id, estimated_ms: estimated_ms(&text), text });
-        state.target = Some(Target { anchor, current, plan, failed });
+            .filter(|sentence| !sentence.is_silent())
+            .map(|sentence| Planned::new(position.words_of(sentence)));
+        state.target = Some(Target { anchor, current, plan });
+        state.forget_old_refusals();
         if stale > 0 {
             self.resend_in_flight(state);
         }
@@ -331,19 +347,16 @@ impl HelperFill {
     /// After the helper's queue was dropped: asks again for what is still in flight, in the order it is needed
     /// (urgent first, then the listener's plan in playback order, then the Prepare range).
     fn resend_in_flight(&self, state: &mut FillState) {
-        let listener: HashMap<SentenceId, usize> =
-            state.target.iter().flat_map(|target| target.plan.iter()).enumerate().map(|(index, planned)| (planned.sentence_id, index)).collect();
-        let range: HashMap<SentenceId, usize> =
-            state.prepare.iter().flat_map(|prepare| prepare.plan.iter()).enumerate().map(|(index, planned)| (planned.sentence_id, index)).collect();
+        let listener: HashMap<&AudioKey, usize> =
+            state.target.iter().flat_map(|target| target.plan.iter()).enumerate().map(|(index, planned)| (planned.key(), index)).collect();
+        let range: HashMap<&AudioKey, usize> =
+            state.prepare.iter().flat_map(|prepare| prepare.plan.iter()).enumerate().map(|(index, planned)| (planned.key(), index)).collect();
         let mut kept: Vec<(&u32, &InFlight)> = state.in_flight.iter().collect();
         kept.sort_by_key(|(_, flight)| {
             let places = if flight.prepare { &range } else { &listener };
-            (!flight.urgent, flight.prepare, places.get(&flight.key.sentence_id).copied().unwrap_or(0))
+            (!flight.urgent, flight.prepare, places.get(&flight.words.key).copied().unwrap_or(0))
         });
-        let kept: Vec<HelperItem> = kept
-            .into_iter()
-            .map(|(item_id, flight)| HelperItem { item_id: *item_id, voice_id: flight.key.voice_id.clone(), text: flight.text.clone(), urgent: flight.urgent })
-            .collect();
+        let kept: Vec<HelperItem> = kept.into_iter().map(|(item_id, flight)| item(*item_id, &flight.words, flight.urgent)).collect();
         if !kept.is_empty() && self.send(state, kept).is_err() {
             state.in_flight.clear();
         }
@@ -357,46 +370,44 @@ impl HelperFill {
         }
         let mut count = state.in_flight.len();
         let mut in_flight_ms = state.in_flight_ms();
-        // (key, text, estimated ms, prepare, urgent)
-        let mut wanted: Vec<(AudioKey, String, u64, bool, bool)> = Vec::new();
+        let mut wanted: Vec<InFlight> = Vec::new();
         if let Some(target) = &state.target
             && let Some(current) = &target.current
-            && !target.failed.contains(&current.sentence_id)
+            && !state.refused.holds(current.key())
+            && !state.asked_for(current.key())
+            && !self.deps.retention.contains(current.key()).unwrap_or(false)
         {
-            let key = AudioKey { sentence_id: current.sentence_id, ..target.anchor.key.clone() };
-            if !state.asked_for(&key) && !self.deps.retention.contains(&key).unwrap_or(false) {
-                count += 1;
-                in_flight_ms += current.estimated_ms;
-                wanted.push((key, current.text.clone(), current.estimated_ms, false, true));
-            }
+            count += 1;
+            in_flight_ms += current.estimated_ms;
+            wanted.push(InFlight { words: current.words.clone(), estimated_ms: current.estimated_ms, urgent: true, prepare: false });
         }
-        let listener = state.target.iter().map(|target| (&target.anchor.key, &target.plan, &target.failed, false));
-        let range = state.prepare.iter().map(|prepare| (&prepare.scope, &prepare.plan, &prepare.failed, true));
-        'plans: for (scope, plan, failed, prepare) in listener.chain(range) {
+        let listener = state.target.iter().map(|target| (&target.plan, false));
+        let range = state.prepare.iter().map(|prepare| (&prepare.plan, true));
+        'plans: for (plan, prepare) in listener.chain(range) {
             for planned in plan {
                 if count >= HELPER_MAX_IN_FLIGHT_ITEMS || in_flight_ms >= HELPER_MAX_IN_FLIGHT_MS {
                     break 'plans;
                 }
-                if failed.contains(&planned.sentence_id) {
-                    continue;
-                }
-                let key = AudioKey { sentence_id: planned.sentence_id, ..scope.clone() };
-                if state.asked_for(&key) || wanted.iter().any(|(other, ..)| *other == key) || self.deps.retention.contains(&key).unwrap_or(false) {
+                let key = planned.key();
+                let is_asked_for = state.asked_for(key) || wanted.iter().any(|other| other.words.key == *key);
+                // The listener's plan comes by again with each sentence. Nothing would bring a range back, so it asks again at once.
+                let is_refused = if prepare { state.refused.is_for_good(key) } else { state.refused.holds(key) };
+                if is_refused || is_asked_for || self.deps.retention.contains(key).unwrap_or(false) {
                     continue;
                 }
                 count += 1;
                 in_flight_ms += planned.estimated_ms;
-                wanted.push((key, planned.text.clone(), planned.estimated_ms, prepare, false));
+                wanted.push(InFlight { words: planned.words.clone(), estimated_ms: planned.estimated_ms, urgent: false, prepare });
             }
         }
         if wanted.is_empty() {
             return;
         }
         let mut items = Vec::with_capacity(wanted.len());
-        for (key, text, estimated_ms, prepare, urgent) in wanted {
+        for flight in wanted {
             let item_id = state.new_item_id();
-            items.push(HelperItem { item_id, voice_id: key.voice_id.clone(), text: text.clone(), urgent });
-            state.in_flight.insert(item_id, InFlight { key, text, estimated_ms, urgent, prepare });
+            items.push(item(item_id, &flight.words, flight.urgent));
+            state.in_flight.insert(item_id, flight);
         }
         let sent: Vec<u32> = items.iter().map(|item| item.item_id).collect();
         if self.send(state, items).is_err() {
@@ -429,7 +440,7 @@ impl HelperFill {
             return;
         }
         self.resume_local(state);
-        self.deps.read_ahead.pause_for_helper(&document_id);
+        self.deps.read_ahead.pause_for_helper(&document_id, state.refused.for_good_in(&document_id));
         state.paused = Some(document_id);
     }
 
@@ -480,18 +491,19 @@ impl HelperFill {
                 debug!(service = NAME, item_id, "clip for an item no longer asked for dropped");
                 return;
             };
-            state.storing.insert(flight.key.clone());
+            state.storing.insert(flight.words.key.clone());
             flight
         };
-        let stored = self.store(&flight.key, &audio);
+        let key = &flight.words.key;
+        let stored = self.store(key, &audio);
         let mut state = self.lock();
-        state.storing.remove(&flight.key);
+        state.storing.remove(key);
         match stored {
             Ok(true) => state.stats.stored += 1,
             Ok(false) => state.stats.already_cached += 1,
             Err(error) => {
                 state.stats.dropped += 1;
-                warn!(service = NAME, doc_id = %flight.key.document_id, sentence_id = flight.key.sentence_id.0, error = %error, "helper clip not stored");
+                warn!(service = NAME, doc_id = %key.document_id, sentence_id = key.sentence_id.0, error = %error, "helper clip not stored");
             }
         }
         self.top_up(&mut state);
@@ -518,18 +530,20 @@ impl HelperFill {
         let mut state = self.lock();
         let Some(flight) = state.in_flight.remove(&item_id) else { return };
         state.stats.failed += 1;
-        warn!(service = NAME, doc_id = %flight.key.document_id, sentence_id = flight.key.sentence_id.0, error = %error, "helper could not make an item");
-        if flight.prepare {
-            if let Some(prepare) = state.prepare.as_mut().filter(|prepare| same_scope(&prepare.scope, &flight.key)) {
-                prepare.failed.insert(flight.key.sentence_id);
-            }
-        } else if let Some(target) = state.target.as_mut().filter(|target| target.anchor.same_scope(&flight.key)) {
-            target.failed.insert(flight.key.sentence_id);
+        let key = flight.words.key;
+        warn!(service = NAME, doc_id = %key.document_id, sentence_id = key.sentence_id.0, error = %error, "helper could not make an item");
+        if state.refused.note(&key, error) {
+            self.deps.read_ahead.helper_refused(&key);
         }
         self.top_up(&mut state);
         drop(state);
         self.changed.notify_all();
     }
+}
+
+/// The computer reads the words as it gets them, so the corrections of this phone hold, also with an older computer.
+fn item(item_id: u32, words: &SpokenWords, urgent: bool) -> HelperItem {
+    HelperItem { item_id, voice_id: words.key.voice_id.clone(), text: words.text.clone(), urgent }
 }
 
 fn estimated_ms(text: &str) -> u64 {

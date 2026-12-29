@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use lectrice_domain::{
-    AppResult, Backup, BackupApp, BackupBook, BackupSettings, Clock, DocumentId, DocumentReader, DocumentSummary, ListOptions, WaitingPlaces,
+    AppResult, Backup, BackupApp, BackupBook, BackupSettings, Clock, CorrectionStore, DocumentId, DocumentReader, DocumentSummary, ListOptions, WaitingPlaces,
 };
 use tracing::{info, warn};
 
@@ -13,7 +13,8 @@ use crate::{RequestContext, UseCase};
 #[derive(Debug, Clone)]
 pub struct MakeBackupArgs {
     pub app: BackupApp,
-    /// The shell's own; what it doesn't have is `None`.
+    /// The shell's own; what it doesn't have is `None`. The corrections aren't the shell's: whatever stands there, the backup gets the
+    /// choices that are kept here.
     pub settings: BackupSettings,
     /// A backup made here before, for a shell that makes one again and again: only the text of books with a new place is read then.
     pub previous: Option<Vec<u8>>,
@@ -34,13 +35,20 @@ pub struct MadeBackup {
 pub struct MakeBackup {
     reader: Arc<dyn DocumentReader>,
     waiting: Arc<dyn WaitingPlaces>,
+    corrections: Arc<dyn CorrectionStore>,
     openings: Arc<Openings>,
     clock: Arc<dyn Clock>,
 }
 
 impl MakeBackup {
-    pub fn new(reader: Arc<dyn DocumentReader>, waiting: Arc<dyn WaitingPlaces>, openings: Arc<Openings>, clock: Arc<dyn Clock>) -> Self {
-        Self { reader, waiting, openings, clock }
+    pub fn new(
+        reader: Arc<dyn DocumentReader>,
+        waiting: Arc<dyn WaitingPlaces>,
+        corrections: Arc<dyn CorrectionStore>,
+        openings: Arc<Openings>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self { reader, waiting, corrections, openings, clock }
     }
 
     /// The most recently opened first. A book that is opened meanwhile moves to the front, so one can come twice.
@@ -98,7 +106,8 @@ impl UseCase for MakeBackup {
         let ids: HashSet<DocumentId> = books.iter().map(|book| book.id.clone()).collect();
         books.extend(self.waiting.all()?.into_iter().filter(|book| !ids.contains(&book.id)));
 
-        let backup = Backup { created_at: self.clock.now(), app: args.app, settings: args.settings.checked(), books };
+        let settings = BackupSettings { corrections: Some(self.corrections.choices().for_backup()), ..args.settings.checked() };
+        let backup = Backup { created_at: self.clock.now(), app: args.app, settings, books };
         let WrittenBackup { bytes, is_in } = file::write(&backup)?;
         let (is_in_here, is_in_waiting) = is_in.split_at(here);
         let count = |are_in: &[bool], wanted| are_in.iter().filter(|&&is_in| is_in == wanted).count();

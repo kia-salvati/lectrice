@@ -7,6 +7,7 @@
 //! the helper on for, never `0.0.0.0`.
 
 mod gate;
+mod pace;
 mod pairing_window;
 mod queue;
 mod session;
@@ -35,15 +36,18 @@ use crate::messages::{ByeReason, EngineOffer, ItemError, PairHello, Refusal};
 use crate::pairing::{Paired, pair_as_computer};
 use crate::socket::{POLL, check_peer, prepare};
 use crate::sync::lock;
+use pace::PhoneLog;
 use pairing_window::{AttemptEnd, PairingWindow};
 use queue::{Queue, SessionKey};
 use session::SessionHandle;
 
 const SERVICE: &str = "link_server";
-/// The computer's own speech within this window counts as "its own listener is busy" (`Load`).
-const OWN_LISTENER_WINDOW: Duration = Duration::from_secs(10);
+/// The computer's own speech within this window counts as "it has work of its own" (`Load`, and phones over their budget).
+const OWN_WORK_WINDOW: Duration = Duration::from_secs(10);
 /// How long `shutdown` waits for the sessions to end.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(3);
+/// A session that this computer ends has so long to say goodbye, also on a slow network; then its connection is cut.
+const GOODBYE_WAIT: Duration = Duration::from_secs(10);
 
 /// A loaded engine the phones may use. Text arrives already cleaned of control characters.
 pub trait ClipEngine: Send + Sync {
@@ -79,6 +83,7 @@ pub enum ServerEvent {
         peer: PeerRecord,
         app_version: String,
     },
+    /// The phone is gone. Nothing is said of an old session that ends when the phone has come back already.
     SessionEnded {
         peer_id: PeerId,
         end: SessionEnd,
@@ -152,12 +157,15 @@ struct Shared {
     stopping: AtomicBool,
     pairing: Mutex<PairingWindow>,
     sessions: Mutex<HashMap<SessionKey, Arc<SessionHandle>>>,
+    /// Held while a session joins or leaves the list and the shell is told, so that it hears of both in the order they happened.
+    telling: Mutex<()>,
     next_key: AtomicU64,
     queue: Mutex<Queue>,
     work: Condvar,
     /// Handshakes under way, per source address.
     half_open: Mutex<HashMap<IpAddr, usize>>,
     backoff: Mutex<HashMap<IpAddr, Backoff>>,
+    phone_log: PhoneLog,
 }
 
 pub struct Server {
@@ -182,11 +190,13 @@ impl Server {
             stopping: AtomicBool::new(false),
             pairing: Mutex::new(PairingWindow::new()),
             sessions: Mutex::new(HashMap::new()),
+            telling: Mutex::new(()),
             next_key: AtomicU64::new(1),
             queue: Mutex::new(Queue::default()),
             work: Condvar::new(),
             half_open: Mutex::new(HashMap::new()),
             backoff: Mutex::new(HashMap::new()),
+            phone_log: PhoneLog::default(),
         });
         let accept = {
             let shared = shared.clone();
@@ -272,6 +282,7 @@ impl Server {
         while !lock(&self.shared.sessions).is_empty() && Instant::now() < deadline {
             thread::sleep(POLL / 4);
         }
+        lock(&self.shared.sessions).values().for_each(|session| session.cut());
         info!(service = SERVICE, reason = ?reason, "Helper server stopped");
     }
 }
@@ -292,6 +303,10 @@ impl Shared {
         for session in chosen {
             session.close(reason);
         }
+    }
+
+    fn has_own_work(&self) -> bool {
+        self.deps.gate.own_active_within(OWN_WORK_WINDOW)
     }
 
     fn pairing_changed(&self) {
@@ -382,16 +397,19 @@ fn accept_loop(shared: &Arc<Shared>, listeners: &[TcpListener]) {
     }
 }
 
-/// Every tick: expire the pairing code, and tell phones when the computer's own listener starts or stops.
+/// Every tick: expire the pairing code, cut the sessions that were told to end and haven't, and tell phones when the computer's own listener
+/// starts or stops.
 fn housekeeping(shared: &Shared) {
     if lock(&shared.pairing).expire(Instant::now()) {
         info!(service = SERVICE, "Pairing code expired");
         shared.pairing_changed();
     }
-    let own = shared.deps.gate.own_active_within(OWN_LISTENER_WINDOW);
+    let own = shared.has_own_work();
     let sessions: Vec<(SessionKey, Arc<SessionHandle>)> = lock(&shared.sessions).iter().map(|(key, session)| (*key, session.clone())).collect();
     for (key, session) in sessions {
-        if session.own_listener_changed(own) {
+        if session.has_said_goodbye_for(GOODBYE_WAIT) {
+            session.cut();
+        } else if session.own_listener_changed(own) {
             let queued = lock(&shared.queue).len_of(key);
             session.send_load(queued, own);
         }

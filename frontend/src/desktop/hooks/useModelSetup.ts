@@ -19,7 +19,8 @@ export interface ModelSetup {
   importModel: (kind: ModelImportKind) => void;
   /** What the last import asked for: the shell's status says `source: 'import'` for a file and a folder alike. */
   importKind: ModelImportKind;
-  activate: (bundleId: ModelBundleId) => void;
+  /** Resolves once the model is loaded, or can't be. */
+  activate: (bundleId: ModelBundleId) => Promise<void>;
   deleteBundle: (bundleId: ModelBundleId) => void;
   /** The bundle whose delete was refused because an export uses it, until the message is closed. */
   refusedDelete: ModelBundleId | null;
@@ -60,9 +61,7 @@ export const useModelSetup = (commands: DesktopCommands, report: ReportCommandEr
       report('model_import', "Couldn't open the import")(cause);
     });
   }, [commands, importKind, report]);
-  const activate = useCallback((bundleId: ModelBundleId) => {
-    commands.modelActivate(bundleId).catch(report('model_activate', "Couldn't switch the voice model"));
-  }, [commands, report]);
+  const activate = useCallback((bundleId: ModelBundleId) => commands.modelActivate(bundleId).catch(report('model_activate', "Couldn't start the voice")), [commands, report]);
   const deleteBundle = useCallback((bundleId: ModelBundleId) => {
     commands.modelDelete(bundleId).then((result) => {
       if (!result.deleted) setRefusedDelete(bundleId);

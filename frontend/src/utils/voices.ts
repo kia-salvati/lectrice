@@ -18,5 +18,7 @@ export const groupVoices = (voices: readonly Voice[]): VoiceGroup[] => {
 export const voiceToUse = ({ voices, defaultVoiceId }: VoiceList, pickedVoiceId: string | null): string =>
   (voices.some((voice) => voice.id === pickedVoiceId) ? pickedVoiceId : null) ?? defaultVoiceId;
 
+export const genderText = (voice: Voice): string => GENDER_LABEL[voice.gender];
+
 /** "Heart (US, female)" */
 export const formatVoiceOption = (voice: Voice): string => `${voice.name} (${REGION_SHORT[voice.language]}, ${GENDER_LABEL[voice.gender]})`;

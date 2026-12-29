@@ -1,30 +1,21 @@
-import type { ReadAloud } from '../../types/document';
 import { ExportPanel } from '../../components/ExportPanel/ExportPanel';
 import { EXPORT_FORMAT_EXTENSION } from '../../config/constants';
-import type { AudioExportState } from '../../hooks/useAudioExport';
 import { exportPhase } from '../../utils/exportPhase';
 import { safeFileName } from '../../utils/fileName';
-import { exportTimeLeftText } from '../../utils/exportStatus';
+import { exportTimeLeftText, unreadText, pauseReasonText } from '../../utils/exportStatus';
 import { formatTimeLeft } from '../../utils/time';
-import type { ReaderShell } from './readerShell';
+import type { ExportPanelContext, ReaderShell } from './readerShell';
 
 interface ReaderExportProps {
   documentTitle: string;
-  exportState: AudioExportState;
-  /** The next export's voice. */
-  voiceName: string;
-  /** The finished (or latest) job's voice. */
-  fileVoiceName: string;
-  readAloud: ReadAloud;
-  canStart: boolean;
-  onStart: () => void;
-  bookSeconds: number;
+  context: ExportPanelContext;
   shell?: ReaderShell;
 }
 
 /** What opens in the panel's export section: the shell's own panel when there is a shell, else the web app's. */
-export const ReaderExport = ({ documentTitle, exportState, voiceName, fileVoiceName, readAloud, canStart, onStart, bookSeconds, shell }: ReaderExportProps) => {
-  if (shell) return shell.renderExportPanel({ exportState, voiceName, readAloud, fileVoiceName, canStart, onStart, bookSeconds });
+export const ReaderExport = ({ documentTitle, context, shell }: ReaderExportProps) => {
+  if (shell) return shell.renderExportPanel(context);
+  const { exportState, voiceName, fileVoiceName, readAloud, canStart, onStart } = context;
   const job = exportState.job;
   const fileFormat = job?.format ?? exportState.format;
   return (
@@ -36,6 +27,8 @@ export const ReaderExport = ({ documentTitle, exportState, voiceName, fileVoiceN
       fileVoiceName={fileVoiceName}
       sentencesDone={job?.sentencesDone ?? 0}
       sentencesTotal={job?.sentencesTotal ?? 0}
+      pauseReason={job && pauseReasonText(job)}
+      unreadText={job && unreadText(job)}
       timeLeftText={exportTimeLeftText(job, formatTimeLeft)}
       voiceName={voiceName}
       readAloud={readAloud}
@@ -44,6 +37,7 @@ export const ReaderExport = ({ documentTitle, exportState, voiceName, fileVoiceN
       errorMessage={exportState.error?.message ?? null}
       canStart={canStart}
       onStart={onStart}
+      onContinue={exportState.resume}
       onCancel={exportState.cancel}
     />
   );

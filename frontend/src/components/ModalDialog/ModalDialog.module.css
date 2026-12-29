@@ -16,10 +16,16 @@
 .dialog::backdrop { background: var(--modal-backdrop); }
 .wide { width: min(44rem, calc(100% - 2rem)); max-height: min(34rem, calc(100% - 4rem)); }
 .tabbed { height: min(34rem, calc(100% - 4rem)); }
+/* In the middle of what the player leaves free. The player itself is fixed to the window, so the dialog doesn't clip it. */
+.abovePlayer { bottom: var(--player-room); max-height: min(34rem, calc(100% - 2rem - var(--player-room))); }
+.abovePlayer.tabbed { height: min(34rem, calc(100% - 2rem - var(--player-room))); }
 .head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex: none; }
 .title { margin: 0; min-width: 0; font-size: 1.25rem; font-weight: 600; overflow-wrap: anywhere; }
-.close { width: 32px; height: 32px; }
+.close { flex: none; width: 32px; height: 32px; }
 /* Scrolls when large letters or a small window leave too little room; the 4px keep the focus ring from being cut off. */
 .body { margin: -4px; padding: 4px; display: flex; flex-direction: column; }
 .body p { margin: 0; }
+/* The box around it. A <dialog> has `height: fit-content` from the browser, and there WebKitGTK 2.50 (our AppImage) gives no height to what has
+   the 0 % of `flex: 1`. */
+.dialog > :has(> .body) { flex-basis: auto; }
 .footer { display: flex; justify-content: flex-end; gap: .5rem; flex-wrap: wrap; align-items: center; flex: none; }

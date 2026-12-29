@@ -2,9 +2,9 @@
 
 #![allow(dead_code)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{SocketAddr, TcpListener};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,8 @@ pub const ENGINE_ID: &str = "kokoro-v1.0-lectrice-fast-v1";
 pub const REVISION: &str = "sherpa-onnx-1.13.8/kokoro-1";
 pub const SAMPLE_RATE: u32 = 24_000;
 pub const VOICE: &str = "af_heart";
+/// How long a sentence takes that has `SLOW` in it: more than a phone may be ahead of its share of the work with its plan.
+pub const SLOW: Duration = Duration::from_secs(16);
 
 pub fn timing() -> Timing {
     Timing {
@@ -44,6 +46,8 @@ pub fn fake_samples(text: &str) -> Vec<f32> {
 
 pub struct FakeEngine {
     pub delay: Duration,
+    /// How long it takes to open, in ms: a model that has to be loaded first.
+    pub opening_ms: AtomicU64,
     pub made: AtomicUsize,
     /// The order texts were made in.
     pub log: Mutex<Vec<String>>,
@@ -51,7 +55,7 @@ pub struct FakeEngine {
 
 impl FakeEngine {
     pub fn new(delay: Duration) -> Arc<Self> {
-        Arc::new(Self { delay, made: AtomicUsize::new(0), log: Mutex::new(Vec::new()) })
+        Arc::new(Self { delay, opening_ms: AtomicU64::new(0), made: AtomicUsize::new(0), log: Mutex::new(Vec::new()) })
     }
 }
 
@@ -69,9 +73,10 @@ impl ClipEngine for FakeEngine {
         vec![VOICE.into(), "bf_emma".into()]
     }
     fn synthesize(&self, text: &str, _voice_id: &str) -> Result<Vec<f32>, ItemError> {
-        std::thread::sleep(self.delay);
+        std::thread::sleep(if text.contains("SLOW") { SLOW } else { self.delay });
         self.made.fetch_add(1, Ordering::SeqCst);
         self.log.lock().unwrap().push(text.to_owned());
+        assert!(!text.contains("PANIC"), "the voice breaks");
         if text.contains("FAIL") {
             return Err(ItemError { name: "SpeechSynthesisFailed".into(), code: 2003 });
         }
@@ -88,6 +93,8 @@ impl EngineProvider for FakeProvider {
         vec![EngineOffer { engine_id: ENGINE_ID.into(), revision: REVISION.into(), installed: true, sample_rate: SAMPLE_RATE }]
     }
     fn open(&self, engine_id: &str, revision: &str) -> Result<Arc<dyn ClipEngine>, Refusal> {
+        std::thread::sleep(Duration::from_millis(self.engine.opening_ms.load(Ordering::SeqCst)));
+        assert!(engine_id != "PANIC", "the voice breaks");
         if engine_id != ENGINE_ID {
             return Err(Refusal::ModelMissing { bundle_id: "kokoro-en-v1_0-fp32".into() });
         }
@@ -119,10 +126,15 @@ impl PeerStore for MemoryPeers {
 #[derive(Default)]
 pub struct Events {
     pub events: Mutex<Vec<ServerEvent>>,
+    /// How long the app takes to note that a session ended, in ms.
+    pub ending_ms: AtomicU64,
 }
 
 impl ServerObserver for Events {
     fn changed(&self, event: ServerEvent) {
+        if matches!(event, ServerEvent::SessionEnded { .. }) {
+            std::thread::sleep(Duration::from_millis(self.ending_ms.load(Ordering::SeqCst)));
+        }
         self.events.lock().unwrap().push(event);
     }
 }
@@ -130,6 +142,23 @@ impl ServerObserver for Events {
 impl Events {
     pub fn any(&self, matches: impl Fn(&ServerEvent) -> bool) -> bool {
         self.events.lock().unwrap().iter().any(matches)
+    }
+
+    /// The phones that are connected, as the computer's app knows it: from these events alone.
+    pub fn connected(&self) -> HashSet<PeerId> {
+        let mut phones = HashSet::new();
+        for event in self.events.lock().unwrap().iter() {
+            match event {
+                ServerEvent::SessionStarted { peer, .. } => {
+                    phones.insert(peer.peer_id.clone());
+                }
+                ServerEvent::SessionEnded { peer_id, .. } => {
+                    phones.remove(peer_id);
+                }
+                _ => {}
+            }
+        }
+        phones
     }
 }
 

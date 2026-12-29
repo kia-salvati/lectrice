@@ -3,11 +3,14 @@
 
 pub mod backup;
 pub mod context;
+pub mod corrections;
 pub mod documents;
 pub mod exports;
 pub mod library;
 pub mod services;
 pub mod speech;
+#[cfg(test)]
+mod spoken_words_tests;
 mod sync;
 mod units;
 pub mod use_case;

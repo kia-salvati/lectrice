@@ -1,4 +1,6 @@
 import { useEffect, useRef } from 'react';
+import { useOpenDialog } from '../../hooks/openDialogs';
+import { LiveRegions } from '../Announcer/Announcer';
 import { CloseIcon } from '../icons/icons';
 import styles from './ViewerDialog.module.css';
 
@@ -23,6 +25,7 @@ const isViewerEntry = (state: unknown): boolean => typeof state === 'object' && 
 /** Something from the PDF over the whole window, in a native modal dialog: focus trap, Escape, and the reader's shortcuts stay off while a modal is open. */
 export const ViewerDialog = ({ label, onClose, heading, onKeyDown, children, footer }: ViewerDialogProps) => {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  useOpenDialog('notice');
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -53,6 +56,7 @@ export const ViewerDialog = ({ label, onClose, heading, onKeyDown, children, foo
 
   return (
     <dialog ref={dialogRef} className={styles.viewer} data-covers-text aria-label={label} onCancel={leave} onClick={handleClick} onKeyDown={onKeyDown}>
+      <LiveRegions />
       <div className={styles.head}>
         <div className={styles.heading}>{heading}</div>
         <button type="button" className={styles.close} onClick={leave}><CloseIcon />Close</button>

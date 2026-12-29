@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use futures_core::Stream;
 use lectrice_app::UseCase;
 use lectrice_app::exports::{ExportDownload, PauseAudioExportArgs, StartAudioExportArgs};
-use lectrice_domain::{AppError, AudioExport, DocumentId, ErrorName, ExportFormat, ExportId, ExportSpeed, PauseReason, ReadAloud, VoiceId};
+use lectrice_domain::{AppError, AudioExport, DocumentId, ErrorName, ExportFormat, ExportId, ExportSpeed, PauseReason, PauseStyle, ReadAloud, VoiceId};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::io::{AsyncRead, ReadBuf};
@@ -35,6 +35,8 @@ pub struct StartExportBody {
     format: String,
     read_skipped: Option<bool>,
     read_footnotes: Option<bool>,
+    #[serde(default)]
+    pauses: PauseStyle,
 }
 
 impl StartExportBody {
@@ -52,6 +54,7 @@ impl StartExportBody {
             voice_id: VoiceId::new(voice),
             format,
             read_aloud: ReadAloud { skipped_blocks: self.read_skipped.unwrap_or(false), footnotes: self.read_footnotes.unwrap_or(false) },
+            pauses: self.pauses,
             speed: ExportSpeed::NORMAL,
             engine_id: None,
             range: None,
@@ -68,7 +71,7 @@ fn present(export: AudioExport) -> Json<serde_json::Value> {
     Json(json!({ "export": export }))
 }
 
-/// `POST /api/documents/{id}/exports` with `{ voiceId, format: "mp3" | "m4b", readSkipped, readFootnotes }` → 202.
+/// `POST /api/documents/{id}/exports` with `{ voiceId, format: "mp3" | "m4b", readSkipped, readFootnotes, pauses }` → 202.
 pub async fn start_export(
     State(state): State<AppState>,
     Ctx(ctx): Ctx,

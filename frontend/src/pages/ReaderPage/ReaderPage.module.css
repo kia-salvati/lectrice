@@ -5,4 +5,7 @@
 .problem { display: grid; gap: .75rem; max-width: 32rem; }
 .updatingText { max-width: 28rem; }
 .updatingProgress { width: 60%; justify-self: center; }
-.keys { justify-self: start; }
+.more { display: flex; flex-wrap: wrap; gap: .5rem; }
+.pausesAndWords { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+/* The sign "Aa" in the strip. */
+.letters { font: 600 1.0625rem/1 var(--serif); letter-spacing: -.02em; }

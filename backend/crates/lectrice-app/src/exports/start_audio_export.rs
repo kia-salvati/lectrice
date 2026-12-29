@@ -1,15 +1,14 @@
 use std::sync::Arc;
 
 use lectrice_domain::{
-    AppError, AppResult, AudioExport, AudioExporter, DocumentId, DocumentReader, ErrorName, ExportFormat, ExportRange, ExportSpeed, ReadAloud, SpeechEngine,
-    TimeStretch, VoiceId,
+    AppError, AppResult, AudioExport, AudioExporter, CorrectionStore, Corrections, DocumentId, DocumentReader, ErrorName, ExportFormat, ExportRange,
+    ExportSpeed, PauseStyle, ReadAloud, SpeechEngine, TimeStretch, VoiceId,
 };
 use tracing::{info, warn};
 
 use super::carry_over::exported_text;
 use super::jobs::{ExportJobs, ExportSettings, NewExport};
 use super::plan::{PlanOptions, check_range, export_plan};
-use crate::speech::chars_to_ms;
 use crate::{RequestContext, UseCase};
 
 #[derive(Debug, Clone)]
@@ -19,6 +18,8 @@ pub struct StartAudioExportArgs {
     pub format: ExportFormat,
     /// Read code, tables and captions instead of their cues, like the player's "Read code & tables aloud".
     pub read_aloud: ReadAloud,
+    /// For the whole file; an export that continues keeps the one it was started with.
+    pub pauses: PauseStyle,
     /// Baked into the file.
     pub speed: ExportSpeed,
     /// The model bundle to make it with; `None` is the loaded one. Another one's job waits until that one is loaded.
@@ -38,6 +39,7 @@ pub struct StartAudioExport {
     reader: Arc<dyn DocumentReader>,
     exporter: Arc<dyn AudioExporter>,
     time_stretch: Option<Arc<dyn TimeStretch>>,
+    corrections: Arc<dyn CorrectionStore>,
     settings: ExportSettings,
 }
 
@@ -47,12 +49,14 @@ pub struct StartAudioExportDeps {
     pub reader: Arc<dyn DocumentReader>,
     pub exporter: Arc<dyn AudioExporter>,
     pub time_stretch: Option<Arc<dyn TimeStretch>>,
+    /// Those in use when an export is started are used for the whole file, however often it is continued.
+    pub corrections: Arc<dyn CorrectionStore>,
 }
 
 impl StartAudioExport {
     pub fn new(deps: StartAudioExportDeps, settings: ExportSettings) -> Self {
-        let StartAudioExportDeps { jobs, engine, reader, exporter, time_stretch } = deps;
-        Self { jobs, engine, reader, exporter, time_stretch, settings }
+        let StartAudioExportDeps { jobs, engine, reader, exporter, time_stretch, corrections } = deps;
+        Self { jobs, engine, reader, exporter, time_stretch, corrections, settings }
     }
 
     fn check_space(&self, output_ms: u64) -> AppResult<()> {
@@ -75,8 +79,8 @@ impl UseCase for StartAudioExport {
     type Output = AudioExport;
 
     fn run(&self, ctx: &RequestContext, args: StartAudioExportArgs) -> AppResult<AudioExport> {
-        let StartAudioExportArgs { document_id, voice_id, format, read_aloud, speed, engine_id, range, range_label } = args;
-        info!(service = Self::NAME, request_id = %ctx.request_id, doc_id = %document_id, voice_id = %voice_id, format = format.extension(), ?read_aloud, speed_percent = speed.percent(), engine_id = engine_id.as_deref(), ranged = range.is_some(), "starting audio export");
+        let StartAudioExportArgs { document_id, voice_id, format, read_aloud, pauses, speed, engine_id, range, range_label } = args;
+        info!(service = Self::NAME, request_id = %ctx.request_id, doc_id = %document_id, voice_id = %voice_id, format = format.extension(), ?read_aloud, ?pauses, speed_percent = speed.percent(), engine_id = engine_id.as_deref(), ranged = range.is_some(), "starting audio export");
 
         if !self.engine.voices().iter().any(|voice| voice.id == voice_id) {
             return Err(AppError::new(ErrorName::VoiceUnknown).with_detail(format!("voice {voice_id}")));
@@ -103,11 +107,24 @@ impl UseCase for StartAudioExport {
         if range.is_some() && plan.sentences == 0 {
             return Err(AppError::new(ErrorName::RequestInvalid).with_detail("the range has nothing to read"));
         }
-        let output_ms = (chars_to_ms(plan.spoken_chars) as f64 / f64::from(speed.as_factor())).round() as u64;
+        let output_ms = (plan.length().ms(pauses) as f64 / f64::from(speed.as_factor())).round() as u64;
         let (sentences_total, parts_total) = (plan.sentences, u32::try_from(plan.parts.len()).unwrap_or(u32::MAX));
         let range_label = range.and(range_label.map(|label| label.trim().to_string()).filter(|label| !label.is_empty()));
-        let text = exported_text(&document, range);
-        let new = NewExport { document_id, voice_id, format, engine_id, speed, range, range_label, read_aloud, sentences_total, parts_total, text };
+        let new = NewExport {
+            text: exported_text(&document, range),
+            corrections: Corrections::chosen(&self.corrections.choices()),
+            document_id,
+            voice_id,
+            format,
+            engine_id,
+            speed,
+            range,
+            range_label,
+            read_aloud,
+            pauses,
+            sentences_total,
+            parts_total,
+        };
         if !self.jobs.continues(&new) {
             self.check_space(output_ms)?;
         }

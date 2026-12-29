@@ -1,0 +1,32 @@
+/* The line runs under the buttons and the link between them. */
+.item { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .5rem; border-bottom: 1px solid var(--line); }
+/* A little wider than the others, so that its words stay in line with theirs. */
+.heard { margin-inline: -.5rem; padding-inline: .5rem; border-bottom-color: transparent; border-radius: 10px; background: var(--bg2); }
+.item .play { flex: none; width: 36px; height: 36px; }
+.item .playHeard { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.row {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: .25rem 1rem;
+  align-items: center;
+  padding: .75rem .25rem;
+  color: inherit;
+  text-decoration: none;
+}
+.row:hover .title { text-decoration: underline; }
+.main { display: grid; gap: .25rem; min-width: 0; }
+.name { display: flex; align-items: baseline; min-width: 0; }
+.bars { flex: none; margin-right: .45rem; }
+.title { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.meta { color: var(--fg2); font-size: .875rem; }
+.side { display: grid; gap: .35rem; justify-items: end; }
+.word { display: inline-flex; align-items: center; gap: .3rem; color: var(--accent); font-size: .875rem; white-space: nowrap; }
+.finished { color: var(--fg2); }
+.track { display: block; width: 6rem; height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
+.fill { display: block; height: 100%; background: var(--accent); }
+.problem { flex: 1 0 100%; margin: 0 0 .75rem; padding-left: calc(36px + .75rem); color: var(--err-fg); font-size: .875rem; line-height: 1.5; }
+@media (max-width: 30em) {
+  .track { width: 3rem; }
+}

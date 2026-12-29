@@ -276,7 +276,7 @@ mod tests {
             library.cleaner.set_version(2);
             library.source.fail_with(Some(failure));
             let is_outdated = || {
-                let service = GetDocumentSummary::new(library.pipeline(), library.reader());
+                let service = GetDocumentSummary::new(library.pipeline(), library.reader(), library.writer());
                 service.run(&RequestContext::new("test"), id.clone()).unwrap().is_outdated
             };
 

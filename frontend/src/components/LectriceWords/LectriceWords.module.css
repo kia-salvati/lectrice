@@ -1,0 +1,18 @@
+.heading { margin: 0; font-size: 1rem; }
+.intro { margin: .25rem 0 0; color: var(--fg2); font-size: .875rem; }
+.list { list-style: none; margin: .5rem 0 0; padding: 0; }
+.entry { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding: .75rem 0; border-top: 1px solid var(--line); }
+.text { min-width: 0; overflow-wrap: anywhere; }
+.name { font-weight: 600; cursor: pointer; }
+.explanation { color: var(--fg2); font-size: .8125rem; }
+/* The words for screen readers are placed by it: outside, they would make the settings scroll into nothing. */
+.examples { position: relative; display: flex; align-items: baseline; gap: .5rem; margin-top: .15rem; font-size: .875rem; }
+.examples > .explanation { flex: none; }
+.cases { display: flex; flex-wrap: wrap; gap: .1rem 1.25rem; min-width: 0; }
+/* Large letters in a small window. */
+@media (max-width: 24rem) {
+  .examples { flex-wrap: wrap; }
+}
+.arrow { margin: 0 .4rem; color: var(--fg2); }
+.refused { margin: .35rem 0 0; color: var(--err-fg); font-size: .8125rem; }
+.problem { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }

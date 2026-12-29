@@ -1,0 +1,11 @@
+.group + .group { margin-top: .75rem; }
+.language { margin: 0; padding: .35rem 0; color: var(--fg2); font-size: .8125rem; font-weight: 600; }
+.row { display: flex; align-items: center; gap: .5rem; border-top: 1px solid var(--line); }
+.voice { flex: 1; min-width: 0; display: flex; align-items: center; gap: .5rem; padding: .5rem 0; cursor: pointer; }
+.voice input { flex: none; margin: 0; accent-color: var(--accent); }
+.name { min-width: 0; overflow-wrap: anywhere; }
+.used { font-weight: 600; }
+.gender { color: var(--fg2); font-size: .8125rem; }
+.speaker { flex: none; width: 32px; height: 32px; border-color: transparent; background: none; }
+.heard { color: var(--accent); border-color: currentColor; }
+.failed { margin: 0; padding-bottom: .5rem; color: var(--err-fg); font-size: .8125rem; }

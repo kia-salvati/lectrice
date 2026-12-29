@@ -33,7 +33,9 @@ const snapshot = (job: MockJob): AudioExport => {
   const share = Math.min(1, (elapsed - QUEUED_MS) / (EXPORT_DURATION_MS - QUEUED_MS));
   const sentencesDone = Math.floor(share * job.info.sentencesTotal);
   if (isScenarioActive('exportFailed') && share >= FAIL_AT_SHARE) job.info = { ...job.info, status: 'failed', sentencesDone, estimatedSecondsLeft: null };
-  else if (share >= 1) job.info = { ...job.info, status: 'done', sentencesDone: job.info.sentencesTotal, estimatedSecondsLeft: 0 };
+  else if (isScenarioActive('exportStuck') && share >= FAIL_AT_SHARE) job.info = { ...job.info, status: 'paused', pausedBy: 'user', error: 'SpeechSynthesisFailed', sentencesDone, estimatedSecondsLeft: null };
+  else if (isScenarioActive('exportNoVoice') && share >= FAIL_AT_SHARE) job.info = { ...job.info, status: 'paused', pausedBy: 'engineSwitch', error: 'SpeechEngineUnavailable', sentencesDone, estimatedSecondsLeft: null };
+  else if (share >= 1) job.info = { ...job.info, status: 'done', sentencesDone: job.info.sentencesTotal, sentencesLeftOut: isScenarioActive('exportLeftOut') ? 3 : 0, estimatedSecondsLeft: 0 };
   else job.info = { ...job.info, status: 'running', sentencesDone, estimatedSecondsLeft: Math.ceil((1 - share) * (EXPORT_DURATION_MS - QUEUED_MS) / 1000) };
   return { ...job.info };
 };
@@ -50,7 +52,7 @@ export const startMockExport = (documentId: string, request: StartExportRequest)
   const id = `mock-export-${nextJobNumber++}`;
   const info: AudioExport = {
     id, documentId, voiceId: request.voiceId, format: request.format, speedPercent: 100, engineId: 'mock-engine', range: null, rangeLabel: null,
-    title: document.title, status: 'queued', pausedBy: null, stage: 'parts', error: null, sentencesDone: 0, sentencesTotal, partsDone: 0, partsTotal: 1,
+    title: document.title, status: 'queued', pausedBy: null, stage: 'parts', error: null, sentencesDone: 0, sentencesTotal, sentencesLeftOut: 0, partsDone: 0, partsTotal: 1,
     estimatedSecondsLeft: null, fileBytes: null, location: null, waitingForEngine: false, waitingForOtherSpeech: false,
   };
   const job: MockJob = { startedAt: Date.now(), info };
@@ -82,7 +84,7 @@ export const resumeMockExport = (exportId: string): AudioExport => {
   if (job.info.status === 'paused') {
     const share = job.info.sentencesDone / Math.max(1, job.info.sentencesTotal);
     job.startedAt = Date.now() - QUEUED_MS - share * (EXPORT_DURATION_MS - QUEUED_MS);
-    job.info = { ...job.info, status: 'running', pausedBy: null };
+    job.info = { ...job.info, status: 'running', pausedBy: null, error: null };
   }
   return snapshot(job);
 };

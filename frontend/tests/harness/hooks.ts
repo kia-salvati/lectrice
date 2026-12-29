@@ -1,6 +1,7 @@
 import { newContainer } from './browser.ts';
 import { fileURLToPath } from 'node:url';
 import { act, createElement, useLayoutEffect } from 'react';
+import type { FunctionComponent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createServer } from 'vite';
 
@@ -12,23 +13,15 @@ export const openApp = async () => {
   return { load: <Module>(path: string) => server.ssrLoadModule(path) as Promise<Module>, close: () => server.close() };
 };
 
-export interface RenderedHook<Props, Result> {
-  /** What the hook returned in the last render. */
-  readonly now: Result;
+export interface Rendered<Props> {
   /** Does something to the page and waits until React and every settled promise are through. */
   after: (action: () => void) => Promise<void>;
   rerender: (props: Props) => Promise<void>;
   unmount: () => Promise<void>;
 }
 
-/** Runs one hook in a component of its own that draws nothing. */
-export const renderHook = async <Props, Result>(useHook: (props: Props) => Result, props: Props): Promise<RenderedHook<Props, Result>> => {
-  let latest: Result;
-  const Probe = ({ hookProps }: { hookProps: Props }) => {
-    const returned = useHook(hookProps);
-    useLayoutEffect(() => { latest = returned; });
-    return null;
-  };
+/** Runs a component that draws nothing. */
+export const render = async <Props extends object>(Component: FunctionComponent<Props>, props: Props): Promise<Rendered<Props>> => {
   const reactRoot = createRoot(newContainer());
   const after = async (action: () => void) => {
     await act(async () => {
@@ -37,7 +30,24 @@ export const renderHook = async <Props, Result>(useHook: (props: Props) => Resul
       for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => { setImmediate(resolve); });
     });
   };
-  const rerender = (next: Props) => after(() => reactRoot.render(createElement(Probe, { hookProps: next })));
+  const rerender = (next: Props) => after(() => reactRoot.render(createElement(Component, next)));
   await rerender(props);
-  return { get now() { return latest; }, after, rerender, unmount: () => after(() => reactRoot.unmount()) };
+  return { after, rerender, unmount: () => after(() => reactRoot.unmount()) };
+};
+
+export interface RenderedHook<Props, Result> extends Rendered<Props> {
+  /** What the hook returned in the last render. */
+  readonly now: Result;
+}
+
+/** Runs one hook in a component of its own. */
+export const renderHook = async <Props, Result>(useHook: (props: Props) => Result, props: Props): Promise<RenderedHook<Props, Result>> => {
+  let latest: Result;
+  const Probe = ({ hookProps }: { hookProps: Props }) => {
+    const returned = useHook(hookProps);
+    useLayoutEffect(() => { latest = returned; });
+    return null;
+  };
+  const { after, rerender, unmount } = await render(Probe, { hookProps: props });
+  return { get now() { return latest; }, after, rerender: (next) => rerender({ hookProps: next }), unmount };
 };

@@ -1,14 +1,14 @@
 import type { AudioExport, ExportStatus } from '../../types/api';
-import { isStatusInProgress } from '../../utils/exportStatus.ts';
+import { isStatusInProgress, pauseReasonText } from '../../utils/exportStatus.ts';
 import type { DocumentId } from '../../types/document';
 import type { ExportSaveState } from './exportPhase';
 
 export type ExportToastKind = 'ready' | 'stopped';
 
-/** A finished export is "ready"; one a full disk or an error stopped is "stopped". Pauses by the user or the app, and cancels, say nothing. */
+/** A finished export is "ready"; one a full disk or an error stopped is "stopped". A press on Pause, a pause that ends by itself, and cancels say nothing. */
 export const toastKindOf = (job: AudioExport): ExportToastKind | null => {
   if (job.status === 'done') return 'ready';
-  if (job.status === 'failed' || (job.status === 'paused' && job.pausedBy === 'storageFull')) return 'stopped';
+  if (job.status === 'failed' || (job.status === 'paused' && (job.pausedBy === 'storageFull' || pauseReasonText(job) !== null))) return 'stopped';
   return null;
 };
 

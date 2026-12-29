@@ -1,4 +1,4 @@
-import type { CleanDocument, PageLabel } from '../types/document';
+import type { BookText, PageLabel } from '../types/document';
 
 /** PDF page index → printed label. A page without a label falls back to its PDF number. */
 export const buildPageLabelLookup = (pages: readonly PageLabel[]): Map<number, string> => new Map(pages.map((page) => [page.index, page.label]));
@@ -18,10 +18,10 @@ export const formatPdfPage = (pageIndex: number): string => `PDF page ${pageInde
  */
 export interface PageMarkerPlan { beforeSentence: Set<number>; beforeBlock: Set<number>; }
 
-export const planPageMarkers = (document: CleanDocument): PageMarkerPlan => {
+export const planPageMarkers = ({ blocks }: BookText): PageMarkerPlan => {
   const plan: PageMarkerPlan = { beforeSentence: new Set(), beforeBlock: new Set() };
   let previousPage: number | null = null;
-  for (const block of document.blocks) {
+  for (const block of blocks) {
     if (block.kind === 'code' || block.kind === 'table' || block.kind === 'figure') {
       if (block.pageIndex !== previousPage) plan.beforeBlock.add(block.id);
       previousPage = block.pageIndex;

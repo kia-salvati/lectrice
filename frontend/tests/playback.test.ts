@@ -4,24 +4,40 @@ import { resolveObjectURL } from 'node:buffer';
 import { after, beforeEach, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { clipNamed, nameOf, sendClipsWithSound } from './harness/clips.ts';
 import { openApp, renderHook } from './harness/hooks.ts';
 import { nothing, refused, serve } from './harness/server.ts';
-import type { SleepChoice } from '../src/utils/sleepTimer.ts';
+import { createSleepClock } from '../src/hooks/sleepClock.ts';
+import type { SleepClock } from '../src/hooks/sleepClock.ts';
+import { clipGapMs, isWebKitGtk } from '../src/utils/clipGap.ts';
+import { sleepAfterPress } from '../src/utils/sleepTimer.ts';
+import type { SleepChoice, SleepPress } from '../src/utils/sleepTimer.ts';
+import { secondsLeft } from '../src/utils/playbackOrder.ts';
 import type { Block, OpenedDocument, Sentence } from '../src/types/document.ts';
 
 /** No place is written sooner after the one before. */
 const SAVE_INTERVAL_MS = 500;
+/** "Preparing audio…" is not shown for less. */
+const PREPARING_SHOWN_AFTER_MS = 250;
 const FULL = refused('StorageFull', 4004, "There isn't enough free space.", 507);
 /** Fine enough for the shortest timer of the page. */
 const CLOCK_STEP_MS = 100;
 const MINUTE_MS = 60_000;
+const SENTENCE_SECONDS = 10;
 const OPENED_AT = Date.parse('2026-12-23T18:00:00Z');
 /** For the book's `listenedAt`. */
 const minutesBefore = (minutes: number): string => new Date(OPENED_AT - minutes * MINUTE_MS).toISOString();
 
+/** There Play after a pause, and another speed, put what is left of the clip in as a new one: `playbackWebKitGtk.test.ts`. */
+const PUTS_THE_REST_IN = isWebKitGtk(navigator.userAgent);
+/** So long after the last change of the speed the voice follows there. */
+const SPEED_SETTLES_MS = 150;
+const GAP = String(clipGapMs(navigator.userAgent));
+sendClipsWithSound();
+
 const app = await openApp();
 after(() => app.close());
-const { readAloudSetting, speedSetting, stepBackSetting } = await app.load<typeof import('../src/hooks/settings.ts')>('/src/hooks/settings.ts');
+const { pausesSetting, readAloudSetting, speedSetting, stepBackSetting, volumeSetting } = await app.load<typeof import('../src/hooks/settings.ts')>('/src/hooks/settings.ts');
 const { usePlayback } = await app.load<typeof import('../src/hooks/usePlayback.ts')>('/src/hooks/usePlayback.ts');
 
 const sentence = (id: number): Sentence => ({ id, text: `Sentence number ${id}.`, pageIndex: id < 9 ? 1 : 2 });
@@ -53,7 +69,7 @@ const bookAt = (lastSentenceId: number | null, listenedAt: string | null = null)
   listenedAt,
 });
 
-interface AudioRequest { sentenceId: number; voice: string; rate: string; code: string; footnotes: string; }
+interface AudioRequest { sentenceId: number; voice: string; rate: string; code: string; footnotes: string; pauses: string; gap: string; }
 
 /** The server's side: which audio was asked for, in order, and which places were saved. */
 const server = {
@@ -65,13 +81,18 @@ const server = {
   refusal: null as ReturnType<typeof refused> | null,
   savingTakes: null as (() => Promise<void>) | null,
   failing: new Map<number, ReturnType<typeof refused>>(),
+  /** Of these only so many requests fail; of others all. */
+  failuresLeft: new Map<number, number>(),
   slow: new Map<number, Promise<void>>(),
+  /** What the answers say about the pause at the end of their clips; null: nothing, as before core 0.6. */
+  pauseHeader: null as string | null,
 };
 
 beforeEach(() => {
   speedSetting.set(100);
   readAloudSetting.set({ skippedBlocks: false, footnotes: false });
   stepBackSetting.set('on');
+  volumeSetting.set(100);
   storage.clear();
   server.audio = [];
   server.stops = 0;
@@ -79,16 +100,21 @@ beforeEach(() => {
   server.refusal = null;
   server.savingTakes = null;
   server.failing.clear();
+  server.failuresLeft.clear();
   server.slow.clear();
-  if (FakeAudio.current) Object.assign(FakeAudio.current, { opensByHand: false, touchedWhileOpening: 0, loads: 0, duration: 10, currentTime: 0, readyState: 4, volume: 1, soundsAtOnce: true, waits: [] });
+  server.pauseHeader = null;
+  pausesSetting.set('natural');
+  if (FakeAudio.current) Object.assign(FakeAudio.current, { opensByHand: false, touchedWhileOpening: 0, loads: 0, duration: SENTENCE_SECONDS, currentTime: 0, readyState: 4, volume: 1, soundsAtOnce: true, stands: false, waits: [] });
   serve(async ({ method, url, init }) => {
     const audio = /\/documents\/lamp-book\/sentences\/(\d+)\/audio$/.exec(url.pathname);
     if (audio) {
       const sentenceId = Number(audio[1]);
       const query = url.searchParams;
-      server.audio.push({ sentenceId, voice: query.get('voice') ?? '', rate: query.get('rate') ?? '', code: query.get('readSkipped') ?? '', footnotes: query.get('readFootnotes') ?? '' });
+      server.audio.push({ sentenceId, voice: query.get('voice') ?? '', rate: query.get('rate') ?? '', code: query.get('readSkipped') ?? '', footnotes: query.get('readFootnotes') ?? '', pauses: query.get('pauses') ?? '', gap: query.get('gap') ?? '' });
       await server.slow.get(sentenceId);
-      return server.failing.get(sentenceId) ?? { status: 200, body: `wav ${sentenceId}` };
+      const left = server.failuresLeft.get(sentenceId) ?? Infinity;
+      server.failuresLeft.set(sentenceId, left - 1);
+      return (left > 0 ? server.failing.get(sentenceId) : undefined) ?? { status: 200, body: clipNamed(`wav ${sentenceId}`), headers: server.pauseHeader === null ? {} : { 'x-pause-ms': server.pauseHeader } };
     }
     if (`${method} ${url.pathname}` === 'DELETE /api/documents/lamp-book/read-ahead') {
       server.stops += 1;
@@ -104,24 +130,44 @@ beforeEach(() => {
 
 const askedFor = (): number[] => server.audio.map((request) => request.sentenceId);
 
-interface ReaderOptions { at?: number | null; listenedAt?: string | null; voiceId?: string | null; canPlay?: boolean; }
+interface ReaderOptions { sleepClock?: SleepClock; at?: number | null; listenedAt?: string | null; voiceId?: string | null; canPlay?: boolean; }
+
+const NO_TROUBLE = { onEngineUnavailable: () => {}, onVoiceUnknown: () => Promise.resolve(), onBookOutdated: () => Promise.resolve(), onSentenceLeftOut: () => {} };
 
 /** A reader with the book open. The clock stands still until `wait`. A second one in a test starts again at `OPENED_AT`. */
-const openReader = async (t: TestContext, { at = null, listenedAt = null, voiceId = 'heart', canPlay = true }: ReaderOptions = {}) => {
+const openReader = async (t: TestContext, { sleepClock = createSleepClock(), at = null, listenedAt = null, voiceId = 'heart', canPlay = true }: ReaderOptions = {}) => {
   t.mock.timers.reset();
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: OPENED_AT });
   let clock = 0;
   t.mock.method(performance, 'now', () => clock);
   let engineFailures = 0;
   const onEngineUnavailable = () => { engineFailures += 1; };
-  let props = { document: bookAt(at, listenedAt), voiceId, canPlay, onEngineUnavailable };
-  const hook = await renderHook(usePlayback, props);
+  let leftOut = 0;
+  let props = {
+    sleepClock,
+    document: bookAt(at, listenedAt),
+    voiceId,
+    canPlay,
+    ...NO_TROUBLE,
+    onEngineUnavailable,
+    onSentenceLeftOut: () => { leftOut += 1; },
+  };
+  const drawn: string[] = [];
+  const hook = await renderHook((given: typeof props) => {
+    const playback = usePlayback(given);
+    drawn.push(playback.status);
+    return playback;
+  }, props);
   t.after(() => hook.unmount());
   const act = (action: (playback: typeof hook.now) => void) => hook.after(() => action(hook.now));
   const audio = FakeAudio.current;
   return {
     get now() { return hook.now; },
+    /** The status of every render. */
+    drawn,
     get engineFailures() { return engineFailures; },
+    /** How many sentences the listener was told about. */
+    get leftOut() { return leftOut; },
     audio,
     act,
     togglePlay: () => act((playback) => playback.togglePlay()),
@@ -152,8 +198,17 @@ const openReader = async (t: TestContext, { at = null, listenedAt = null, voiceI
   };
 };
 
+type Reader = Awaited<ReturnType<typeof openReader>>;
+
 /** The clip in the element, as the server sent it; null when it is empty. */
-const clipIn = (audio: FakeAudio): Promise<string> | null => audio.src === null ? null : resolveObjectURL(audio.src)?.text() ?? Promise.resolve('let go of');
+const clipIn = (audio: FakeAudio): Promise<string> | null => {
+  if (audio.src === null) return null;
+  const clip = resolveObjectURL(audio.src);
+  return clip === undefined ? Promise.resolve('let go of') : nameOf(clip as Blob);
+};
+
+/** Where in its sentence the voice is, in seconds. The element may hold only the rest of it. */
+const heardUpTo = (audio: FakeAudio): number => Number((SENTENCE_SECONDS - (audio.clipSeconds - audio.currentTime)).toFixed(3));
 
 const pressMediaKeyIn = (reader: Awaited<ReturnType<typeof openReader>>, key: 'pause') => reader.act(() => pressMediaKey(key));
 
@@ -205,12 +260,33 @@ test('playback goes on by itself, says "preparing" while the next sentence is no
   const reader = await openReader(t, { at: 10 });
   await reader.togglePlay();
   await reader.sentenceEnds();
+  await reader.wait(PREPARING_SHOWN_AFTER_MS);
   assert.deepEqual([place(reader), reader.audio.paused], [{ at: LAST, status: 'preparing' }, true]);
   await reader.act(answer);
   assert.deepEqual(place(reader), { at: LAST, status: 'playing' });
   assert.equal(reader.audio.paused, false);
   await reader.sentenceEnds();
   assert.deepEqual(place(reader), { at: LAST, status: 'ended' });
+});
+
+test('the moment between two clips is not drawn, so a button that is being pressed stays as it is; a longer wait is', async (t) => {
+  let answer = () => {};
+  server.slow.set(4, new Promise((resolve) => { answer = resolve; }));
+  const reader = await openReader(t, { at: 2 });
+  await reader.togglePlay();
+  const { length } = reader.drawn;
+  await reader.sentenceEnds();
+  assert.deepEqual(place(reader), { at: 3, status: 'playing' });
+  await reader.wait(PREPARING_SHOWN_AFTER_MS);
+  assert.deepEqual(new Set(reader.drawn.slice(length)), new Set(['playing']));
+
+  await reader.sentenceEnds();
+  await reader.wait(PREPARING_SHOWN_AFTER_MS - 1);
+  assert.deepEqual(place(reader), { at: 4, status: 'playing' });
+  await reader.wait(1);
+  assert.deepEqual(place(reader), { at: 4, status: 'preparing' });
+  await reader.act(answer);
+  assert.deepEqual([place(reader), reader.audio.paused], [{ at: 4, status: 'playing' }, false]);
 });
 
 test('play after the end starts the book over', async (t) => {
@@ -281,12 +357,45 @@ test('the speed changes what plays now, what loads next, the requests and the ti
   const before = reader.now.secondsLeft;
   await reader.act((playback) => playback.setSpeedPercent(200));
   assert.deepEqual(place(reader), { at: 1, status: 'playing' });
-  assert.equal(reader.audio.playbackRate, 2);
-  assert.equal(reader.audio.loads, 1);
   assert.equal(reader.now.secondsLeft, before / 2);
+  await reader.wait(SPEED_SETTLES_MS);
+  assert.deepEqual([reader.audio.playbackRate, reader.audio.loads], [2, PUTS_THE_REST_IN ? 2 : 1]);
   await reader.sentenceEnds();
   assert.equal(reader.audio.playbackRate, 2);
   assert.equal(server.audio.at(-1)?.rate, '2');
+});
+
+/** What can come in the moment before the voice follows, and which sentence is heard then. */
+const BEFORE_THE_VOICE_FOLLOWS: Record<string, { does: (reader: Reader) => Promise<void>; plays: number }> = {
+  'the sentence ends': { does: (reader) => reader.sentenceEnds(), plays: 2 },
+  'another sentence is pressed': { does: (reader) => reader.pressSentence(7), plays: 7 },
+  'a pause, and Play at once': { does: async (reader) => { await reader.togglePlay(); await reader.togglePlay(); }, plays: 1 },
+  'a pause, and Play after a while': { does: async (reader) => { await reader.togglePlay(); await reader.wait(5000); await reader.togglePlay(); }, plays: 1 },
+  'a note, and on': { does: async (reader) => { await reader.act((playback) => playback.wait()); await reader.wait(5000); await reader.act((playback) => playback.goOn()); }, plays: 1 },
+};
+for (const [name, { does, plays }] of Object.entries(BEFORE_THE_VOICE_FOLLOWS)) {
+  test(`a change of the speed is never lost: ${name}`, async (t) => {
+    const reader = await openReader(t, { at: 1 });
+    await reader.togglePlay();
+    await reader.act(() => { reader.audio.currentTime = 4; });
+    await reader.act((playback) => playback.setSpeedPercent(150));
+    await does(reader);
+    const { loads } = reader.audio;
+    assert.deepEqual([place(reader), await clipIn(reader.audio), reader.audio.playbackRate, reader.audio.paused], [{ at: plays, status: 'playing' }, `wav ${plays}`, 1.5, false]);
+    await reader.wait(1000);
+    assert.deepEqual([reader.audio.playbackRate, reader.audio.loads, heardUpTo(reader.audio)], [1.5, loads, plays === 1 ? 4 : 0], 'and heard once');
+  });
+}
+
+test('a change of the speed is never lost: another book takes over', async (t) => {
+  const reader = await openReader(t, { at: 1 });
+  await reader.togglePlay();
+  await reader.act((playback) => playback.setSpeedPercent(150));
+  await reader.leave();
+  const next = await openReader(t, { at: 3 });
+  await next.togglePlay();
+  await next.wait(1000);
+  assert.deepEqual([next.audio.playbackRate, await clipIn(next.audio), next.audio.paused, next.audio.loads], [1.5, 'wav 3', false, 2]);
 });
 
 test('the speed is kept for the next book, in steps of 0.05', async (t) => {
@@ -294,7 +403,7 @@ test('the speed is kept for the next book, in steps of 0.05', async (t) => {
   await reader.act((playback) => playback.setSpeedPercent(115));
   assert.deepEqual([reader.audio.playbackRate, storage.getItem('lectrice.speed')], [1.15, '115']);
   await reader.leave();
-  const nextBook = await renderHook(usePlayback, { document: bookAt(null), voiceId: 'heart', canPlay: true, onEngineUnavailable: () => {} });
+  const nextBook = await renderHook(usePlayback, { document: bookAt(null), voiceId: 'heart', canPlay: true, sleepClock: createSleepClock(), ...NO_TROUBLE });
   assert.deepEqual([nextBook.now.speedPercent, FakeAudio.current.playbackRate, server.audio.at(-1)?.rate], [115, 1.15, '1.15']);
   await nextBook.unmount();
 });
@@ -320,7 +429,7 @@ test('"code & tables" turns a cue into its code and back, and is kept for the ne
   assert.equal(reader.now.currentSentenceId, 4);
   await reader.act((playback) => playback.setReadAloud({ skippedBlocks: true, footnotes: true }));
   await reader.leave();
-  const nextBook = await renderHook(usePlayback, { document: bookAt(null), voiceId: 'heart', canPlay: true, onEngineUnavailable: () => {} });
+  const nextBook = await renderHook(usePlayback, { document: bookAt(null), voiceId: 'heart', canPlay: true, sleepClock: createSleepClock(), ...NO_TROUBLE });
   assert.deepEqual(nextBook.now.readAloud, { skippedBlocks: true, footnotes: true });
   await nextBook.unmount();
 });
@@ -447,23 +556,79 @@ test('pausing at the same sentence once more saves the new time', async (t) => {
   assert.deepEqual(server.saved, [[3, true]]);
 });
 
-test('a sentence whose audio fails stops playback; it can be tried again or skipped', async (t) => {
+const NOT_MADE = refused('SpeechSynthesisFailed', 2003, 'Speech generation failed.', 500);
+/** These sentences can't be made; only the first `times` tries of each fail. */
+const failing = (t: TestContext, sentenceIds: readonly number[], times = Infinity) => {
   t.mock.method(console, 'error', () => {});
   t.mock.method(console, 'warn', () => {});
-  server.failing.set(3, refused('SpeechSynthesisFailed', 2003, 'Speech generation failed.', 500));
+  for (const sentenceId of sentenceIds) {
+    server.failing.set(sentenceId, NOT_MADE);
+    server.failuresLeft.set(sentenceId, times);
+  }
+};
+
+test('a sentence that fails once is asked for again and read, and nobody is told', async (t) => {
+  // The prefetch is a try, too.
+  failing(t, [3], 2);
   const reader = await openReader(t, { at: 2 });
   await reader.togglePlay();
   await reader.sentenceEnds();
-  assert.deepEqual([place(reader), reader.now.audioError?.name], [{ at: 3, status: 'paused' }, 'SpeechSynthesisFailed']);
+  assert.deepEqual([place(reader), reader.now.failure, reader.leftOut, await clipIn(reader.audio)], [{ at: 3, status: 'playing' }, null, 0, 'wav 3']);
+});
 
-  await reader.act((playback) => playback.skipFailedSentence());
-  assert.deepEqual([place(reader), reader.now.audioError], [{ at: 4, status: 'playing' }, null]);
+test('one that fails again is left out: the reading goes on with the next and says so', async (t) => {
+  failing(t, [3]);
+  const reader = await openReader(t, { at: 2 });
+  await reader.togglePlay();
+  await reader.sentenceEnds();
+  assert.deepEqual([place(reader), reader.now.failure, reader.leftOut, await clipIn(reader.audio), reader.audio.paused], [{ at: 4, status: 'playing' }, null, 1, 'wav 4', false]);
+  assert.equal(askedFor().filter((id) => id === 3).length, 3, 'ahead, when its turn came, and once more');
+});
 
-  await reader.previous();
-  assert.equal(reader.now.audioError?.name, 'SpeechSynthesisFailed');
+test('the third in a row stops the voice there; Play begins to count anew', async (t) => {
+  failing(t, [2, 3, 4]);
+  const reader = await openReader(t, { at: 1 });
+  await reader.togglePlay();
+  await reader.sentenceEnds();
+  assert.deepEqual([place(reader), reader.now.failure, reader.leftOut], [{ at: 4, status: 'paused' }, { reason: 'voiceStopped', detail: 'Speech generation failed.' }, 2]);
+  await reader.togglePlay();
+  assert.deepEqual([place(reader), reader.now.failure, reader.leftOut], [{ at: 7, status: 'playing' }, null, 3]);
+});
+
+test('a sentence that is heard in between ends the row, one that only begins does not', async (t) => {
+  failing(t, [2, 3, 7, 9]);
+  const reader = await openReader(t, { at: 1 });
+  await reader.togglePlay();
+  await reader.sentenceEnds();
+  await reader.sentenceEnds();
+  assert.deepEqual([place(reader), reader.leftOut], [{ at: 10, status: 'playing' }, 4]);
+
+  // Each clip opens and breaks off in the middle.
+  const breaks = () => reader.act(() => {
+    reader.audio.readyState = 0;
+    reader.audio.dispatchEvent(new Event('error'));
+  });
   server.failing.clear();
-  await reader.act((playback) => playback.retryAudio());
-  assert.deepEqual([place(reader), reader.now.audioError], [{ at: 3, status: 'playing' }, null]);
+  await reader.pressSentence(0);
+  for (let failure = 0; failure < 6; failure += 1) await breaks();
+  assert.deepEqual([place(reader), reader.now.failure?.reason], [{ at: 2, status: 'paused' }, 'voiceStopped']);
+});
+
+test('the last sentence of the book is left out: the book is finished', async (t) => {
+  failing(t, [LAST]);
+  const reader = await openReader(t, { at: 10 });
+  await reader.togglePlay();
+  await reader.sentenceEnds();
+  assert.deepEqual([place(reader), reader.leftOut], [{ at: LAST, status: 'ended' }, 1]);
+});
+
+test('the last sentence of a chapter is left out: "end of chapter" pauses there all the same', async (t) => {
+  failing(t, [7]);
+  const reader = await openReader(t, { at: 4 });
+  await reader.togglePlay();
+  await reader.sleepAfter('chapter');
+  await reader.sentenceEnds();
+  assert.deepEqual([place(reader), ...sleeping(reader)], [{ at: 9, status: 'paused' }, 'off', null]);
 });
 
 for (const [name, press] of [
@@ -478,24 +643,15 @@ for (const [name, press] of [
     await reader.togglePlay();
   }],
 ] satisfies [string, (reader: Awaited<ReturnType<typeof openReader>>) => Promise<void>][]) {
-  test(`after a failed sentence, ${name} asks for its audio again and plays it`, async (t) => {
-    t.mock.method(console, 'error', () => {});
-    server.failing.set(3, refused('SpeechSynthesisFailed', 2003, 'Speech generation failed.', 500));
+  test(`a sentence that fails while the book is paused is nobody's business; ${name} asks for it again`, async (t) => {
+    failing(t, [3]);
     const reader = await openReader(t, { at: 3 });
-    assert.equal(reader.now.audioError?.name, 'SpeechSynthesisFailed');
+    assert.deepEqual([place(reader), reader.now.failure, reader.leftOut], [{ at: 3, status: 'paused' }, null, 0]);
     server.failing.clear();
     await press(reader);
-    assert.deepEqual([place(reader), reader.now.audioError, reader.audio.paused], [{ at: 3, status: 'playing' }, null, false]);
+    assert.deepEqual([place(reader), reader.now.failure, reader.audio.paused], [{ at: 3, status: 'playing' }, null, false]);
   });
 }
-
-test('Play on a sentence that fails again says so again', async (t) => {
-  t.mock.method(console, 'error', () => {});
-  server.failing.set(3, refused('SpeechSynthesisFailed', 2003, 'Speech generation failed.', 500));
-  const reader = await openReader(t, { at: 3 });
-  await reader.togglePlay();
-  assert.deepEqual([place(reader), reader.now.audioError?.name], [{ at: 3, status: 'paused' }, 'SpeechSynthesisFailed']);
-});
 
 test('Play while the audio is still being made waits for that one request', async (t) => {
   let answer = () => {};
@@ -507,43 +663,56 @@ test('Play while the audio is still being made waits for that one request', asyn
   assert.deepEqual([reader.now.status, reader.audio.loads, askedFor().filter((id) => id === 3).length], ['playing', 1, 1]);
 });
 
-test('a sound output that stops working is named, and Play tries it again', async (t) => {
+test('a sound output that stops working is named, leaves nothing out, and Play tries it again', async (t) => {
+  t.mock.method(console, 'error', () => {});
   const reader = await openReader(t, { at: 3 });
   await reader.togglePlay();
   await reader.act(() => { reader.audio.dispatchEvent(new Event('error')); });
-  assert.deepEqual([place(reader), reader.now.audioError?.name], [{ at: 3, status: 'paused' }, 'SoundOutputFailed']);
+  assert.deepEqual([place(reader), reader.now.failure?.reason, reader.leftOut], [{ at: 3, status: 'paused' }, 'noSound', 0]);
   for (const press of [() => reader.togglePlay(), async () => { await reader.pressSentence(3); await reader.togglePlay(); }]) {
     const { loads } = reader.audio;
     await press();
-    assert.deepEqual([place(reader), reader.now.audioError, reader.audio.loads], [{ at: 3, status: 'playing' }, null, loads + 1], 'the element that failed plays nothing more');
+    assert.deepEqual([place(reader), reader.now.failure, reader.audio.loads], [{ at: 3, status: 'playing' }, null, loads + 1], 'the element that failed plays nothing more');
     await reader.act(() => { reader.audio.dispatchEvent(new Event('error')); });
   }
 });
 
-test('audio the browser cannot play is an error, and moving on clears it', async (t) => {
-  const reader = await openReader(t);
+test('a sound that the browser cannot play is tried once more; its event and its refused play() are one failure', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const reader = await openReader(t, { at: 1 });
+  const { audio } = reader;
+  const { play } = audio;
+  t.after(() => { audio.play = play; });
   await reader.togglePlay();
-  reader.audio.readyState = 0;
-  await reader.act(() => { reader.audio.dispatchEvent(new Event('error')); });
-  assert.deepEqual([reader.now.status, reader.now.audioError?.name], ['paused', 'AudioPlaybackFailed']);
-  await reader.next();
-  assert.equal(reader.now.audioError, null);
+  let refuse = (_cause: unknown) => {};
+  audio.play = () => new Promise((_, reject) => { refuse = reject; });
+  const breaks = () => reader.act(() => {
+    audio.readyState = 0;
+    audio.dispatchEvent(new Event('error'));
+    refuse(new DOMException('No source', 'NotSupportedError'));
+  });
+  await reader.sentenceEnds();
+  await breaks();
+  assert.deepEqual([place(reader).at, reader.leftOut], [2, 0]);
+  await breaks();
+  assert.deepEqual([place(reader).at, reader.leftOut, reader.now.failure], [3, 1, null]);
 });
 
-test('an engine that fails is told to the engine, not shown as an audio error', async (t) => {
+test('a voice that is gone is told to the engine and stops at once', async (t) => {
   t.mock.method(console, 'warn', () => {});
+  t.mock.method(console, 'error', () => {});
   server.failing.set(1, refused('SpeechEngineUnavailable', 2002, "The speech engine isn't available.", 503));
   const reader = await openReader(t);
   await reader.togglePlay();
   await reader.sentenceEnds();
-  assert.deepEqual([reader.engineFailures, reader.now.audioError, reader.now.status], [1, null, 'paused']);
+  assert.deepEqual([reader.engineFailures, reader.now.failure?.reason, place(reader), reader.leftOut], [1, 'noVoice', { at: 1, status: 'paused' }, 0]);
   await reader.change({ canPlay: false });
   assert.equal(reader.now.status, 'paused');
 });
 
 test("the system's media keys play, pause and step", async (t) => {
   const reader = await openReader(t);
-  assert.equal(mediaSession.metadata?.title, 'The Lamp and the Boat');
+  assert.deepEqual({ ...mediaSession.metadata }, { title: 'The Lamp and the Boat', artist: '1. The Lamp', album: 'Lectrice' });
   await reader.act(() => pressMediaKey('play'));
   assert.deepEqual([reader.now.status, mediaSession.playbackState], ['playing', 'playing']);
   await reader.act(() => pressMediaKey('nexttrack'));
@@ -554,6 +723,114 @@ test("the system's media keys play, pause and step", async (t) => {
 });
 
 const sleeping = (reader: Awaited<ReturnType<typeof openReader>>) => [reader.now.sleep.choice, reader.now.sleep.minutesLeft];
+
+test('every request says which pauses are set and how long this player needs between two clips', async (t) => {
+  await openReader(t, { at: 1 });
+  assert.deepEqual(server.audio.map(({ pauses, gap }) => [pauses, gap]), [['natural', GAP], ['natural', GAP], ['natural', GAP]]);
+});
+
+test('other pauses in the middle of a sentence: it is read to its end, and the clips that wait are asked for again', async (t) => {
+  const reader = await openReader(t, { at: 1 });
+  await reader.togglePlay();
+  reader.audio.currentTime = 4;
+  server.audio = [];
+  await reader.act(() => pausesSetting.set('long'));
+  assert.deepEqual([place(reader), reader.audio.loads, reader.audio.paused, heardUpTo(reader.audio)], [{ at: 1, status: 'playing' }, 1, false, 4]);
+  assert.deepEqual(server.audio.map(({ sentenceId, pauses }) => [sentenceId, pauses]), [[2, 'long'], [3, 'long']]);
+  await reader.sentenceEnds();
+  assert.deepEqual([place(reader), server.audio.at(-1)], [{ at: 2, status: 'playing' }, { sentenceId: 4, voice: 'heart', rate: '1', code: 'false', footnotes: 'false', pauses: 'long', gap: GAP }]);
+});
+
+test('other pauses while nothing was heard yet: the clip at hand is asked for again, too', async (t) => {
+  const reader = await openReader(t, { at: 1 });
+  server.audio = [];
+  await reader.act(() => pausesSetting.set('short'));
+  assert.deepEqual(server.audio.map(({ sentenceId, pauses }) => [sentenceId, pauses]), [[1, 'short'], [2, 'short'], [3, 'short']]);
+  await reader.togglePlay();
+  await reader.act(() => {});
+  assert.deepEqual([place(reader), reader.audio.loads, askedFor()], [{ at: 1, status: 'playing' }, 1, [1, 2, 3]]);
+});
+
+test('a switch of what is read aloud asks again for the clips that wait, since another sentence may follow them', async (t) => {
+  const reader = await openReader(t, { at: 1 });
+  await reader.togglePlay();
+  server.audio = [];
+  await reader.act((playback) => playback.setReadAloud({ skippedBlocks: false, footnotes: true }));
+  assert.deepEqual([server.audio.map(({ sentenceId, footnotes }) => [sentenceId, footnotes]), reader.audio.loads], [[[2, 'true'], [3, 'true']], 1]);
+});
+
+test('the time left follows the pauses at once, and Play after a change of them is no return to the book', async (t) => {
+  const reader = await openReader(t, { at: 1 });
+  const left: number[] = [];
+  for (const pauses of ['short', 'natural', 'long'] as const) {
+    await reader.act(() => pausesSetting.set(pauses));
+    left.push(reader.now.secondsLeft);
+    assert.equal(left.at(-1), secondsLeft(reader.now.order, 1, { pauses, rate: 1 }));
+  }
+  assert.ok(left[0] < left[1] && left[1] < left[2], left.join(' < '));
+  await reader.togglePlay();
+  await reader.togglePlay();
+  await reader.wait(10 * MINUTE_MS);
+  await reader.act(() => pausesSetting.set('short'));
+  await reader.togglePlay();
+  assert.equal(reader.now.currentSentenceId, 1);
+});
+
+for (const speedPercent of [100, 200]) {
+  test(`the fade ends with the last word and not in the pause after it, at ${speedPercent} %`, async (t) => {
+    speedSetting.set(speedPercent);
+    server.pauseHeader = '1000';
+    const reader = await openReader(t, { at: 1 });
+    await reader.togglePlay();
+    await reader.sleepAfter(15);
+    await reader.wait(15 * MINUTE_MS);
+    const volumeAt = async (currentTime: number) => {
+      reader.audio.currentTime = currentTime;
+      await reader.wait(CLOCK_STEP_MS);
+      return reader.audio.volume;
+    };
+    // Ten seconds, of which the last one is the pause. The three seconds of the fade are three of the clock.
+    const span = 3 * (speedPercent / 100);
+    assert.equal(await volumeAt(9 - span), 1);
+    assert.equal(await volumeAt(9 - span / 2), 0.5);
+    assert.equal(await volumeAt(9), 0);
+    assert.equal(await volumeAt(9.6), 0);
+    await reader.sentenceEnds();
+    assert.deepEqual([place(reader), reader.audio.volume], [{ at: 2, status: 'paused' }, 1]);
+  });
+}
+
+test('a time that is up in the pause after a sentence makes it the last one', async (t) => {
+  server.pauseHeader = '1000';
+  const reader = await openReader(t, { at: 1 });
+  await reader.togglePlay();
+  await reader.sleepAfter(15);
+  // Two and a half seconds of the clip are left, and one and a half of its words.
+  reader.audio.currentTime = 7.5;
+  await reader.wait(15 * MINUTE_MS - 3000);
+  assert.equal(reader.now.sleep.minutesLeft, 1);
+  reader.audio.currentTime = 8.25;
+  await reader.wait(CLOCK_STEP_MS);
+  assert.equal(reader.audio.volume, 1, 'the time is not up before the clip ends');
+  reader.audio.currentTime = 7.5;
+  await reader.wait(1000);
+  reader.audio.currentTime = 8.25;
+  await reader.wait(CLOCK_STEP_MS);
+  assert.equal(reader.audio.volume, 0.5);
+});
+
+for (const header of [null, '', 'soon', '-300', 'Infinity']) {
+  test(`an answer that says nothing useful about its pause (${header}) has none`, async (t) => {
+    server.pauseHeader = header;
+    const reader = await openReader(t, { at: 1 });
+    await reader.togglePlay();
+    await reader.sleepAfter(15);
+    await reader.wait(15 * MINUTE_MS);
+    reader.audio.currentTime = 8.5;
+    await reader.wait(CLOCK_STEP_MS);
+    assert.equal(reader.audio.volume, 0.5);
+  });
+}
 
 test('the sleep timer lets the sentence end, pauses at the next one and is off again', async (t) => {
   const reader = await openReader(t, { at: 1 });
@@ -630,6 +907,94 @@ test('a sentence in which the time will be up fades over its last three seconds,
   assert.deepEqual([place(reader), reader.audio.volume, reader.now.sleep.choice], [{ at: 2, status: 'paused' }, 1, 'off']);
 });
 
+test('the volume that is set is heard at once, in every clip, and in the next book', async (t) => {
+  const reader = await openReader(t, { at: 1 });
+  await reader.act(() => volumeSetting.set(40));
+  await reader.togglePlay();
+  assert.equal(reader.audio.volume, 0.4);
+  await reader.sentenceEnds();
+  await reader.act(() => volumeSetting.set(5));
+  assert.deepEqual([reader.audio.volume, reader.audio.loads, reader.now.status], [0.05, 2, 'playing']);
+  await reader.leave();
+  const next = await openReader(t, { at: 3 });
+  await next.togglePlay();
+  assert.deepEqual([next.audio.volume, storage.getItem('lectrice.volume')], [0.05, '5']);
+});
+
+test('a fade begins and ends at the volume that is set, also when that is changed in the middle of it', async (t) => {
+  volumeSetting.set(60);
+  const reader = await openReader(t, { at: 1 });
+  await reader.togglePlay();
+  await reader.sleepAfter(15);
+  await reader.wait(15 * MINUTE_MS);
+  assert.equal(reader.audio.volume, 0.6);
+  reader.audio.currentTime = 8.5;
+  await reader.wait(CLOCK_STEP_MS);
+  assert.equal(reader.audio.volume, 0.3);
+  await reader.act(() => volumeSetting.set(20));
+  assert.equal(reader.audio.volume, 0.1, 'the fade goes on from there');
+  await reader.sentenceEnds();
+  assert.deepEqual([reader.now.status, reader.audio.volume], ['paused', 0.2]);
+  await reader.togglePlay();
+  assert.deepEqual([reader.now.status, reader.audio.volume], ['playing', 0.2]);
+});
+
+test('a fade that is broken off leaves the volume that is set: a jump, a pause, a longer time, a book that is left', async (t) => {
+  volumeSetting.set(60);
+  const inFade = async () => {
+    const reader = await openReader(t, { at: 1 });
+    await reader.togglePlay();
+    await reader.sleepAfter(15);
+    await reader.wait(15 * MINUTE_MS);
+    reader.audio.currentTime = 8.5;
+    await reader.wait(CLOCK_STEP_MS);
+    assert.equal(reader.audio.volume, 0.3);
+    return reader;
+  };
+  type InFade = Awaited<ReturnType<typeof inFade>>;
+  const ways: Record<string, (reader: InFade) => Promise<void>> = {
+    'a jump': (reader) => reader.pressSentence(10),
+    'a pause': (reader) => reader.togglePlay(),
+    'a longer time': (reader) => reader.sleepAfter(30),
+    'the book is left': (reader) => reader.leave(),
+    'a voice sample or a note': (reader) => reader.act((playback) => playback.wait()),
+  };
+  for (const [name, way] of Object.entries(ways)) {
+    const reader = await inFade();
+    await way(reader);
+    assert.equal(reader.audio.volume, 0.6, name);
+    await reader.leave();
+  }
+});
+
+test('another speed in the middle of the fade: it goes on, and is not loud in between', async (t) => {
+  const reader = await openReader(t, { at: 1 });
+  const { audio } = reader;
+  await reader.togglePlay();
+  await reader.sleepAfter(15);
+  // The time is up in this sentence, but not yet.
+  await reader.wait(15 * MINUTE_MS - 1000);
+  audio.currentTime = 8.5;
+  await reader.wait(CLOCK_STEP_MS);
+  assert.equal(audio.volume, 0.5);
+  audio.opensByHand = true;
+  const volumes: number[] = [];
+  const listens = () => volumes.push(audio.volume);
+  await reader.act((playback) => playback.setSpeedPercent(110));
+  listens();
+  await reader.wait(2 * CLOCK_STEP_MS);
+  // Told by the browser when the new clip takes the speed over.
+  await reader.act(() => { audio.dispatchEvent(new Event('ratechange')); });
+  listens();
+  await reader.wait(CLOCK_STEP_MS);
+  listens();
+  await reader.act(() => audio.open());
+  listens();
+  await reader.wait(CLOCK_STEP_MS);
+  listens();
+  assert.ok(volumes.every((volume) => volume <= 0.5), String(volumes));
+});
+
 test('a short sentence at a high speed fades, too', async (t) => {
   speedSetting.set(200);
   const reader = await openReader(t, { at: 1 });
@@ -690,6 +1055,49 @@ test('the same minutes picked again in the last sentence let it play on at once'
   assert.deepEqual([place(reader), sleeping(reader)], [{ at: 2, status: 'playing' }, [15, 15]]);
 });
 
+test('the shortest and the longest time: one minute and three hours', async (t) => {
+  const reader = await openReader(t, { at: 1 });
+  await reader.togglePlay();
+  await reader.sleepAfter(1);
+  await reader.wait(MINUTE_MS - 11_000);
+  await reader.sentenceEnds();
+  assert.deepEqual([place(reader), sleeping(reader)], [{ at: 2, status: 'playing' }, [1, 1]]);
+  await reader.wait(11_000);
+  await reader.sentenceEnds();
+  assert.deepEqual([place(reader), sleeping(reader)], [{ at: 3, status: 'paused' }, ['off', null]]);
+  await reader.togglePlay();
+  await reader.sleepAfter(180);
+  reader.waitHidden(180 * MINUTE_MS - 11_000);
+  await reader.sentenceEnds();
+  assert.deepEqual([place(reader), sleeping(reader)], [{ at: 4, status: 'playing' }, [180, 1]]);
+  reader.waitHidden(11_000);
+  await reader.sentenceEnds();
+  assert.deepEqual([place(reader), sleeping(reader)], [{ at: 7, status: 'paused' }, ['off', null]]);
+});
+
+test('−, + and "+15 min" go on from the minutes that are shown, and the last sentence plays on at once', async (t) => {
+  const reader = await openReader(t, { at: 1 });
+  const press = (button: SleepPress) => reader.act(({ sleep }) => sleep.choose(sleepAfterPress(sleep.minutesLeft, button)));
+  await reader.togglePlay();
+  await reader.sleepAfter(30);
+  await reader.wait(2.5 * MINUTE_MS);
+  assert.deepEqual(sleeping(reader), [30, 28]);
+  await press('add');
+  assert.deepEqual(sleeping(reader), [43, 43]);
+  await press('more');
+  await press('more');
+  assert.deepEqual(sleeping(reader), [50, 50]);
+  for (let presses = 0; presses < 9; presses += 1) await press('less');
+  assert.deepEqual(sleeping(reader), [5, 5]);
+  await reader.wait(5 * MINUTE_MS);
+  assert.deepEqual(sleeping(reader), [5, 0]);
+  await press('more');
+  await reader.sentenceEnds();
+  assert.deepEqual([place(reader), sleeping(reader)], [{ at: 2, status: 'playing' }, [5, 5]]);
+  await press('less');
+  assert.deepEqual(sleeping(reader), ['off', null]);
+});
+
 test('"end of chapter" pauses before the first sentence of the next one, and follows a jump', async (t) => {
   const reader = await openReader(t, { at: 3 });
   assert.equal(reader.now.sleep.chapter?.number, '1');
@@ -712,10 +1120,16 @@ test('"end of chapter" pauses before the first sentence of the next one, and fol
   assert.deepEqual([place(reader), sleeping(reader)], [{ at: LAST, status: 'ended' }, ['off', null]]);
 });
 
-test('a book that ends before the time turns the timer off; another book starts without one', async (t) => {
-  const reader = await openReader(t, { at: LAST });
+test('a book that ends before the time turns the timer off; one that is left before hands it on to the next', async (t) => {
+  const sleepClock = createSleepClock();
+  const before = await openReader(t, { at: 1, sleepClock });
+  await before.togglePlay();
+  await before.sleepAfter(60);
+  await before.wait(20 * MINUTE_MS);
+  await before.leave();
+  const reader = await openReader(t, { at: LAST, sleepClock });
+  assert.deepEqual(sleeping(reader), [60, 40]);
   await reader.togglePlay();
-  await reader.sleepAfter(60);
   await reader.sentenceEnds();
   assert.deepEqual([reader.now.status, ...sleeping(reader)], ['ended', 'off', null]);
 });
@@ -738,7 +1152,7 @@ test('Play after five minutes without listening starts a sentence earlier, after
   await reader.togglePlay();
   await reader.wait(5 * MINUTE_MS - 1);
   await reader.togglePlay();
-  assert.deepEqual([place(reader), reader.audio.loads], [{ at: 3, status: 'playing' }, 1]);
+  assert.deepEqual([place(reader), reader.audio.loads], [{ at: 3, status: 'playing' }, PUTS_THE_REST_IN ? 2 : 1]);
   await reader.togglePlay();
   await reader.wait(5 * MINUTE_MS);
   await reader.togglePlay();
@@ -890,7 +1304,7 @@ for (const { name, before, meanwhile, after: expected } of resume.cases.filter((
     const events: Record<Meanwhile, () => Promise<void>> = {
       play: async () => { if (reader.now.status === 'paused') await reader.togglePlay(); },
       pause: async () => pressMediaKeyIn(reader, 'pause'),
-      write: () => reader.act((playback) => playback.waitForNote()),
+      write: () => reader.act((playback) => playback.wait()),
       step: reader.next,
       jump: () => reader.pressSentence(10),
       speed: () => reader.act((playback) => playback.setSpeedPercent(150)),
@@ -899,9 +1313,9 @@ for (const { name, before, meanwhile, after: expected } of resume.cases.filter((
     assert.equal(reader.now.status, 'paused');
     reader.audio.currentTime = 4;
     for (const event of meanwhile) await events[event]();
-    await reader.act((playback) => playback.goOnAfterNote());
+    await reader.act((playback) => playback.goOn());
     assert.equal(reader.now.status === 'preparing' ? 'playing' : reader.now.status, expected);
-    if (expected === 'playing' && before === 'playing') assert.deepEqual([reader.now.currentSentenceId, reader.audio.currentTime], [2, 4], 'in the middle of the sentence');
+    if (expected === 'playing' && before === 'playing') assert.deepEqual([reader.now.currentSentenceId, heardUpTo(reader.audio)], [2, 4], 'in the middle of the sentence');
   });
 }
 
@@ -910,10 +1324,10 @@ test('the sleep timer stands still while a note is written, and the step back af
   await reader.sleepAfter(15);
   await reader.togglePlay();
   await reader.wait(MINUTE_MS);
-  await reader.act((playback) => playback.waitForNote());
+  await reader.act((playback) => playback.wait());
   await reader.wait(6 * MINUTE_MS);
   assert.equal(reader.now.sleep.minutesLeft, 14);
-  await reader.act((playback) => playback.goOnAfterNote());
+  await reader.act((playback) => playback.goOn());
   assert.deepEqual([reader.now.status, reader.now.sleep.minutesLeft], ['playing', 14]);
   assert.ok((reader.now.currentSentenceId ?? 3) < 3);
 });
@@ -930,8 +1344,6 @@ test('leaving a book ends its read-ahead; a voice change does not, and a book th
   assert.equal(server.stops, 1);
 });
 
-type Reader = Awaited<ReturnType<typeof openReader>>;
-
 /** All that can happen while the clip of sentence 3 is being opened in a book that plays, and the sentence that is heard then (null: none). */
 const WHILE_OPENING: Record<string, { does: (reader: Reader) => Promise<void>; plays: number | null }> = {
   'the book is left': { does: (reader) => reader.leave(), plays: null },
@@ -943,7 +1355,7 @@ const WHILE_OPENING: Record<string, { does: (reader: Reader) => Promise<void>; p
   'the speed is changed': { does: (reader) => reader.act((playback) => playback.setSpeedPercent(150)), plays: 3 },
   '"code & tables" is turned on': { does: (reader) => reader.act((playback) => playback.setReadAloud({ skippedBlocks: true, footnotes: false })), plays: 3 },
   'it is paused': { does: (reader) => reader.togglePlay(), plays: null },
-  'a note is written': { does: (reader) => reader.act((playback) => playback.waitForNote()), plays: null },
+  'a note is written': { does: (reader) => reader.act((playback) => playback.wait()), plays: null },
   'the engine fails': { does: (reader) => reader.change({ canPlay: false }), plays: null },
 };
 
@@ -1032,7 +1444,7 @@ const STANDS_PAUSED: Record<string, { does: (reader: Reader) => Promise<void>; p
     plays: 2,
     fromItsStart: true,
   },
-  'a note': { does: async (reader) => { await reader.togglePlay(); await hearsHalf(reader); await reader.act((playback) => playback.waitForNote()); }, plays: 1, fromItsStart: false },
+  'a note': { does: async (reader) => { await reader.togglePlay(); await hearsHalf(reader); await reader.act((playback) => playback.wait()); }, plays: 1, fromItsStart: false },
   'an engine that was away': {
     does: async (reader) => {
       await reader.togglePlay();
@@ -1047,7 +1459,6 @@ const STANDS_PAUSED: Record<string, { does: (reader: Reader) => Promise<void>; p
 };
 const PAUSE_MS = 5000;
 /** Until then Play is drawn only once the clip is open. */
-const START_SHOWN_AFTER_MS = 250;
 const HALF_SECONDS = 5;
 const hearsHalf = (reader: Reader) => reader.act(() => { reader.audio.currentTime = HALF_SECONDS; });
 
@@ -1062,8 +1473,8 @@ for (const [name, { does, plays, fromItsStart }] of Object.entries(STANDS_PAUSED
     await reader.wait(PAUSE_MS);
     await reader.togglePlay();
     assert.deepEqual([place(reader), audio.paused, await clipIn(audio)], [{ at: plays, status: 'playing' }, false, `wav ${plays}`]);
-    assert.deepEqual([audio.waits, audio.loads - loads], fromItsStart ? [[0], 1] : [[], 0]);
-    if (!fromItsStart) assert.equal(audio.currentTime, HALF_SECONDS, 'it goes on where it was');
+    assert.deepEqual([audio.waits, audio.loads - loads], fromItsStart || PUTS_THE_REST_IN ? [[0], 1] : [[], 0]);
+    assert.equal(heardUpTo(audio), fromItsStart ? 0 : HALF_SECONDS, 'it goes on where it was');
   });
 }
 
@@ -1078,7 +1489,7 @@ test('Play opens the clip before anything is drawn anew, unless that takes long'
   await reader.togglePlay();
   await reader.next();
   await reader.togglePlay();
-  await reader.wait(START_SHOWN_AFTER_MS - 1);
+  await reader.wait(PREPARING_SHOWN_AFTER_MS - 1);
   assert.equal(reader.now.status, 'paused');
   await reader.wait(1);
   assert.equal(reader.now.status, 'playing');
@@ -1087,23 +1498,172 @@ test('Play opens the clip before anything is drawn anew, unless that takes long'
   await reader.act(() => audio.open());
 });
 
-test('a clip that stands at its end is over, although the browser does not say so', async (t) => {
+/** Where GStreamer 1.20 leaves the position now and then, in seconds before the end, and how long it has to stand there until the clip counts as over. */
+const LOST_ENDS = [
+  { left: 0, standsMs: 200, what: 'at its end' },
+  { left: 0.065, standsMs: 200, what: 'in the quiet that every clip ends with' },
+  { left: 0.1, standsMs: 1000, what: 'a little earlier, where a word may still be heard' },
+  { left: 0.45, standsMs: 1000, what: 'in its last half second' },
+];
+/** So much later the player may notice it: the clock of these tests goes on in steps of 100 ms. */
+const LOOKS_MS = 200;
+
+for (const { left, standsMs, what } of LOST_ENDS) {
+  test(`a clip that stands ${what} is over, although the browser does not say so`, async (t) => {
+    const warned = t.mock.method(console, 'warn', () => {});
+    const reader = await openReader(t, { at: 1 });
+    const { audio } = reader;
+    await reader.togglePlay();
+    // The player looks rarely before the last half second.
+    audio.currentTime = audio.duration - 0.52;
+    await reader.wait(1100);
+    audio.currentTime = audio.duration - left;
+    audio.stands = true;
+    await reader.wait(standsMs - 10);
+    assert.deepEqual(place(reader), { at: 1, status: 'playing' }, 'the browser has a moment to say it');
+    await reader.wait(10 + LOOKS_MS);
+    assert.deepEqual([place(reader), audio.paused, await clipIn(audio), warned.mock.callCount()], [{ at: 2, status: 'playing' }, false, 'wav 2', 1]);
+  });
+}
+
+test('a clip is not over while its position moves, nor where it stands far from its end or has not begun', async (t) => {
+  const reader = await openReader(t, { at: 1 });
+  const { audio } = reader;
+  await reader.togglePlay();
+  for (let left = 0.5; left > 0.01; left -= 0.01) {
+    audio.currentTime = audio.duration - left;
+    await reader.wait(150);
+  }
+  assert.deepEqual(place(reader), { at: 1, status: 'playing' }, 'it is slow');
+  const { loads } = audio;
+  audio.stands = true;
+  audio.currentTime = audio.duration - 0.6;
+  await reader.wait(2900);
+  assert.deepEqual([place(reader), audio.loads], [{ at: 1, status: 'playing' }, loads], 'far from its end');
+  audio.duration = 0.3;
+  audio.currentTime = 0;
+  await reader.wait(2900);
+  assert.deepEqual([place(reader), audio.loads], [{ at: 1, status: 'playing' }, loads], 'a short one that is slow to begin');
+});
+
+/** In the middle of a sentence the player looks once a second. */
+const NOTICED_AFTER_MS = 3000 + 1000 + CLOCK_STEP_MS;
+/** Second by second, so that a clip that is put in meanwhile is opened. */
+const waitSeconds = async (reader: Reader, ms: number) => { for (let left = ms; left > 0; left -= 1000) await reader.wait(Math.min(1000, left)); };
+
+test('a clip whose sound stops by itself in the middle goes on anew from there, and nobody is told', async (t) => {
   const warned = t.mock.method(console, 'warn', () => {});
   const reader = await openReader(t, { at: 1 });
   const { audio } = reader;
   await reader.togglePlay();
-  audio.currentTime = audio.duration - 0.2;
-  await reader.wait(5000);
-  assert.deepEqual(place(reader), { at: 1, status: 'playing' }, 'it stands, but not at its end');
-  audio.currentTime = audio.duration;
-  await reader.wait(200);
-  assert.deepEqual(place(reader), { at: 1, status: 'playing' }, 'the browser has a moment to say it');
-  await reader.wait(400);
-  assert.deepEqual([place(reader), audio.paused, await clipIn(audio), warned.mock.callCount()], [{ at: 2, status: 'playing' }, false, 'wav 2', 1]);
+  audio.currentTime = 4;
+  audio.stands = true;
+  await reader.wait(2900);
+  assert.equal(audio.loads, 1, 'it may only be late');
+  await reader.wait(NOTICED_AFTER_MS - 2900);
+  audio.stands = false;
+  assert.deepEqual([place(reader), audio.paused, await clipIn(audio), audio.loads, warned.mock.callCount()], [{ at: 1, status: 'playing' }, false, 'wav 1', 2, 1]);
+  assert.equal(heardUpTo(audio), 4);
+  await waitSeconds(reader, 20_000);
+  assert.equal(audio.loads, 2, 'it sounds again');
+  await reader.sentenceEnds();
+  assert.deepEqual([place(reader), audio.loads], [{ at: 2, status: 'playing' }, 3]);
+});
+
+test('a clip that never begins to sound is started anew, too', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const reader = await openReader(t, { at: 1 });
+  const { audio } = reader;
+  audio.soundsAtOnce = false;
+  await reader.togglePlay();
+  await reader.wait(NOTICED_AFTER_MS);
+  assert.deepEqual([place(reader), audio.loads], [{ at: 1, status: 'playing' }, 2]);
+});
+
+test('a sound that stops again and again is said after three new starts; Play begins to count anew', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  t.mock.method(console, 'error', () => {});
+  const reader = await openReader(t, { at: 1 });
+  const { audio } = reader;
+  audio.stands = true;
+  await reader.togglePlay();
+  await waitSeconds(reader, 11_000);
+  assert.deepEqual([place(reader), audio.loads, reader.now.failure], [{ at: 1, status: 'playing' }, 4, null]);
+  await waitSeconds(reader, 2000);
+  assert.deepEqual([place(reader), audio.loads, reader.now.failure?.reason], [{ at: 1, status: 'paused' }, 4, 'noSound']);
+  await waitSeconds(reader, 60_000);
+  assert.equal(audio.loads, 4);
+  await reader.togglePlay();
+  await waitSeconds(reader, NOTICED_AFTER_MS);
+  assert.deepEqual([place(reader), audio.loads, reader.now.failure], [{ at: 1, status: 'playing' }, 6, null]);
+});
+
+/** All that looks like a sound that has stopped, for a minute. */
+const ONLY_LOOKS_STOPPED: Record<string, (reader: Reader) => Promise<void>> = {
+  'it is paused': async (reader) => { await reader.togglePlay(); await waitSeconds(reader, MINUTE_MS); },
+  'a note makes it wait': async (reader) => { await reader.act((playback) => playback.wait()); await waitSeconds(reader, MINUTE_MS); },
+  'the clip is being opened': async (reader) => { reader.audio.opensByHand = true; await reader.sentenceEnds(); await waitSeconds(reader, MINUTE_MS); },
+  'the next sentence is being made': async (reader) => { server.slow.set(4, new Promise(() => {})); await reader.pressSentence(4); await waitSeconds(reader, MINUTE_MS); },
+  'the computer slept': (reader) => Promise.resolve(reader.waitHidden(MINUTE_MS)),
+};
+for (const [name, does] of Object.entries(ONLY_LOOKS_STOPPED)) {
+  test(`nothing is started anew: ${name}`, async (t) => {
+    const warned = t.mock.method(console, 'warn', () => {});
+    const reader = await openReader(t, { at: 1 });
+    await reader.togglePlay();
+    await reader.act(() => { reader.audio.currentTime = 4; });
+    reader.audio.stands = true;
+    await reader.wait(1000);
+    await does(reader);
+    await reader.wait(1000);
+    assert.equal(warned.mock.callCount(), 0);
+    await reader.act(() => reader.audio.open());
+  });
+}
+
+test('a clip that stands at its end is not over while it is paused, and is after the next Play', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const reader = await openReader(t, { at: 1 });
+  const { audio } = reader;
+  await reader.togglePlay();
+  audio.currentTime = audio.duration - 0.065;
+  audio.stands = true;
+  await reader.togglePlay();
+  await reader.wait(20_000);
+  assert.deepEqual(place(reader), { at: 1, status: 'paused' });
+  await reader.togglePlay();
+  await reader.wait(200 + LOOKS_MS);
+  assert.deepEqual(place(reader), { at: 2, status: 'playing' });
+});
+
+test('a clip is over once, whoever says it first and however late the next one comes', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  let answer = () => {};
+  server.slow.set(2, new Promise((resolve) => { answer = resolve; }));
+  const reader = await openReader(t, { at: 1 });
+  const { audio } = reader;
   await reader.togglePlay();
   audio.currentTime = audio.duration;
-  await reader.wait(5000);
-  assert.deepEqual(place(reader), { at: 2, status: 'paused' }, 'nothing goes on while it is paused');
+  audio.stands = true;
+  await reader.wait(1000 + LOOKS_MS);
+  await reader.wait(PREPARING_SHOWN_AFTER_MS);
+  assert.deepEqual(place(reader), { at: 2, status: 'preparing' }, 'the player noticed it');
+  await reader.sentenceEnds();
+  assert.deepEqual(place(reader), { at: 2, status: 'preparing' }, 'the browser says it, too');
+  audio.opensByHand = true;
+  await reader.act(answer);
+  assert.equal(await clipIn(audio), 'wav 2');
+  await reader.sentenceEnds();
+  assert.equal(reader.now.currentSentenceId, 2, 'even while the next clip is being opened');
+  await reader.act(() => audio.open());
+  audio.opensByHand = false;
+  audio.currentTime = audio.duration;
+  await reader.sentenceEnds();
+  assert.equal(reader.now.currentSentenceId, 3);
+  const { position } = reader.now;
+  await reader.sentenceEnds();
+  await reader.sentenceEnds();
+  assert.equal(reader.now.position, position + 2, 'each clip has its own end');
 });
 
 test('a clip that comes while playback is paused waits outside the element, too', async (t) => {
@@ -1130,7 +1690,7 @@ test('a book that is left while its clip is being opened makes no sound later, a
   const third = await openReader(t, { at: 9 });
   assert.equal(third.audio, audio, 'one element for the life of the page');
   await third.togglePlay();
-  await third.wait(START_SHOWN_AFTER_MS);
+  await third.wait(PREPARING_SHOWN_AFTER_MS);
   assert.deepEqual([audio.touchedWhileOpening, audio.paused, third.now.status], [0, true, 'preparing']);
   await third.act(() => audio.open());
   assert.deepEqual([await clipIn(audio), audio.paused, third.now.status], ['wav 9', false, 'playing']);
@@ -1152,7 +1712,7 @@ test('a clip that cannot be opened is a failure only while its sentence is the o
     audio.isOpening = false;
     audio.dispatchEvent(new Event('error'));
   });
-  assert.deepEqual([reader.now.audioError, place(reader), await clipIn(audio)], [null, { at: 4, status: 'playing' }, 'wav 4']);
+  assert.deepEqual([reader.now.failure, place(reader), await clipIn(audio)], [null, { at: 4, status: 'playing' }, 'wav 4']);
   await reader.previous();
   await reader.act(() => audio.open());
   assert.deepEqual([place(reader), await clipIn(audio)], [{ at: 3, status: 'playing' }, 'wav 3'], 'going back asks for it again');

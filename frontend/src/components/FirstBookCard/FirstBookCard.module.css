@@ -1,0 +1,15 @@
+.card {
+  margin: 1.5rem auto .5rem;
+  width: min(28rem, 100%);
+  border: 2px dashed var(--line);
+  border-radius: 12px;
+  padding: 2rem 1.5rem;
+  text-align: center;
+  display: grid;
+  gap: .75rem;
+  justify-items: center;
+  line-height: 1.5;
+}
+.title { margin: 0; font-size: 1.25rem; }
+.text { margin: 0; }
+.muted { margin: 0; color: var(--fg2); font-size: .85rem; }

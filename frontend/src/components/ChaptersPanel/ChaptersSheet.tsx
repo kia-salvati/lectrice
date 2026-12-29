@@ -1,16 +1,23 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { BookSearch } from '../../hooks/useBookSearch';
 import type { PanelFocusRequest } from '../../hooks/useChaptersPanel';
+import { useOpenDialog } from '../../hooks/openDialogs';
+import { roomOfSheet } from '../../hooks/reservedRoom';
+import type { FoundSteps } from '../../hooks/useFoundSteps';
 import controls from '../../styles/controls.module.css';
 import type { TocEntry } from '../../types/document';
+import { openArticle, setRoomAbove } from '../../utils/roomAbove';
 import { childrenText, flattenTocTree, nodeView } from '../../utils/toc';
 import type { TocLocation, TocNode } from '../../utils/toc';
+import { LiveRegions } from '../Announcer/Announcer';
 import { ChevronIcon, CloseIcon } from '../icons/icons';
 import { ChaptersEmpty } from './ChaptersEmpty';
 import panel from './ChaptersPanel.module.css';
 import styles from './ChaptersSheet.module.css';
-import { centreIn, findDeepestRendered, findTitleButton, isChaptersKey, moveBetweenRows, rowOf } from './panelRows';
+import { centreIn, findDeepestRendered, focusList, findTitleButton, isChaptersKey, keepFoundInView, moveBetweenRows, rowOf } from './panelRows';
 import { SearchField } from './SearchField';
+import { StepsRow } from './StepsRow';
 import { TocRow } from './TocRow';
 
 interface ChaptersSheetProps {
@@ -28,6 +35,7 @@ interface ChaptersSheetProps {
   /** Each new one takes the focus: to the field, or to the current chapter. */
   focusRequest: PanelFocusRequest;
   search: BookSearch;
+  steps: FoundSteps;
   /** The <BookmarkList/> above the chapters. */
   bookmarkList: React.ReactNode;
   /** The <FoundList/>, in place of everything else while there is something to look for. */
@@ -51,14 +59,20 @@ const initialView = (nodeAt: ReadonlyMap<number, TocNode>, location: TocLocation
 };
 
 /** One level at a time, lifted out of the pill: tap "›" to drill into a chapter, "‹" to come back, a title to jump. */
-export const ChaptersSheet = ({ id, bookTitle, toc, tree, sentenceCount, currentSentenceId, location, pageLabelOf, isModal, focusRequest, search, bookmarkList, foundList, backLine, onSelect, onClose }: ChaptersSheetProps) => {
+export const ChaptersSheet = ({ id, bookTitle, toc, tree, sentenceCount, currentSentenceId, location, pageLabelOf, isModal, focusRequest, search, steps, bookmarkList, foundList, backLine, onSelect, onClose }: ChaptersSheetProps) => {
   const nodeAt = useMemo(() => new Map(flattenTocTree(tree).map((node) => [node.index, node])), [tree]);
   const [view, setView] = useState<SheetView>(() => initialView(nodeAt, location));
   const dialogRef = useRef<HTMLDialogElement>(null);
+  useOpenDialog(isModal ? 'notice' : 'sheet');
   const bodyRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
+  const nextRef = useRef<HTMLButtonElement>(null);
   const isFinding = search.foldedQuery !== '';
+  /** The place that was shown when the list was asked for: another one folds it. */
+  const [seenPlace, setSeenPlace] = useState(steps.shown);
+  /** The list would cover the text, so it makes room while a place is shown. */
+  const isFolded = isFinding && search.isAnswered && steps.shown !== null && steps.shown !== seenPlace;
 
   const parent = view.parentIndex === null ? null : nodeAt.get(view.parentIndex) ?? null;
   const shown = parent ? parent.children : tree;
@@ -109,6 +123,31 @@ export const ChaptersSheet = ({ id, bookTitle, toc, tree, sentenceCount, current
     }
   }, [view, focusRequest]);
 
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog || !bodyRef.current) return;
+    if (!isFolded) {
+      keepFoundInView(bodyRef.current);
+      return;
+    }
+    if (bodyRef.current.contains(document.activeElement)) nextRef.current?.focus();
+    const article = openArticle();
+    roomOfSheet.set(dialog.getBoundingClientRect().bottom);
+    if (article) setRoomAbove(article, dialog.offsetHeight);
+    return () => {
+      roomOfSheet.set(0);
+      if (article) setRoomAbove(article, 0);
+    };
+  }, [isFolded]);
+  const goToList = () => {
+    if (!isFolded) {
+      focusList(bodyRef.current);
+      return;
+    }
+    flushSync(() => setSeenPlace(steps.shown));
+    rowOf(bodyRef.current?.querySelector('[data-found-here]') ?? null)?.focus();
+  };
+
   const drillInto = (node: TocNode) => setView({ parentIndex: node.index, focusIndex: null });
   const goBack = () => {
     if (parent === null) return;
@@ -146,14 +185,18 @@ export const ChaptersSheet = ({ id, bookTitle, toc, tree, sentenceCount, current
 
   return (
     // tabIndex: a click on the sheet's own background keeps focus (and so the key trap) inside it.
-    <dialog ref={dialogRef} id={id} className={isFinding ? `${styles.sheet} ${styles.finding}` : styles.sheet} aria-labelledby={titleId} tabIndex={-1} data-own-keys data-own-scroll onKeyDown={handleKeyDown} onCancel={(event) => { event.preventDefault(); onClose(); }}>
+    <dialog ref={dialogRef} id={id} className={[styles.sheet, isFinding ? styles.finding : '', isFolded ? styles.folded : ''].join(' ')} aria-labelledby={titleId} tabIndex={-1} data-own-keys data-own-scroll onKeyDown={handleKeyDown} onCancel={(event) => { event.preventDefault(); onClose(); }}>
+      {isModal && <LiveRegions />}
       <header className={styles.head}>
         {parent && <button type="button" className={styles.back} onClick={goBack}>‹ {grandparent ? grandparent.entry.title : 'All chapters'}</button>}
         <h2 id={titleId} className={styles.title}>{parent ? parent.entry.title : bookTitle}</h2>
         <button type="button" ref={closeRef} className={controls.iconButton} aria-label="Close chapters" onClick={onClose}><CloseIcon /></button>
       </header>
-      <div className={styles.tools}><SearchField search={search} fieldRef={fieldRef} listRef={bodyRef} onLeave={onClose} /></div>
-      <div ref={bodyRef} className={styles.body}>
+      <div className={styles.tools}>
+        <SearchField search={search} fieldRef={fieldRef} onList={goToList} onStep={steps.step} onLeave={onClose} />
+        {isFinding && <StepsRow search={search} steps={steps} nextRef={nextRef}>{isFolded && <button type="button" className={`${controls.button} ${styles.unfold}`} onClick={goToList}>Show the list</button>}</StepsRow>}
+      </div>
+      <div ref={bodyRef} className={styles.body} hidden={isFolded}>
         {isFinding ? foundList : <>{backLine}{bookmarkList}</>}
         {!isFinding && (tree.length === 0 ? <ChaptersEmpty /> : (
           <nav aria-label="Chapters">

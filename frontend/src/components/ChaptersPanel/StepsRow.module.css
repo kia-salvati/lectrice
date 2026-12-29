@@ -1,0 +1,4 @@
+.steps { display: flex; align-items: center; gap: .25rem; width: 100%; min-height: 30px; }
+.count { color: var(--fg2); font-size: .8125rem; font-variant-numeric: tabular-nums; white-space: nowrap; margin-right: .25rem; }
+.arrow { flex: none; width: 30px; height: 30px; }
+.arrow:hover:enabled { background: var(--row-hover); }

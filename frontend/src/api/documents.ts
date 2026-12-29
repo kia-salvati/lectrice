@@ -8,6 +8,12 @@ export const listDocuments = (page: PageRequest, signal?: AbortSignal): Promise<
   return requestJson<ListResponse<DocumentSummary>>(`/documents?${query}`, { signal });
 };
 
+export const findDocuments = (query: string, page: PageRequest, signal?: AbortSignal): Promise<ListResponse<DocumentSummary>> => requestCancellable<ListResponse<DocumentSummary>>('/documents/find', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ query, ...page }),
+}, signal);
+
 export const listDamagedBooks = async (signal?: AbortSignal): Promise<DamagedBook[]> => (await requestJson<{ items: DamagedBook[] }>('/documents/damaged', { signal })).items;
 
 export const importPdf = async (file: File, signal?: AbortSignal): Promise<ImportResult> => {

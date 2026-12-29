@@ -4,11 +4,12 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use lectrice_domain::{
     AppError, AppResult, Audio, AudioCache, AudioEncoder, AudioEviction, AudioKey, AudioRetention, CacheUsage, Document, DocumentBytes, DocumentCacheUsage,
     DocumentId, DocumentReader, DocumentSummary, ErrorName, HelperEngine, HelperEvent, HelperEvents, HelperItem, HelperState, ListOptions, Page, SentenceId,
-    SpeechEngine, SpeechHelper, SpeechRequest, Timestamp, Voice, VoiceGender, VoiceId, VoiceLanguage,
+    SpeechEngine, SpeechHelper, SpeechRequest, Timestamp, Voice, VoiceGender, VoiceId, VoiceLanguage, VoiceSampleCache, VoiceSampleKey,
 };
 
 /// The fake engine's front-end revision.
@@ -95,6 +96,7 @@ impl SpeechHelper for FakeHelper {
 pub(crate) const ENGINE_ID: &str = "fake-engine";
 pub(crate) const SAMPLE_RATE: u32 = 24_000;
 const SAMPLES_PER_CHAR: usize = 100;
+const BLOCKED_WAIT_LIMIT: Duration = Duration::from_secs(10);
 
 pub(crate) fn key_for(sentence: u32) -> AudioKey {
     AudioKey {
@@ -103,6 +105,7 @@ pub(crate) fn key_for(sentence: u32) -> AudioKey {
         engine_id: ENGINE_ID.to_string(),
         voice_id: VoiceId::new("af_heart"),
         sentence_id: SentenceId(sentence),
+        correction: None,
     }
 }
 
@@ -120,6 +123,7 @@ pub(crate) struct GatedEngine {
     changed: Condvar,
     spoken: Mutex<Vec<String>>,
     loaded: AtomicBool,
+    failing: Mutex<HashMap<String, ErrorName>>,
 }
 
 impl GatedEngine {
@@ -131,7 +135,19 @@ impl GatedEngine {
     }
 
     pub fn open() -> Self {
-        Self { gate_text: None, gate: Mutex::default(), changed: Condvar::new(), spoken: Mutex::default(), loaded: AtomicBool::new(true) }
+        Self {
+            gate_text: None,
+            gate: Mutex::default(),
+            changed: Condvar::new(),
+            spoken: Mutex::default(),
+            loaded: AtomicBool::new(true),
+            failing: Mutex::default(),
+        }
+    }
+
+    /// From now on these texts fail with `name`, and all others work.
+    pub fn fail_on(&self, texts: &[&str], name: ErrorName) {
+        *self.failing.lock().unwrap() = texts.iter().map(|text| (text.to_string(), name)).collect();
     }
 
     pub fn cold() -> Self {
@@ -141,7 +157,9 @@ impl GatedEngine {
     pub fn wait_until_blocked(&self) {
         let mut gate = self.gate.lock().unwrap();
         while !gate.blocked {
-            gate = self.changed.wait(gate).unwrap();
+            let (next, timeout) = self.changed.wait_timeout(gate, BLOCKED_WAIT_LIMIT).unwrap();
+            assert!(!timeout.timed_out(), "the engine was never asked for its gate text");
+            gate = next;
         }
     }
 
@@ -200,8 +218,24 @@ impl SpeechEngine for GatedEngine {
         if request.text == format!("s{}", Self::FAILING) {
             return Err(AppError::new(ErrorName::VoiceUnknown).with_detail("fake failure"));
         }
+        if let Some(name) = self.failing.lock().unwrap().get(&request.text) {
+            return Err(AppError::new(*name).with_detail("fake failure on order"));
+        }
         self.spoken.lock().unwrap().push(request.text.clone());
         Ok(Audio { samples: vec![0.1; request.text.len() * SAMPLES_PER_CHAR], sample_rate: SAMPLE_RATE })
+    }
+}
+
+/// Keeps no voice sample.
+pub(crate) struct NoSamples;
+
+impl VoiceSampleCache for NoSamples {
+    fn get(&self, _key: &VoiceSampleKey) -> AppResult<Option<Vec<u8>>> {
+        Ok(None)
+    }
+
+    fn put(&self, _key: &VoiceSampleKey, _bytes: &[u8]) -> AppResult<()> {
+        Ok(())
     }
 }
 
@@ -340,6 +374,7 @@ impl DocumentReader for ListedReader {
             last_opened_at: at,
             last_sentence_id: None,
             listened_at: None,
+            reading: None,
         }))
     }
 
@@ -347,7 +382,7 @@ impl DocumentReader for ListedReader {
         Ok(None)
     }
 
-    fn list_recent(&self, options: ListOptions) -> AppResult<Page<DocumentSummary>> {
+    fn list_named(&self, options: ListOptions, _is_meant: &dyn Fn(&str, &str) -> bool) -> AppResult<Page<DocumentSummary>> {
         Ok(Page { items: Vec::new(), total: 0, limit: options.limit_or_default(), offset: 0 })
     }
 

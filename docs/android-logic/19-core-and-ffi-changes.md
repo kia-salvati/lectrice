@@ -5,7 +5,9 @@ Status: **decided** (C20, C21 conditional on the spike; C23 proposed). Numbering
 goes into core `v0.2.0`** together with C1–C9 (user 2026-10-24); nothing waits for a later release.
 **Exception (2026-10-25): C31–C34 (NPU acceleration, file 22) are blocked on licensing** and go into a later core release
 (the next minor after the licensing gates close, by the CHANGELOG's semver rule). C31 alone may land earlier if a LiteRT
-GPU adapter needs it.
+GPU adapter needs it. C35–C39 are in file 23, C40–C52 in file 24.
+**C53–C57 (pauses, time left, backup, corrected words, an export whose voice fails) are core `0.6.0`** (2026-12-29); their full contract is
+`docs/2026-12-25-core-0.6-contract.md`. What 0.6 changes for a computer that helps is in its §8 and in file 24.
 
 ## 1. Goal
 
@@ -58,6 +60,11 @@ None directly. The flow for the developer:
 | C32 | `KokoroTokenEngine` adapter over an `AcousticBackend` (**blocked**) | infra | no (new feature `kokoro-token`) | 22 |
 | C33 | New registry name `SpeechAcceleratorFailed` 2004 (**blocked**) | domain | no | 22, 12 |
 | C34 | Engine id = model id + accelerator tag; cache by full id, **exports by model id** (changes C12's rule) (**blocked**) | domain, app | yes (export record `parts[i].engineId`; same-target rule) | 22, 10 |
+| **C53** | **Pauses** in listening, samples and exports; the clips themselves become neutral | domain, app, infra | yes (args and results; a missing value means Short) | 16, 09, 10, 11 |
+| **C54** | How much of each book is left, and whether it is finished, on the document summary | domain, app, infra | yes (field) | 02, 13 |
+| **C55** | Backup: the look of the page, the pauses, the switched words; two open books keep their place | domain, app | yes (`open_book` → `open_books`) | 11, 13, 17 |
+| **C56** | **"Words from Lectrice":** the list of corrections and its switches; `CorrectionNotFound` 2004 | domain, app, infra | yes (`Adapters.corrections`, `AudioKey.correction`) | 16, 11 |
+| **C57** | An export, and Prepare, when the voice fails: a sentence is left out and counted, a lost voice pauses | domain, app | yes (field) | 10, 14 |
 
 ### 3.1 C10 · Baked-in speed for exports (time-stretch)
 
@@ -148,20 +155,22 @@ The desktop web API may gain `speed` on `POST /api/documents/{id}/exports` later
   bundles would share clips. **Rule: a clip made by one bundle is never played or exported as the other.**
 - `KokoroSettings.variant: KokoroVariant { Fp32, Int8 }` (default `Fp32`). Ids: `Fp32 → "kokoro-v1.0"` (unchanged, so desktop
   caches stay valid), `Int8 → "kokoro-v1.0-int8"`. The mapping lives inside the adapter (nothing else knows Kokoro).
-- The ffi `EngineConfig::Kokoro` gains `variant`.
+- The ffi `EngineConfig::Kokoro` gains `variant`, and an `engine_id` of its own: **the app's three models** are `Fp32` (Full quality) and
+  twice `Int8`, so Fast and Small bring their ids along (`kokoro-v1.0-lectrice-fast-v1`, `kokoro-v1.0-lectrice-small-v1`, file 01 §3.1).
+  `kokoro-v1.0-int8` is the official small model, which the app doesn't offer.
 
 ### 3.3 C12 · Exports tied to a bundle
 
 - `AudioExport.engine_id: String` (serde default `"kokoro-v1.0"`). `StartAudioExportArgs.engine_id: Option<String>`: `None` =
   the loaded engine.
-- Voices are checked against the loaded engine (both bundles expose the same 28 English voice ids; UNVERIFIED for the int8
-  bundle's `voices.bin`: the spike checks it; if they differ, `StartAudioExport` refuses an unknown voice with `VoiceUnknown`).
+- Voices are checked against the loaded engine (all models have the same 28 English voice ids; `StartAudioExport` refuses an unknown voice
+  with `VoiceUnknown`).
 - `ExportJobs` runs the **oldest queued job whose `engine_id` equals the loaded engine's id**. Other queued jobs wait.
   `AudioExport.waiting_for_engine: bool` (computed when the export is read, not stored) tells the UI. A running export
   that stands behind other speech has `waiting_for_other_speech` in the same way.
 - The core still holds **one engine**. Swapping bundles = the ffi rebuilding the speech + export services with the new
-  engine (spec §5.2 `reload_engine`). A running job is paused by that (reason `EngineSwitch`, C24) and comes back with
-  `resume_all`.
+  engine (spec §5.2 `reload_engine`). A running job is paused by that (reason `System`) and the shell lets it go on
+  at once (file 10 §3.6). `EngineSwitch` (C24) stands only for a voice that stopped (C57).
 
 ### 3.4 C13 · Read-ahead control
 
@@ -172,8 +181,8 @@ The desktop web API may gain `speed` on `POST /api/documents/{id}/exports` later
   plan, no cancelling of queued jobs, no `retain_around`. ExoPlayer keeps loading items while paused; with `false` those
   loads can't restart a stopped read-ahead.
 - Nothing in the core restarts read-ahead by itself: only a `speak_sentence` with `plan_ahead = true` plans.
-- The shell's rules (when to stop, reduce and resume: paused 60 s, sleep timer, book change, removal, battery saver / low
-  battery, thermal SEVERE / CRITICAL, low memory) are the `ReadAheadGovernor`'s, file 08 §3.3. They stay in Kotlin (they
+- The shell's rules (when to stop, reduce and resume: paused 60 s, paused and the app left, sleep timer, book change, removal, battery
+  saver / low battery, thermal SEVERE / CRITICAL, low memory) are the `ReadAheadGovernor`'s, file 08 §3.3. They stay in Kotlin (they
   read Android signals); the core only gets the three calls above and C14.
 - Tests: after `stop_read_ahead`, the queue holds no `ReadAhead` job of that document; a `plan_ahead = false` speak plans
   nothing; a later `true` speak plans again.
@@ -206,7 +215,7 @@ The desktop web API may gain `speed` on `POST /api/documents/{id}/exports` later
 - **Made on demand, then kept on disk** (decided 2026-10-24): the first tap on a voice's sample button synthesizes it
   (priority `Now`, ~2–3 s of audio, so about 1–2 s on a green phone, plus the engine load the very first time); it is then
   stored as `<cache_dir>/samples/<engineId>/<voiceId>.v<VOICE_SAMPLE_VERSION>.wav` (C29's cache root) and every later tap
-  plays it at once, also after a restart. Not part of the sentence cache's window or cap (28 voices × 2 bundles ≈ 8 MB at
+  plays it at once, also after a restart. Not part of the sentence cache's window or cap (28 voices × 3 models ≈ 12 MB at
   most).
 - **Why not all voices right after the model download:** 28 syntheses (about 40–60 s of full CPU on a green phone, minutes
   on a red one) at the moment the user wants to start, for voices most people never try; and the samples would still be
@@ -226,8 +235,9 @@ The desktop web API may gain `speed` on `POST /api/documents/{id}/exports` later
 
 - Args: `document_id, voice_id, engine_id, read_skipped, speed`. Output: `ExportEstimate { sentences, parts, audio_ms_1x,
   output_ms, cached_ms_1x }`.
-- `audio_ms_1x` from the export plan's spoken characters ÷ 18 chars/s; `output_ms = audio_ms_1x ÷ speed`; `cached_ms_1x` =
-  the same estimate over the plan's sentences whose clip is in the cache for that voice + engine (`AudioRetention::contains`).
+- `audio_ms_1x` from the export plan's spoken characters and its pauses (README §4.7; until core 0.5 characters ÷ 18, without pauses);
+  `output_ms = audio_ms_1x ÷ speed`; `cached_ms_1x` = the part of it that the voice needn't make: the plan's sentences whose clip is in
+  the cache for that voice + engine (`AudioRetention::contains`), and since C53 all the pauses.
 - Pure plan + `contains` checks; no synthesis. Expected to take < 300 ms for an 8 000-sentence book (measure; if slower,
   skip `cached_ms_1x` and return 0).
 
@@ -292,7 +302,7 @@ sheet and skip front matter the TOC already drops. Desktop exports change the sa
   `stage = Assemble`), writing the chapter box. In `ExportJobs::complete`, a `RunOutcome::Failed` whose primary name is
   `StorageFull` (C22) becomes `Paused` and **does not call `discard_parts`**. This fixes the contradiction where E5 said
   "nothing is lost" but the 0.2 runner failed the job and deleted its parts on any error.
-- Other errors still fail it (failed is final; parts deleted).
+- Other errors still fail it (failed is final; parts deleted), except those of the voice since C57.
 - Resuming an `Assemble`-stage job skips straight to assemble (all parts are recorded).
 - Tests: a fake writer that returns `StorageFull` on part 3 → paused, parts 1–2 kept on disk and in the record; resume →
   starts at part 3. A fake `assemble` returning `StorageFull` → paused at `Assemble`, every part kept, no target file;
@@ -301,7 +311,8 @@ sheet and skip front matter the TOC already drops. Desktop exports change the sa
 ### 3.16 C25 · "Ready ahead"
 
 `SpokenSentence` (and the ffi `SpokenAudio`) gains `ready_ahead_ms: u32`: the estimated 1× audio of the **contiguous**
-cached sentences right after this one in playback order, as the read-ahead planner already sees it (no extra I/O).
+cached sentences right after this one in playback order, as the read-ahead planner already sees it (no extra I/O). Since C53 with the
+pauses between them.
 The player sheet's slider draws it as the buffered part. If skipped, the slider simply has no buffered part.
 
 ### 3.17 C26 · `FileUnreadable`
@@ -418,6 +429,7 @@ required now.
 
 ### 3.21c C33 · `SpeechAcceleratorFailed` 2004 (blocked)
 
+- **The number is taken since core 0.6:** 2004 is `CorrectionNotFound` (C56). This name needs another one before it is built.
 - New registry name in `lectrice-domain/src/error.rs`: `SpeechAcceleratorFailed` (2004), "The speech accelerator
   stopped working." Raised only by accelerator backends. The shell answers it by reloading the CPU engine and retrying
   the same sentence (file 22 §3.5); `SpeechSynthesisFailed` (2003) keeps its skip handling. Kotlin's `ErrorName` and
@@ -434,6 +446,30 @@ required now.
   always made by one engine: an engine reload mid-part redoes that part.
 - Tests: an export paused on `m+npu1` continues on `m` and keeps its parts; a clip cached under `m+npu1` is a miss for
   `m`; a desktop export record from 0.2/0.3 loads with its parts' engine id defaulted.
+
+### 3.21e C53 to C57 · Core 0.6 (built; contract `docs/2026-12-25-core-0.6-contract.md`)
+
+- **C53 · Pauses.** `PauseStyle { Short, Natural, Long }` goes with each request for a sentence, with a sample, an export and its estimate.
+  The core adds the silence when it gives a clip out, and says how long it is (`pause_ms`, at 1×). The cache holds clips without pauses,
+  with commas as the voice makes them; their keys are the old ones, so the clips of older versions fit. The rule and the numbers: file 16
+  §3.6, `shared-cases/pauses.json`, `time-left.json`. `SpeakVoiceSample` takes `pauses`: with them the sample is a title and three
+  sentences. A sample can be cancelled.
+- **C54 · How much is left.** `DocumentSummary.reading`: characters and breaks from the start of the sentence at the place to the end,
+  apart by what "read aloud" switches (text, cues, skipped, footnotes), and `is_finished`: nothing more is read after the place, with
+  switches that lead to it. Kept in `length.json` beside the book. `None` for a book of an older version; `document_overview` counts it
+  then.
+- **C55 · Backup.** The settings get `page` (the look of the page), `pauses` and `corrections`; the version of the format stays 1. The core
+  writes the switched words into every backup by itself and takes them over in a restore with settings. `open_book` became the list
+  `open_books`: the heard and the shown book keep their places.
+- **C56 · Corrected words.** The list, one switch for each entry, `corrections.json` in the data folder, for all books. The key of a clip
+  gets a part of its own (`AudioKey.correction`), but only for sentences that a correction really changes. A switch withdraws speech that
+  waits to be made with the old words. New error `CorrectionNotFound` (2004).
+- **C57 · When the voice fails.** An export leaves a sentence out that can't be read, as listening does, and counts it
+  (`sentences_left_out`); three in a row pause it (`User`, with the error `SpeechSynthesisFailed`), a voice that is gone pauses it, too
+  (`EngineSwitch`, with `SpeechEngineUnavailable`). The parts are kept. The shell lets the second kind go on (file 10 §3.7). For Prepare a
+  sentence that can't be read counts as ready.
+- Not used on the phone: finding a book by its name, the gap between two clips (the player has none, so it says 0), and a core without the
+  speech library.
 
 ### 3.22 FFI changes (Android repo, `lectrice-ffi`) vs spec §5.2
 
@@ -461,6 +497,13 @@ required now.
 | `AudioEncoderSink.finish_part` | returns the part's sample count (core progress note) |
 | `import_pdf` | + optional `ImportListener` (C20, conditional) |
 | new (conditional) | `start_prepare`, `cancel_prepare` (C21, file 14) |
+| `SpeakArgs`, `SpokenAudio` | + `pauses: PauseStyleRecord`; + `pause_ms` (C53). `ready_ahead_ms` counts the pauses, too |
+| `speak_voice_sample` | `(voice_id, pauses: PauseStyleRecord?, cancel: CancelSignal?)` (C53) |
+| `start_export`, `estimate_export` | the request + `pauses` (C53) |
+| `DocumentSummaryRecord` | + `reading: ReadingProgressRecord?` (`is_finished`, `left`); `document_overview` counts it if it is missing (C54) |
+| `BackupSettingsRecord` · `restore_backup` | + `page`, `pauses` · `open_books: List<String>` in place of `open_book` (C55). The switched words are none of Kotlin's business |
+| new | `list_corrections() -> List<CorrectionRecord>`, `switch_correction(id, on) -> CorrectionRecord` (C56) |
+| `AudioExportRecord` | + `sentences_left_out`; `error_name` also while paused (C57) |
 | `EngineConfig` (blocked, file 22) | + `KokoroNpu { model_dir, accelerator_tag }`, built as C32's `KokoroTokenEngine` with an `NpuBackend` |
 | new foreign trait (blocked) | `NpuVocoderClient { synthesize(tokens: List<Long>, style: List<Float>, speed: Float) -> List<Float> (throws NpuException) }`, implemented in Kotlin (`core:npu-client`, Binder to the `:npu` process); `NpuBackend` wraps it. No NPU code in Rust beyond this wrapper |
 
@@ -479,11 +522,12 @@ Not applicable (no UI). Each change's error behaviour is in §3.
   before deleting the library folder, so the runner never reads a vanished document.
 - **Startup purge vs a slow shell:** the core purges removed documents at `open`; a book the user undid just before a crash
   was already restored (`restore` writes `meta.json` at once).
-- **A paused export whose bundle was deleted:** the model page refuses to delete a bundle that an unfinished export uses
-  (file 11), so this can't happen from the UI. If it happens anyway (files removed by hand), the job stays queued and
-  `waiting_for_engine` is true forever; the export page offers "Cancel export".
-- **Re-cleaned document under a paused export:** already handled: the plan no longer matches → the job fails
-  (`Internal`, "the document changed").
+- **A paused export whose bundle was deleted:** the job stays queued with `waiting_for_engine`; the shell pauses it at once (file 10 §3.6), and
+  its page says that the voice can't be loaded (file 10 §3.6). (A model page that refuses to delete such a bundle isn't built, file 11.)
+- **Re-cleaned document under a paused export:** the finished parts stay if the book still says the same in them, else the export begins
+  again. Its range follows its text.
+- **Records and files of 0.5** load in 0.6: an export without pauses in its record goes on with Short and without corrections; a backup
+  without the new fields leaves those settings as they are; a book without `length.json` is counted when it is asked for.
 - **Sonic at the end of a part:** `flush` drains the stretcher, so no audio is lost between parts; each part starts a fresh
   stretcher (a tiny discontinuity at part joins, < 10 ms, inaudible between sentences).
 
@@ -498,7 +542,8 @@ defaults to `data_dir`).
 - `exports/<exportId>.json` (export records): new fields `speedPercent`, `engineId`, `range`, `rangeLabel`, `title`,
   `pausedBy`, `stage`, `error`, `fileBytes`, `location`.
 - Export file names as in §3.1 and §3.21 (`.s<from>-<to>` for a range).
-- `meta.json`: new `removedAt` (C28). `document.json` is unchanged.
+- `meta.json`: new `removedAt` (C28). `document.json` is unchanged. Beside it `length.json` (C54); in the data folder `corrections.json`
+  (C56).
 - The audio cache root can differ from `data_dir` (C29); on Android it is `cacheDir/lectrice/audio/`, samples in
   `cacheDir/lectrice/samples/`.
 
@@ -518,6 +563,7 @@ defaults to `data_dir`).
 | Read-ahead control in the core is only stop / stop-all / `plan_ahead` / minutes; the when-rules stay in Kotlin (C13) | Opus | 2026-10-24 |
 | Partial export by sentence range with cumulative estimates (C30) | user (feature) + Opus (shape) | 2026-10-24 |
 | NPU: a new adapter split at the token boundary (C31, C32), its own error (C33), exports by model id (C34); all blocked on licensing, later release | Opus, from the license review | 2026-10-25 |
+| Core 0.6 (C53–C57): pauses as silence in the clip, the engine's revision and the keys stay as they are, so older clips and pairings fit | Opus (contract of 2026-12-25) | 2026-12-25 |
 
 No open questions in this file.
 
@@ -532,6 +578,7 @@ No open questions in this file.
 - [ ] `lectrice-ffi` exposes §3.22; the Kotlin `ErrorRegistryTest` passes with `FileUnreadable`.
 - [x] Tagged `v0.2.0`; the Android repo pins it.
 - [ ] `grep` finds no Kokoro/sherpa names outside `lectrice-infra/src/speech/`.
+- [ ] C53–C57: the FFI's own tests, and a phone's data of version 0.2.1 (library, places, clips, an unfinished export) works with core 0.6.
 - [ ] (Blocked, file 22) C31–C34 merged with their tests once the licensing gates close; C31's sherpa-parity test passes.
 
 ## 10. Design screens

@@ -3,10 +3,10 @@
   border-bottom: 1px solid var(--line);
   display: flex;
   flex-wrap: wrap;
-  gap: 0 .75rem;
-  align-items: baseline;
+  gap: .35rem .75rem;
+  align-items: center;
   font-size: .875rem;
 }
 .brand { margin: 0; font-size: 1rem; font-weight: 600; }
 .tagline { color: var(--fg2); }
-.actions { margin-left: auto; align-self: center; display: flex; gap: .25rem; align-items: center; }
+.actions { margin-left: auto; display: flex; gap: .25rem; align-items: center; }

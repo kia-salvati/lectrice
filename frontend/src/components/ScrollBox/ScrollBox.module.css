@@ -3,7 +3,7 @@
 .box { flex: 1; min-height: 0; overflow-y: auto; scroll-padding-bottom: 2.25rem; }
 .more {
   position: absolute;
-  inset: auto 0 0;
+  inset: auto 0 calc(-1 * var(--scroll-box-overhang, 0px));   /* a box with a negative margin says how far it reaches out */
   height: min(2.25rem, 50%);
   display: grid;
   place-items: end center;

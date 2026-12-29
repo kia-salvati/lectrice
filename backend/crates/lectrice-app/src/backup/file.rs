@@ -9,8 +9,6 @@ const FORMAT: &str = "lectrice-backup";
 const VERSION: u64 = 1;
 /// Checked before anything is read, and never passed when a backup is made. A shell looks at it before it loads the file.
 pub const MAX_BYTES: usize = 10 * 1024 * 1024;
-/// What the file needs besides its books.
-const FRAME_BYTES: usize = 4 * 1024;
 const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
 
 #[derive(Deserialize)]
@@ -72,11 +70,14 @@ pub(super) struct WrittenBackup {
     pub is_in: Vec<bool>,
 }
 
-/// A book is left out when the file would get too large with it to be read again; smaller ones after it still have their chance.
+/// A book is left out when the file would get too large with it to be read again; smaller ones after it still have their chance. The settings
+/// come first, and they can be large, too.
 pub(super) fn write(backup: &Backup) -> AppResult<WrittenBackup> {
     let failed = |error| AppError::new(ErrorName::Internal).with_detail("cannot write a backup").with_source(error);
-    let mut room = MAX_BYTES - FRAME_BYTES;
-    let mut books = Vec::new();
+    let content = Content { created_at: backup.created_at, app: backup.app.clone(), settings: backup.settings.clone(), books: Vec::new() };
+    let mut file = File { format: FORMAT, version: VERSION, content };
+    let mut room = MAX_BYTES.saturating_sub(serde_json::to_vec(&file).map_err(failed)?.len());
+    let books = &mut file.content.books;
     let mut is_in = Vec::with_capacity(backup.books.len());
     for book in &backup.books {
         let book = to_raw_value(book).map_err(failed)?;
@@ -87,8 +88,6 @@ pub(super) fn write(backup: &Backup) -> AppResult<WrittenBackup> {
             books.push(book);
         }
     }
-    let content = Content { created_at: backup.created_at, app: backup.app.clone(), settings: backup.settings.clone(), books };
-    let file = File { format: FORMAT, version: VERSION, content };
     Ok(WrittenBackup { bytes: serde_json::to_vec(&file).map_err(failed)?, is_in })
 }
 

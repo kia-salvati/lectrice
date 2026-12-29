@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/lectrice-domain", "crates/lectrice-infra", "crates/lectrice-app", "crates/lectrice-api", "crates/lectrice-link", "crates/lectrice-pdf-worker"]
 
 [workspace.package]
-version = "0.5.1"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT OR Apache-2.0"
@@ -11,13 +11,14 @@ publish = false
 
 [workspace.dependencies]
 lectrice-domain = { path = "crates/lectrice-domain" }
-lectrice-infra = { path = "crates/lectrice-infra" }
+# Each crate names the features it needs, so none pulls in the speech library for another.
+lectrice-infra = { path = "crates/lectrice-infra", default-features = false }
 lectrice-app = { path = "crates/lectrice-app" }
 lectrice-link = { path = "crates/lectrice-link" }
 
 # domain
 thiserror = "=2.0.21"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 chrono = { version = "=0.4.45", default-features = false, features = ["std", "clock", "serde"] }
 regex = "=1.13.1"
 unicode-normalization = "=0.1.26"
@@ -35,7 +36,7 @@ sentencex = "=0.1.32"
 hound = "=3.5.1"
 png = "=0.18.1"
 jpeg-encoder = "=0.7.1"
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 # The PDF worker's messages (already in the tree for the phone link).
 postcard = { version = "=1.1.3", default-features = false, features = ["use-std"] }
 tempfile = "=3.27.0"
@@ -83,3 +84,13 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# The phone link's tests pack many megabytes of clips.
+[profile.test.package.lectrice-link]
+opt-level = 2
+[profile.test.package.flacenc]
+opt-level = 2
+[profile.test.package.chacha20]
+opt-level = 2
+[profile.test.package.poly1305]
+opt-level = 2

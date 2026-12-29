@@ -13,19 +13,17 @@ export interface DocumentLoad {
   retry: () => void;
 }
 
-/**
- * Loads one document with its saved position. The caller remounts it (key) when the id changes. Another `version` only reads
- * its name again: the text and the place are the reader's as long as the book is open.
- */
-export const useDocument = (documentId: DocumentId, version = 0): DocumentLoad => {
-  const [document, setDocument] = useState<OpenedDocument | null>(null);
-  const [status, setStatus] = useState<DocumentLoad['status']>('loading');
-  const [openedAtVersion] = useState(version);
+/** Loads one document with its saved position, unless it is `atHand` when the page opens. The caller remounts it (key) when the id changes. */
+export const useDocument = (documentId: DocumentId, atHand: OpenedDocument | null): DocumentLoad => {
+  const [document, setDocument] = useState(atHand);
+  const [isAtHand] = useState(atHand !== null);
+  const [status, setStatus] = useState<DocumentLoad['status']>(isAtHand ? 'ready' : 'loading');
   const [isUpdating, setIsUpdating] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    if (isAtHand) return;
     const controller = new AbortController();
     api.getDocument(documentId, controller.signal).then((opened) => {
       setDocument(opened);
@@ -42,18 +40,7 @@ export const useDocument = (documentId: DocumentId, version = 0): DocumentLoad =
       if (!isAbortError(cause)) console.warn('Reading the document summary failed', toAppError(cause));
     });
     return () => controller.abort();
-  }, [documentId, attempt]);
-
-  useEffect(() => {
-    if (version === openedAtVersion) return;
-    const controller = new AbortController();
-    api.getDocumentSummary(documentId, controller.signal).then(({ title }) => {
-      setDocument((opened) => (opened === null || opened.title === title ? opened : { ...opened, title }));
-    }).catch((cause: unknown) => {
-      if (!isAbortError(cause)) console.warn('Reading the name again failed', toAppError(cause));
-    });
-    return () => controller.abort();
-  }, [documentId, version, openedAtVersion]);
+  }, [documentId, isAtHand, attempt]);
 
   const retry = useCallback(() => {
     setStatus('loading');

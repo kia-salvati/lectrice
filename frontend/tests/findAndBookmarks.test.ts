@@ -6,6 +6,7 @@ import { openApp, renderHook } from './harness/hooks.ts';
 import { json, nothing, refused, serve } from './harness/server.ts';
 import type { CleanDocument } from '../src/types/document.ts';
 import { blocksBetween } from '../src/utils/blocksInView.ts';
+import { firstSentenceBelow } from '../src/utils/firstInView.ts';
 import { bookmarkedTexts, firstWordsOf, marksByBlock, parseMarks, signsOf } from '../src/utils/bookmarkText.ts';
 import { findSpans, foldQuery, foldText } from '../src/utils/fold.ts';
 import { signSlots } from '../src/utils/signSlots.ts';
@@ -101,6 +102,16 @@ test('signs of one line stand side by side, the saved ones first', () => {
   assert.deepEqual(signSlots([sign(0), sign(0), sign(0, false)]), [{ slot: 0, last: 2 }, { slot: 1, last: 2 }, { slot: 2, last: 2 }]);
 });
 
+test('the first sentence in view: also of a code box, which has no elements for its sentences', () => {
+  const box = (top: number, bottom: number, more: object = {}) => ({ getBoundingClientRect: () => ({ top, bottom }), querySelectorAll: () => [], ...more });
+  const sentence = (id: number, bottom: number) => box(0, bottom, { dataset: { sentenceId: String(id) } });
+  const block = (at: number, bottom: number, sentences: object[] = []) => box(0, bottom, { dataset: { blockIndex: String(at) }, querySelectorAll: () => sentences });
+  const pageOf = (...blocks: object[]) => ({ querySelectorAll: () => [box(0, 900, { firstChild: {}, children: blocks })] }) as unknown as ParentNode;
+  assert.equal(firstSentenceBelow(pageOf(block(0, 20), block(2, 200, [sentence(3, 40), sentence(4, 90)])), book.blocks, 48), 4);
+  assert.equal(firstSentenceBelow(pageOf(block(0, 20), block(1, 200)), book.blocks, 48), 2);
+  assert.equal(firstSentenceBelow(pageOf(block(0, 20)), book.blocks, 48), null);
+});
+
 type Answer = ReturnType<typeof json>;
 const server = { calls: [] as string[], cancels: 0, answers: [] as (Answer | Promise<Answer>)[] };
 beforeEach(() => {
@@ -124,7 +135,7 @@ const place = (sentenceId: number) => ({ sentenceId, pageIndex: 1, before: 'the 
 const openSearch = async (t: TestContext) => {
   t.mock.method(console, 'error', () => {});
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const hook = await renderHook(useBookSearch, 'lamp-book');
+  const hook = await renderHook(() => useBookSearch('lamp-book', book.blocks), undefined);
   t.after(() => hook.unmount());
   return { hook, type: (query: string) => hook.after(() => hook.now.setQuery(query)), wait: (ms: number) => hook.after(() => t.mock.timers.tick(ms)) };
 };
@@ -186,6 +197,19 @@ test('more places are added at the end; the notes came with the first page and s
   assert.deepEqual(hook.now.results?.notes.map((note) => note.sentenceId), [7]);
 });
 
+test('a note that changes brings the notes anew; the places in the text stay as far as they were loaded', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const hook = await renderHook((notesVersion: number) => useBookSearch('lamp-book', book.blocks, notesVersion), 0);
+  t.after(() => hook.unmount());
+  server.answers = [json({ total: 2, items: [place(3)], notes: [] }), json({ total: 2, items: [place(4)], notes: [] }), json({ total: 2, items: [place(3)], notes: [place(7)] })];
+  await hook.after(() => hook.now.setQuery('lamp'));
+  await hook.after(() => t.mock.timers.tick(150));
+  await hook.after(() => hook.now.loadMore());
+  const answer = hook.now.results?.answer;
+  await hook.rerender(1);
+  assert.deepEqual([hook.now.results?.items.length, hook.now.results?.notes.length, hook.now.results?.answer], [2, 1, answer]);
+});
+
 test('a search that fails can be tried again', async (t) => {
   const { hook, type, wait } = await openSearch(t);
   server.answers = [refused('Internal', 9999, 'Something went wrong.', 500), json({ total: 1, items: [place(3)], notes: [] })];
@@ -204,12 +228,29 @@ test('opened for the chapters, the panel shows them and not the last search; ope
   for (const wide of [true, false]) {
     isWide = wide;
     let cleared = 0;
+    let wanted = 0;
     const onShowChapters = () => { cleared += 1; };
-    const panel = await renderHook(() => useChaptersPanel(true, onShowChapters), undefined);
+    const onFind = () => { wanted += 1; };
+    const panel = await renderHook(() => useChaptersPanel(true, { onShowChapters, onFind }), undefined);
     t.after(() => panel.unmount());
     await panel.after(() => panel.now.openFind());
-    assert.equal(cleared, 0);
+    assert.deepEqual([cleared, wanted], [0, 1]);
     await panel.after(() => panel.now.openChapters());
     assert.equal(cleared, 1, wide ? 'in the rail' : 'in the sheet');
   }
+});
+
+test('a closed chapters panel gives the focus back without scrolling the page', async (t) => {
+  const { useChaptersPanel } = await app.load<typeof import('../src/hooks/useChaptersPanel.ts')>('/src/hooks/useChaptersPanel.ts');
+  const focused: unknown[] = [];
+  class Opener { isConnected = true; focus(options?: FocusOptions) { focused.push(options); } }
+  Object.assign(globalThis, { HTMLElement: Opener, matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }) });
+  const { activeElement } = document;
+  Object.assign(document, { activeElement: new Opener() });
+  t.after(() => Object.assign(document, { activeElement }));
+  const panel = await renderHook(() => useChaptersPanel(true, { onShowChapters: () => {}, onFind: () => {} }), undefined);
+  t.after(() => panel.unmount());
+  await panel.after(() => panel.now.toggleSheet());
+  await panel.after(() => panel.now.closeSheet());
+  assert.deepEqual(focused, [{ preventScroll: true }], 'its button in the strip stands at the top of the page for a browser, wherever the reader is');
 });

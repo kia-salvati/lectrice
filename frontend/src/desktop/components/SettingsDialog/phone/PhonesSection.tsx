@@ -1,7 +1,7 @@
 import { useId } from 'react';
 import type { PairedPhone, PhoneHelperStatus } from '../../../commands/types';
 import { RELATIVE_TIME_TICK_MS } from '../../../config';
-import { useNow } from '../../../hooks/useNow';
+import { useNow } from '../../../../hooks/useNow';
 import desktop from '../../../styles/controls.module.css';
 import { phoneMetaText } from '../../../utils/phoneHelper';
 import styles from '../PhoneTab.module.css';

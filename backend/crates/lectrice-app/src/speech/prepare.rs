@@ -11,14 +11,15 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use lectrice_domain::{
-    AppError, AppResult, AudioCache, AudioEncoder, AudioKey, AudioRetention, DocumentId, DocumentReader, ErrorName, ReadAloud, SentenceId, SpeechEngine,
-    SpeechRequest, VoiceId,
+    AppError, AppResult, AudioCache, AudioEncoder, AudioKey, AudioRetention, CorrectionStore, Corrections, DocumentId, DocumentReader, ErrorName, ReadAloud,
+    SentenceId, SpeechEngine, VoiceId,
 };
 use tracing::{info, warn};
 
 use super::helper_fill::HelperFill;
-use super::read_ahead_plan::playable_in_order;
-use super::worker::{SpeechJob, SpeechPriority, SpeechWorker};
+use super::left_out::LeftOut;
+use super::words::SpokenWords;
+use super::worker::{SpeechPriority, SpeechWorker};
 use crate::sync::lock;
 
 const NAME: &str = "Prepare";
@@ -37,6 +38,7 @@ pub struct PrepareArgs {
 /// Progress of a document's prepare job, counted in playable sentences of its range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PrepareStatus {
+    /// On this phone also a sentence that the voice can't read: there is nothing more to prepare for it, and the player leaves it out, too.
     pub ready: u32,
     pub total: u32,
     pub running: bool,
@@ -49,6 +51,8 @@ pub struct PrepareDeps {
     pub cache: Arc<dyn AudioCache>,
     pub retention: Arc<dyn AudioRetention>,
     pub encoder: Arc<dyn AudioEncoder>,
+    /// Those in use when a range is started are used for all of it.
+    pub corrections: Arc<dyn CorrectionStore>,
     /// The helper computer's fill, when the shell has one: ranges can then be made there.
     pub helper: Option<Arc<HelperFill>>,
 }
@@ -112,25 +116,27 @@ impl PrepareJobs {
     }
 
     /// The playable sentences of the range, pinned so the cache window keeps them.
-    fn range(&self, args: PrepareArgs) -> AppResult<(AudioKey, Vec<(SentenceId, String)>)> {
+    fn range(&self, args: PrepareArgs) -> AppResult<(AudioKey, Vec<SpokenWords>)> {
         let PrepareArgs { document_id, voice_id, read_aloud, from, to } = args;
         if !self.deps.engine.voices().iter().any(|voice| voice.id == voice_id) {
             return Err(AppError::new(ErrorName::VoiceUnknown).with_detail(format!("voice {voice_id}")));
         }
         let document = self.deps.reader.find(&document_id)?.ok_or_else(|| AppError::new(ErrorName::DocumentNotFound))?;
         let (low, high) = (from.0.min(to.0), from.0.max(to.0));
-        let sentences: Vec<(SentenceId, String)> = playable_in_order(&document, read_aloud)
-            .into_iter()
-            .filter(|(_, sentence)| (low..=high).contains(&sentence.id.0) && !sentence.spoken_text().trim().is_empty())
-            .map(|(_, sentence)| (sentence.id, sentence.spoken_text().to_string()))
-            .collect();
         let scope = AudioKey {
             document_id,
             cleaner_version: document.cleaner_version,
             engine_id: self.deps.engine.id().to_string(),
             voice_id,
             sentence_id: SentenceId(low),
+            correction: None,
         };
+        let corrections = Corrections::chosen(&self.deps.corrections.choices());
+        let sentences = document
+            .read_in_order(read_aloud)
+            .filter(|(_, sentence)| (low..=high).contains(&sentence.id.0) && !sentence.is_silent())
+            .map(|(_, sentence)| SpokenWords::of(sentence, &scope, &corrections))
+            .collect();
         self.deps.retention.pin(&scope, SentenceId(low), SentenceId(high))?;
         Ok((scope, sentences))
     }
@@ -171,30 +177,38 @@ impl PrepareJobs {
     }
 }
 
-fn run(deps: &PrepareDeps, scope: &AudioKey, sentences: &[(SentenceId, String)], stop: &AtomicBool, ready: &AtomicU32, running: &AtomicBool) {
-    for (sentence_id, text) in sentences {
+fn run(deps: &PrepareDeps, scope: &AudioKey, sentences: &[SpokenWords], stop: &AtomicBool, ready: &AtomicU32, running: &AtomicBool) {
+    let mut left_out = LeftOut::default();
+    for words in sentences {
         if stop.load(Ordering::SeqCst) {
             break;
         }
-        let key = AudioKey { sentence_id: *sentence_id, ..scope.clone() };
-        if !matches!(deps.retention.contains(&key), Ok(true)) {
-            let job =
-                SpeechJob { key: key.clone(), request: SpeechRequest { text: text.clone(), voice_id: key.voice_id.clone() }, priority: SpeechPriority::Export };
-            let stored = deps.worker.submit(job).wait().and_then(|audio| deps.encoder.encode(&audio)).and_then(|bytes| deps.cache.put(&key, &bytes));
+        let key = &words.key;
+        if !matches!(deps.retention.contains(key), Ok(true)) {
+            let stored = match deps.worker.submit(words.job(SpeechPriority::Export)).wait() {
+                Ok(audio) => {
+                    left_out.note_read();
+                    deps.encoder.encode(&audio).and_then(|bytes| deps.cache.put(key, &bytes))
+                }
+                Err(error) => left_out.leave_out(error),
+            };
             if let Err(error) = stored {
-                warn!(service = NAME, doc_id = %key.document_id, sentence_id = sentence_id.0, error = %error, "prepare stopped");
+                warn!(service = NAME, doc_id = %key.document_id, sentence_id = key.sentence_id.0, error = %error, "prepare stopped");
                 break;
             }
+        } else {
+            left_out.note_read();
         }
         ready.fetch_add(1, Ordering::SeqCst);
     }
     running.store(false, Ordering::SeqCst);
-    info!(service = NAME, doc_id = %scope.document_id, ready = ready.load(Ordering::SeqCst), total = sentences.len(), "prepare finished");
+    info!(service = NAME, doc_id = %scope.document_id, ready = ready.load(Ordering::SeqCst), left_out = left_out.count, total = sentences.len(), "prepare finished");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::corrections::fakes::MemoryCorrections;
     use crate::speech::fakes::{CountingEncoder, GatedEngine, MemoryCache};
     use lectrice_domain::{Block, BlockKind, Document, DocumentBytes, DocumentSummary, ListOptions, Page, Sentence};
     use std::time::{Duration, Instant};
@@ -215,7 +229,7 @@ mod tests {
             Ok(None)
         }
 
-        fn list_recent(&self, options: ListOptions) -> AppResult<Page<DocumentSummary>> {
+        fn list_named(&self, options: ListOptions, _is_meant: &dyn Fn(&str, &str) -> bool) -> AppResult<Page<DocumentSummary>> {
             Ok(Page { items: Vec::new(), total: 0, limit: options.limit_or_default(), offset: 0 })
         }
 
@@ -254,9 +268,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_range_is_made_into_the_cache_skipping_what_is_cached_and_stays_pinned() {
-        let document = book(6);
+    fn jobs_for(document: &Document) -> (PrepareJobs, Arc<GatedEngine>, Arc<MemoryCache>) {
         let engine = Arc::new(GatedEngine::open());
         let cache = Arc::new(MemoryCache::default());
         let jobs = PrepareJobs::new(PrepareDeps {
@@ -266,36 +278,68 @@ mod tests {
             cache: cache.clone(),
             retention: cache.clone(),
             encoder: Arc::new(CountingEncoder),
+            corrections: Arc::new(MemoryCorrections::default()),
             helper: None,
         });
+        (jobs, engine, cache)
+    }
+
+    fn args(document: &Document, from: u32, to: u32) -> PrepareArgs {
+        let (from, to) = (SentenceId(from), SentenceId(to));
+        PrepareArgs { document_id: document.id.clone(), voice_id: VoiceId::new("af_heart"), read_aloud: ReadAloud::default(), from, to }
+    }
+
+    fn wait_until_done(jobs: &PrepareJobs, id: &DocumentId) -> PrepareStatus {
+        let started = Instant::now();
+        while jobs.status(id).running {
+            assert!(started.elapsed() < Duration::from_secs(5), "prepare didn't finish");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        jobs.status(id)
+    }
+
+    fn numbers(engine: &GatedEngine) -> Vec<u32> {
+        engine.spoken().iter().map(|text| text[..4].parse().unwrap()).collect()
+    }
+
+    /// The rest of a chapter must not wait for ever for one sentence; the player leaves it out, too.
+    #[test]
+    fn a_sentence_that_the_voice_cannot_read_is_left_out_and_three_in_a_row_stop() {
+        let document = book(6);
+        let prepared = |failing: &[u32], name| {
+            let (jobs, engine, _) = jobs_for(&document);
+            let texts: Vec<&str> = failing.iter().map(|id| document.blocks[*id as usize].sentences[0].text.as_str()).collect();
+            engine.fail_on(&texts, name);
+            jobs.start(args(&document, 0, 5)).unwrap();
+            let PrepareStatus { ready, total, running } = wait_until_done(&jobs, &document.id);
+            assert_eq!((total, running), (6, false));
+            (ready, numbers(&engine))
+        };
+        assert_eq!(prepared(&[1, 2, 4], ErrorName::SpeechSynthesisFailed), (6, vec![0, 3, 5]));
+        assert_eq!(prepared(&[1, 2, 3], ErrorName::SpeechSynthesisFailed), (3, vec![0]));
+        assert_eq!(prepared(&[1], ErrorName::SpeechEngineUnavailable), (1, vec![0]), "a voice that is gone");
+    }
+
+    #[test]
+    fn a_range_is_made_into_the_cache_skipping_what_is_cached_and_stays_pinned() {
+        let document = book(6);
+        let (jobs, engine, cache) = jobs_for(&document);
         let cached = AudioKey {
             document_id: document.id.clone(),
             cleaner_version: 1,
             engine_id: engine.id().to_string(),
             voice_id: VoiceId::new("af_heart"),
             sentence_id: SentenceId(2),
+            correction: None,
         };
         cache.put(&cached, b"cached").unwrap();
         // Only the read-ahead rests while nobody listens.
         jobs.deps.worker.listener_paused();
 
-        let args = PrepareArgs {
-            document_id: document.id.clone(),
-            voice_id: VoiceId::new("af_heart"),
-            read_aloud: ReadAloud::default(),
-            from: SentenceId(1),
-            to: SentenceId(3),
-        };
-        assert_eq!(jobs.start(args).unwrap().total, 3);
+        assert_eq!(jobs.start(args(&document, 1, 3)).unwrap().total, 3);
 
-        let started = Instant::now();
-        while jobs.status(&document.id).running {
-            assert!(started.elapsed() < Duration::from_secs(5), "prepare didn't finish");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert_eq!(jobs.status(&document.id).ready, 3);
-        let spoken: Vec<u32> = engine.spoken().iter().map(|text| text[..4].parse().unwrap()).collect();
-        assert_eq!(spoken, [1, 3]);
+        assert_eq!(wait_until_done(&jobs, &document.id).ready, 3);
+        assert_eq!(numbers(&engine), [1, 3]);
         assert_eq!(cache.pins(), [(document.id.clone(), 1, 3)]);
         jobs.cancel(&document.id).unwrap();
         assert!(cache.pins().is_empty());

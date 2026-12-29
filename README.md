@@ -1,7 +1,8 @@
 # Lectrice
 
 A free reader that reads PDFs aloud on your own computer, in the spirit of Speechify. Open a PDF, and Lectrice cleans it into a calm reading view and
-reads it with a natural voice (Kokoro), sentence by sentence. No account and no cloud: nothing leaves your machine. The internet is needed once, for the voice.
+reads it with a natural voice (Kokoro), sentence by sentence. No account and no cloud: nothing leaves your machine, unless you pair your phone with your
+computer: then the phone's sentences go to the computer and the speech comes back, inside your own network. The internet is needed once, for the voice.
 
 ![The reading view with the chapter list and the sentence that is being read](design/screens/readme-reader-light.png)
 
@@ -36,7 +37,7 @@ It is made for books, manuals, reports and papers in English that have real text
 
 ## Run the web version
 You need Rust 1.92 or newer, g++, Node.js 22 or newer, and ffmpeg for audiobooks. Get the voice model and PDFium first:
-- [kokoro-multi-lang-v1_0.tar.bz2](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2), unpacked into `models/kokoro-multi-lang-v1_0/`
+- [kokoro-multi-lang-v1_0.tar.bz2](https://github.com/kia-salvati/lectrice/releases/download/model-kokoro-full-quality-v1/kokoro-multi-lang-v1_0.tar.bz2), unpacked into `models/kokoro-multi-lang-v1_0/`
 - PDFium as described in [backend/README.md](backend/README.md)
 
 ```bash

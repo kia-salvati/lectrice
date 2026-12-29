@@ -14,6 +14,11 @@
   max-width: calc(100% - 2rem);
   z-index: var(--z-pill);
 }
+/* As high as with the three buttons. */
+.finished { min-height: calc(44px + .6rem + 2px); }
+.finished .status { padding-left: .6rem; }
+/* Still there, so the focus finds its way back when the dialog closes. */
+.unseen { opacity: 0; }
 .pill .pillButton { width: 36px; height: 36px; }
 .pill .pillPlay { width: 44px; height: 44px; }
 .status {

@@ -12,7 +12,7 @@ can be made again go where Android may clear them; the user's books and finished
 ## 2. User flow
 
 1. **In Android's Settings** → Apps → Lectrice → Storage the user sees "App size", "User data", "Cache" and "Total"
-   (AOSP labels; Samsung's wording is UNVERIFIED). "Cache" is our audio cache (plus covers and voice samples).
+   (AOSP labels; Samsung's wording is UNVERIFIED). "Cache" is our audio cache (plus voice samples).
    - **Clear cache** (system button) deletes it. Nothing else is lost; audio is made again when needed.
    - **Clear storage** (system button) opens **our Storage screen** (T3) instead of wiping everything (§3.3).
 2. **In Lectrice:** Settings → **Storage · 1.2 GB** › → the Storage screen (T3):
@@ -30,11 +30,11 @@ can be made again go where Android may clear them; the user's books and finished
 
 | What | Where | Shown in Android's Settings as | Cleared by "Clear cache"? | Android may delete it on low storage? | Why there |
 |---|---|---|---|---|---|
-| Voice models (`fp32`, `int8`) | `filesDir/models/<bundleId>/` | User data | no | no | big, slow to download again |
-| Library (`original.pdf`, `document.json`, `meta.json` incl. the reading position) | `filesDir/lectrice/library/<docId>/` | User data | no | no | the user's books and places |
+| Voice models (Fast, Full quality, Small: file 01 §3.1) and unfinished downloads of them | `filesDir/models/<model id>/`, `filesDir/models/.download/` | User data | no | no | big, slow to download again |
+| Library (`original.pdf`, `document.json`, `meta.json` incl. the reading position, `length.json`: how much there is to read) | `filesDir/lectrice/library/<docId>/` | User data | no | no | the user's books and places |
+| The words that were switched off (file 16 §3.7) | `filesDir/lectrice/corrections.json` | User data | no | no | tiny; the user's choice |
 | **Audio cache** (sentence clips) | **`cacheDir/lectrice/audio/…`** (moved from `filesDir`, core C29) | **Cache** | **yes** | **yes** | made again from the text at any time; the user asked to see and clear it from the system |
-| Voice samples | `cacheDir/lectrice/samples/<engineId>/<voiceId>.v1.wav` (C16) | Cache | yes | yes | made again on the next tap |
-| Cover tiles | `cacheDir/covers/<docId>.png` (file 02) | Cache | yes | yes | drawn again when missing |
+| Voice samples, also those for the pauses | `cacheDir/lectrice/samples/<engineId>/` (C16, file 16 §7) | Cache | yes | yes | made again on the next tap |
 | Import temp | `cacheDir/import/<uuid>.pdf` (file 03) | Cache | yes | yes | deleted after each import anyway |
 | Export parts (unfinished exports) | `filesDir/lectrice/exports/parts/<exportId>/` | User data | no | no | hours of work; must survive until the export is done |
 | Finished exports (not yet saved) | `filesDir/lectrice/exports/<docId>/<name>.m4b` (file 10 §3.8) | User data | no | no | see §3.4 |
@@ -120,6 +120,9 @@ Pushed from Settings → **Storage** (the row shows the total, e.g. "1.2 GB used
 Top bar "Storage" (back arrow; ✕ when opened from the system). One scrolling column, Quiet rows (48–72 dp), section headers
 as Settings (file 11).
 
+The heard book reads on here, with the small player at the bottom; the last row can be scrolled free of it (file 25 §3.5). Opened from
+the system, the screen has no small player and no messages of the app. The voice reads on there, too, until its book is removed.
+
 **Summary card** (`bg2`, radius 12, padding 16):
 
 - line 1 `title-m`: "{total} used by Lectrice" where total = `StorageStats.getAppBytes() + getDataBytes()` for our own
@@ -128,17 +131,17 @@ as Settings (file 11).
 - line 2 `body-s` `fg2`: "{free} free on this phone" = `getAllocatableBytes(getUuidForPath(filesDir))`.
 - a 8 dp stacked bar (radius full) with 5 segments in the order of the sections: Voice models, Books, Audio cache, Exports,
   App & other (APK, native libraries, settings: the rest of the total). Colours: the 6 cover hues (file 02 §3.4) in a fixed
-  order; a legend below as `caption` chips "● Voice models 370 MB". The bar is decorative for TalkBack (the rows carry the
+  order; a legend below as `caption` chips "● Voice models 169 MB". The bar is decorative for TalkBack (the rows carry the
   numbers).
 
 **Sections:**
 
 | Section | Rows | Tap | Numbers from |
 |---|---|---|---|
-| Voice models | one per installed bundle: "Full quality" / "370 MB · in use"; a downloading bundle shows its progress | › model page (file 11 §3.2) | directory size of `filesDir/models/<bundleId>/` (Kotlin walk, off the main thread) |
+| Voice models | one per installed model: "Fast" / "Kokoro 82M v1.0 · 169 MB · in use" | › model page (file 11 §3.2) | the installed size that the app's list of models names (file 01 §3.1) |
 | Books | header row "3 books · 48 MB, plus 212 MB of audio"; then one row per book, **largest total first**: cover tile 40 × 56 · title · meta "PDF and text 16 MB · audio 212 MB" | → book sheet T3b | `storage_usage().documents[]` (C15: `library_bytes`, `cache_bytes` per book) |
 | Audio cache | 4 dp bar "312 MB of 1 GB" · text button "Clear audio cache" · note `body-s` `fg2` **new** "Audio is made again when it's needed. Android may also clear it when the phone is low on space." | button: clear at once + snackbar "Cleared 312 MB." | `storage_usage().cache_bytes` |
-| Exported audiobooks | one row per export file, newest first: `audio_file` icon · title · meta "Heart · 1.5× · 154 MB · In Lectrice" or "… · In Audiobooks"; an unfinished export: "Exporting · 42 % · 120 MB so far" | → export sheet T3c | `list_all_exports()` (C19: `file_bytes`, `location`, parts bytes) |
+| Exported audiobooks | one row per export file, newest first: `audio_file` icon · title · meta "Heart · 1.5× · 154 MB · In Lectrice" or "… · In Audiobooks"; an unfinished export: "Exporting · 42 % · 120 MB so far", or "Waiting", "Waiting for the voice" or "Paused" in place of "Exporting" (file 10 §3.7) | → export sheet T3c | `list_all_exports()` (C19: `file_bytes`, `location`, parts bytes) |
 | Phone | "Free up space on the phone" › | the system page `StorageManager.ACTION_MANAGE_STORAGE` (+ `EXTRA_REQUESTED_BYTES` when opened from the export's "not enough space") | — |
 | | "Delete all Lectrice data" (`errFg`) | dialog T3d (§3.6) | — |
 
@@ -147,9 +150,12 @@ none).
 
 **Book sheet (T3b)** (modal bottom sheet, title = the book title, 2 lines):
 
-- "Clear this book's audio · 212 MB" → no confirm (regenerable) → `clear_document_audio(docId)` (C28) → snackbar **new**
-  "Cleared 212 MB of audio." If the book is playing, playback continues (the next sentences are made again).
-- "Remove from library" (`errFg`) → the remove flow of file 21 (confirm + undo).
+- "Clear this book's audio · 212 MB" → no confirm (regenerable) → `clear_document_audio(docId)` (C28); the numbers change in place. If
+  the book is playing, playback continues (the next sentences are made again).
+- "Remove from library" (`errFg`) → the question of file 21 §3.1, also with "The voice stops reading it." while the book is listened
+  to, and with "Its export in progress is cancelled." **Here there is no Undo,** and the question says so: "This can’t be undone, but
+  you can open the PDF again later." After "Remove" this book goes for good, and only this one: a book that was removed in the Library
+  a moment ago keeps its Undo (file 21 §3.3). Its exported audiobooks stay; the question says that they can be deleted below.
 
 **Export sheet (T3c)** (title = the export's book title; line 2 the summary "Heart · Full quality · 1.5× · 154 MB"):
 
@@ -158,8 +164,8 @@ none).
 | Open | done | `ACTION_VIEW`, `audio/mp4`, FileProvider or MediaStore URI with read grant → the system chooser of audio players |
 | Share | done | as file 10 §3.9 |
 | Save to Audiobooks | done and in Lectrice | the move of §3.4; then the row reads "In Audiobooks" |
-| Go to the export | unfinished | opens the reader of that book with its export page (file 10) |
-| Delete (`errFg`) | done, failed, cancelled | dialog **new** "Delete this audiobook?" / "This deletes the file from your phone (154 MB)." / "Cancel" · "Delete" → in Lectrice: `delete_export(id)` (C19); in Audiobooks: `ContentResolver.delete(uri)` of our own item, then `delete_export(id)`. A saved file the user already deleted in the Files app: the record is dropped silently. |
+| "To delete it, cancel the export on its page." | unfinished | a note, no button |
+| Delete (`errFg`) | done | dialog **new** "Delete this audiobook?" / "This deletes the file from your phone (154 MB)." / "Cancel" · "Delete" → in Lectrice: `delete_export(id)` (C19); in Audiobooks: `ContentResolver.delete(uri)` of our own item, then `delete_export(id)`. A saved file the user already deleted in the Files app: the record is dropped silently. |
 
 An unfinished export can't be deleted here (cancel it on its page, file 10).
 
@@ -199,9 +205,9 @@ An unfinished export can't be deleted here (cancel it on its page, file 10).
   (it makes them again); its parts are in `filesDir` and stay.
 - **"Clear storage" pressed while Lectrice plays in the background:** our screen opens over Settings; playback continues
   (same process).
+- **A book is removed here while its reader is open below:** that reader closes; this screen stays.
 - **A book is removed while its audio is being cleared:** the remove (file 21) wins; the clear is a no-op.
-- **A saved audiobook deleted in the Files app:** the next listing finds the MediaStore URI gone and drops the record
-  (logged with the export id).
+- **A saved audiobook deleted in the Files app:** its row says "File deleted or moved".
 - **Low storage while moving to Audiobooks:** the pending item is deleted, the private file stays, snackbar with the
   `StorageFull` text.
 - **Phone with adoptable/SD storage:** everything lives on internal storage (`UUID_DEFAULT`); Lectrice offers no move.
@@ -221,7 +227,7 @@ An unfinished export can't be deleted here (cancel it on its page, file 10).
 - Paths as §3.1. The core gets two roots from the ffi `CoreConfig`: `data_dir = filesDir/lectrice` and the new
   `cache_dir = cacheDir/lectrice` (C29).
 - Export records gain `location` (`AppStorage(path)` | `Shared(uri)`) (C19).
-- Auto Backup: unchanged (settings only; file 17 §3.7).
+- No cloud backup. What a move to a new phone takes along: file 17 §3.7.
 - Nothing new in DataStore.
 
 ## 8. Decisions and open questions
@@ -229,12 +235,12 @@ An unfinished export can't be deleted here (cancel it on its page, file 10).
 | Decision | By | When |
 |---|---|---|
 | Cache and exports visible in Android's app Settings; a Storage screen in Lectrice | user | 2026-10-24 |
-| Audio cache (and samples, covers) in `cacheDir`, shown as "Cache", cleared by the system's "Clear cache" | Opus, from the user's request (reverses file 08's earlier `filesDir` choice) | 2026-10-24 |
+| Audio cache (and samples) in `cacheDir`, shown as "Cache", cleared by the system's "Clear cache" | Opus, from the user's request (reverses file 08's earlier `filesDir` choice) | 2026-10-24 |
 | `manageSpaceActivity` → our Storage screen, with "Delete all Lectrice data" for a real reset | Opus | 2026-10-24 |
 | Exports: app storage first, "Save to Audiobooks" **moves** (no double space); "Save as…" copies | Opus (recommendation) | 2026-10-24 |
 | Export parts stay in `filesDir` | Opus | 2026-10-24 |
 
-Open: README question 1 (move vs copy on "Save to Audiobooks").
+No open questions ("Save to Audiobooks" moves the file: user, 2026-10-24).
 
 ## 9. Done when
 
@@ -245,6 +251,9 @@ Open: README question 1 (move vs copy on "Save to Audiobooks").
 - [ ] Filling the phone (a test file) makes Android delete our clips first; playback recovers; no crash.
 - [ ] Save to Audiobooks moves the file: Lectrice's "User data" drops by its size; the Files app and an audiobook app show it.
 - [ ] Delete in T3c removes the file in both places (Lectrice and Audiobooks).
+- [ ] The row of an export that is paused or waits says so, and never "Exporting".
+- [ ] While a book is read, the small player stands on this screen and covers no row for good; removing that book asks with "The voice
+      stops reading it." and ends both.
 - [ ] "Delete all Lectrice data" leaves the app as freshly installed; saved audiobooks remain.
 - [ ] No book title or file name in logs (ids and byte counts only).
 

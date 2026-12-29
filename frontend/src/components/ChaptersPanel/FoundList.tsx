@@ -1,9 +1,11 @@
-import { useEffect, useMemo } from 'react';
+import { memo, useEffect, useMemo } from 'react';
 import type { BookSearch } from '../../hooks/useBookSearch';
+import type { FoundSteps } from '../../hooks/useFoundSteps';
 import controls from '../../styles/controls.module.css';
 import type { FoundPlace } from '../../types/api';
 import type { TocEntry } from '../../types/document';
 import { findSpans } from '../../utils/fold';
+import { countText } from '../../utils/foundText';
 import { formatCount } from '../../utils/numbers';
 import { formatPageMarker } from '../../utils/pages';
 import { useAnnounce } from '../Announcer/useAnnounce';
@@ -12,28 +14,36 @@ import styles from './FoundList.module.css';
 
 interface FoundListProps {
   search: BookSearch;
+  steps: FoundSteps;
   toc: readonly TocEntry[];
-  currentSentenceId: number | null;
   pageLabelOf: (pageIndex: number) => string;
+  /** A chapter or a bookmark with a note. A place in the text is only shown (`steps`). */
   onSelect: (sentenceId: number) => void;
 }
 
-/** The core counts no further. */
-const MOST_COUNTED = 9_999;
 const NO_NOTES: readonly FoundPlace[] = [];
-const countText = (total: number): string => (total > MOST_COUNTED ? `${formatCount(MOST_COUNTED)}+` : formatCount(total));
 
-interface FoundRowProps { before: string; match: string; after: string; pageLabel: string; isHere: boolean; onSelect: () => void; }
+interface FoundRowProps {
+  before: string;
+  match: string;
+  after: string;
+  pageLabel: string;
+  /** The page shows this place. */
+  isHere?: boolean;
+  /** Given back to `onSelect`, which stays the same function, so a step draws two rows of a thousand. */
+  id: number;
+  onSelect: (id: number) => void;
+}
 
-const FoundRow = ({ before, match, after, pageLabel, isHere, onSelect }: FoundRowProps) => (
-  <li className={isHere ? `${styles.row} ${styles.here}` : styles.row} data-panel-line>
-    <button type="button" className={styles.text} data-panel-row aria-current={isHere ? 'location' : undefined} onClick={onSelect}>{before}<b>{match}</b>{after}<span className={panel.srOnly}>, page {pageLabel}</span></button>
+const FoundRow = memo(({ before, match, after, pageLabel, isHere = false, id, onSelect }: FoundRowProps) => (
+  <li className={isHere ? `${styles.row} ${styles.here}` : styles.row} data-panel-line data-found-here={isHere || undefined}>
+    <button type="button" className={styles.text} data-panel-row aria-current={isHere ? 'true' : undefined} onClick={() => onSelect(id)}>{before}<b>{match}</b>{after}<span className={panel.srOnly}>, page {pageLabel}</span></button>
     <span className={styles.page} aria-hidden="true">{formatPageMarker(pageLabel)}</span>
   </li>
-);
+));
 
 /** What the field finds: chapters by their title, bookmarks by their note, then places in the text, each in the order of the book. */
-export const FoundList = ({ search, toc, currentSentenceId, pageLabelOf, onSelect }: FoundListProps) => {
+export const FoundList = ({ search, steps: { shown, choose }, toc, pageLabelOf, onSelect }: FoundListProps) => {
   const { foldedQuery, results, isSearching, error, query } = search;
   const announce = useAnnounce();
   const chapters = useMemo(() => toc.flatMap((entry) => {
@@ -54,7 +64,7 @@ export const FoundList = ({ search, toc, currentSentenceId, pageLabelOf, onSelec
         <>
           <h3 className={panel.group}>Chapters · {formatCount(chapters.length)}</h3>
           <ul className={panel.list}>
-            {chapters.map(({ entry, ...parts }) => <FoundRow key={entry.id} {...parts} pageLabel={pageLabelOf(entry.pageIndex)} isHere={false} onSelect={() => onSelect(entry.sentenceId)} />)}
+            {chapters.map(({ entry, ...parts }) => <FoundRow key={entry.id} {...parts} pageLabel={pageLabelOf(entry.pageIndex)} id={entry.sentenceId} onSelect={onSelect} />)}
           </ul>
         </>
       )}
@@ -63,17 +73,21 @@ export const FoundList = ({ search, toc, currentSentenceId, pageLabelOf, onSelec
         <>
           <h3 className={panel.group}>In your notes · {formatCount(notes.length)}</h3>
           <ul className={isSearching ? `${panel.list} ${styles.old}` : panel.list}>
-            {notes.map((place) => <FoundRow key={place.sentenceId} before={place.before} match={place.match} after={place.after} pageLabel={pageLabelOf(place.pageIndex)} isHere={false} onSelect={() => onSelect(place.sentenceId)} />)}
+            {notes.map((place) => <FoundRow key={place.sentenceId} before={place.before} match={place.match} after={place.after} pageLabel={pageLabelOf(place.pageIndex)} id={place.sentenceId} onSelect={onSelect} />)}
           </ul>
         </>
       )}
       {results !== null && results.total > 0 && (
         <>
           <h3 className={panel.group}>In the text · {countText(results.total)}</h3>
+          {results.first > 0 && <button type="button" className={`${controls.button} ${styles.more}`} disabled={search.isLoadingMore} onClick={search.loadEarlier}>{search.isLoadingMore ? 'Loading…' : 'Show earlier ones'}</button>}
           <ul className={isSearching ? `${panel.list} ${styles.old}` : panel.list}>
-            {results.items.map((place, at) => <FoundRow key={at} before={place.before} match={place.match} after={place.after} pageLabel={pageLabelOf(place.pageIndex)} isHere={place.sentenceId === currentSentenceId} onSelect={() => onSelect(place.sentenceId)} />)}
+            {results.items.map((place, at) => {
+              const index = results.first + at;
+              return <FoundRow key={index} before={place.before} match={place.match} after={place.after} pageLabel={pageLabelOf(place.pageIndex)} isHere={index === shown?.index} id={index} onSelect={choose} />;
+            })}
           </ul>
-          {results.items.length < results.total && <button type="button" className={`${controls.button} ${styles.more}`} disabled={search.isLoadingMore} onClick={search.loadMore}>{search.isLoadingMore ? 'Loading…' : 'Show more'}</button>}
+          {results.first + results.items.length < results.total && <button type="button" className={`${controls.button} ${styles.more}`} disabled={search.isLoadingMore} onClick={search.loadMore}>{search.isLoadingMore ? 'Loading…' : 'Show more'}</button>}
         </>
       )}
       {isNothingFound && !isSearching && <p className={panel.noMatch}>Nothing found for “{query.trim()}”.</p>}

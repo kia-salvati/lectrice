@@ -181,7 +181,7 @@ Kokoro's random noise doesn't matter) and the **reference audio** of the fp32 CP
 
 ### 3.5 Fallback to the CPU (any NPU error)
 
-**What counts as an NPU error:** the core error `SpeechAcceleratorFailed` (2004, new, core C33) raised by the NPU adapter
+**What counts as an NPU error:** the core error `SpeechAcceleratorFailed` (new, core C33; its number 2004 is taken since core 0.6, file 19) raised by the NPU adapter
 when `:npu` reports any failure, when the Binder call fails (`DeadObjectException`, `RemoteException`), when the service
 can't bind within 5 s, when a window takes longer than its watchdog (**8 s** per window; `:npu` cancels the ORT run with
 `RunOptions.setTerminate`), or when the sanity guard fails (non-finite samples, all-silent output for a non-silent token
@@ -371,7 +371,7 @@ allow-listed chips), and it never names Qualcomm logos (review §3b): plain word
 - **Memory:** `:npu` holds `front.onnx` + all contexts (the test's VmHWM was 1.73 GB with **both** the NPU and a CPU
   vocoder loaded; NPU only: UNVERIFIED, spike N3). The main process unloads its CPU engine while the NPU is active.
   `onTrimMemory` ≥ BACKGROUND while not playing → unbind `:npu` (file 08 rule 4 applies to it).
-- **Idle:** no playback and no job for 5 min → unbind `:npu` too (Android then kills it); the next play rebinds (context
+- **Idle:** when the engine is unloaded for want of use (file 08 §3.3) → unbind `:npu` too (Android then kills it); the next play rebinds (context
   load ~4 s: the first sentence shows "Preparing audio…" a bit longer than on the CPU).
 - **The user installs the normal APK over the NPU one:** the NPU files stay in `filesDir` (unused; the Storage screen
   shows them with "Remove NPU files") so going back doesn't download again. Settings shows NormalEdition.

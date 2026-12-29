@@ -1,40 +1,28 @@
-import { firstBlockBelow } from './blocksInView.ts';
+import { firstTextBlockBelow } from './blocksInView.ts';
 
 const isInView = (element: Element): boolean => {
   const { top, bottom } = element.getBoundingClientRect();
   return bottom > 0 && top < window.innerHeight;
 };
 
-const firstBlockInView = (): Element | null => {
-  const blocks = document.querySelectorAll('[data-block-index]');
-  return blocks[firstBlockBelow(blocks, 0)] ?? null;
-};
-
-/** The sentence being read, or, scrolled away from it, the first text in the window. Null outside a book. */
-const placeToKeep = (): Element | null => {
+/** The sentence being read, or, scrolled away from it, the first text in the window. Undefined outside a book. */
+const placeToKeep = (): Element | undefined => {
   const reading = document.querySelector('[data-sentence-id][aria-current]');
-  return reading !== null && isInView(reading) ? reading : firstBlockInView();
+  return reading !== null && isInView(reading) ? reading : firstTextBlockBelow(document, 0);
 };
 
-/** Later frames, too: blocks that come into view give up their estimated height for the real one. */
-const FRAMES_TO_SETTLE = 3;
+/** Puts the place back to its height in the window, and says how far it still is from there: a page is scrolled by whole pixels, and not past its ends. */
+export type PutBack = () => number;
 
-/** Changes how large the text is while what the reader looks at stays at the same height in the window. */
-export const keepPlaceWhile = (change: () => void): void => {
+/** Remembers the height at which what the reader looks at stands in the window. */
+export const holdPlace = (): PutBack => {
   const place = placeToKeep();
-  if (place === null) {
-    change();
-    return;
-  }
+  if (place === undefined) return () => 0;
   const { top } = place.getBoundingClientRect();
-  const putBack = () => window.scrollBy({ top: place.getBoundingClientRect().top - top, behavior: 'instant' });
-  change();
-  putBack();
-  let framesLeft = FRAMES_TO_SETTLE;
-  const settle = () => {
-    putBack();
-    framesLeft -= 1;
-    if (framesLeft > 0) requestAnimationFrame(settle);
+  const offset = () => place.getBoundingClientRect().top - top;
+  return () => {
+    const by = Math.round(offset());
+    if (by !== 0) window.scrollBy({ top: by, behavior: 'instant' });
+    return offset();
   };
-  requestAnimationFrame(settle);
 };

@@ -26,6 +26,13 @@ pub const CLIP_CHUNK_BYTES: usize = 60_000;
 
 pub const MAX_ITEMS_PER_BATCH: usize = 32;
 pub const MAX_TEXT_BYTES: usize = 4 * 1024;
+/// The longest text a computer speaks for a phone, as [`spoken_length`]; the phone speaks a longer one itself. The slowest voice says so much
+/// within [`MAX_CLIP_SECONDS`], also with many numbers and abbreviations: of a longer text the clip may be too long to send, and the voice would
+/// have worked for nothing. (Only a text of nothing but initials is said more slowly.)
+pub const MAX_SPOKEN_LENGTH: usize = 1_500;
+/// So long the voice works for such a text on a busy laptop (20 to 38 seconds were measured, and 50 beside a build and a whole test suite).
+/// Nothing can go before a sentence that has begun, so it is also the longest wait of everybody else at the computer.
+pub const LONGEST_SENTENCE_WORK: Duration = Duration::from_secs(45);
 /// Device names, app versions, engine ids, revisions, voice ids, error names.
 pub const MAX_SHORT_TEXT_BYTES: usize = 128;
 /// Device and computer names, in characters.
@@ -65,11 +72,18 @@ pub const PAIR_PSK_INFO: &[u8] = b"lectrice-pair-v1";
 pub const MAX_PAIRED_PHONES: usize = 8;
 pub const MAX_PAIRED_COMPUTERS: usize = 4;
 
-/// A paired phone's budget, so it can't starve the computer's own read-ahead and exports: after
-/// this many urgent items in a row from one phone, its next urgent item waits like a fill item; and at most this many
-/// items per minute per phone (more are answered `ItemFailed` / `HelperBusy`).
+/// A paired phone's budget, so it can't starve the computer's own read-ahead and exports: after this many urgent items in
+/// a row from one phone, its next urgent item waits like a fill item; and a phone that had this many items made within a
+/// minute waits while the computer has speech of its own to make. A computer with nothing else to do makes them all:
+/// a fast one gets through the budget in seconds, and a phone doesn't ask again for what was refused.
 pub const PHONE_URGENT_IN_A_ROW: u32 = 4;
 pub const PHONE_ITEMS_PER_MINUTE: usize = 240;
+/// While the computer has speech of its own to make, a phone may use one second in so many of its voice, however long the sentences are.
+pub const PHONE_SHARE_OF_WORK: u32 = 2;
+/// So much a phone may be ahead of its share before its plan waits, and before the sentences its player needs now are refused. The second has
+/// room for the longest sentence on top, so that a plan never takes the room of those.
+pub const PHONE_WORK_AHEAD: Duration = Duration::from_secs(15);
+pub const PHONE_URGENT_WORK_AHEAD: Duration = PHONE_WORK_AHEAD.saturating_add(LONGEST_SENTENCE_WORK);
 /// What one phone may have waiting on the computer. The phone's own flow control keeps a
 /// dozen items in flight; a phone that ignores it gets `HelperBusy` for the items past this many waiting ones.
 pub const MAX_QUEUED_ITEMS_PER_PHONE: usize = 256;
@@ -80,12 +94,23 @@ pub const CLIP_BACKLOG_BYTES: usize = 8 * 1024 * 1024;
 /// the session ends, so a phone that only sends can't grow the computer's memory.
 pub const MAX_OUTBOX_BYTES: usize = 16 * 1024 * 1024;
 
+/// A phone's messages are read at this pace, after so many at once. It asks for a sentence when it gets one and says every five seconds that it
+/// is there, so only one that floods has to wait; its connection stays.
+pub const MESSAGES_PER_SECOND: u32 = 100;
+pub const MESSAGES_AT_ONCE: u32 = 1_000;
+/// Log lines a minute about what phones do; the next one says how many were left out.
+pub const PHONE_LOG_LINES_PER_MINUTE: u32 = 60;
+
 /// The server's guards against floods. Session (IK) failures are counted per source address and never
 /// lock out pairing or other phones.
 pub const MAX_HALF_OPEN_CONNECTIONS: usize = 16;
 /// Handshakes under way from one address, so one machine can't hold every half-open slot.
 pub const MAX_HALF_OPEN_PER_ADDRESS: usize = 4;
+/// Phones with a session.
 pub const MAX_SESSIONS: usize = 8;
+/// Sessions of one phone that are ending while it opens the next. They are cut at once and gone in a fraction of a second, and a phone waits
+/// at least a second between two connections, so only one that comes back much too fast has more.
+pub const MAX_ENDING_SESSIONS: usize = 3;
 pub const FAILED_HANDSHAKES_BEFORE_BACKOFF: u32 = 3;
 pub const HANDSHAKE_BACKOFF: Duration = Duration::from_secs(60);
 /// Addresses the back-off remembers; the oldest entry goes first (a machine can take many addresses).
@@ -158,12 +183,39 @@ mod tests {
         assert_eq!(max_clip_samples(0, rate), u64::from(MIN_CLIP_BOUND_SECONDS) * u64::from(rate));
     }
 
+    /// Measured with sentences of about this length in the slowest voice: so much of the spoken length it says in a second of sound (with many
+    /// abbreviations; 14.6 with numbers, 15 with prose), and so much was made in a second of work on a busy laptop.
+    /// `lectrice-infra/tests/longest_sentence.rs` measures it again.
+    #[test]
+    fn the_longest_sentence_fits_its_clip_in_the_slowest_voice_and_the_time_that_is_kept_for_it() {
+        const SAID_IN_A_SECOND: f64 = 13.3;
+        const MADE_IN_A_SECOND: f64 = 40.0;
+        let longest = MAX_SPOKEN_LENGTH as f64;
+        assert!(longest / SAID_IN_A_SECOND < f64::from(MAX_CLIP_SECONDS));
+        assert!(longest / MADE_IN_A_SECOND < LONGEST_SENTENCE_WORK.as_secs_f64());
+        assert_eq!(max_clip_samples(MAX_SPOKEN_LENGTH, 1), u64::from(MAX_CLIP_SECONDS), "and nothing else makes the clip too long");
+    }
+
     /// A short line of numbers is read slowly: an address of 18 characters takes about 12 seconds.
     #[test]
     fn a_short_sentence_of_numbers_has_room_for_its_words() {
         let rate = 24_000;
         assert!(max_clip_samples(spoken_length("192.168.100.254/30"), rate) >= 16 * u64::from(rate));
         assert_eq!(spoken_length("Lamp"), 4);
+    }
+
+    /// Since commas are as long as the voice makes them, clips are longer. The slowest voice, measured with lists that are nearly all commas:
+    /// the numbers from 1 to 40, a version number, the alphabet, and 40 words. (A clip that doesn't fit is only made on the phone.)
+    #[test]
+    fn whole_commas_have_room() {
+        let numbers: Vec<String> = (1..=40).map(|number| number.to_string()).collect();
+        let letters: Vec<String> = ('A'..='Z').map(String::from).collect();
+        let version = numbers[..20].join(".");
+        for (text, seconds) in
+            [(numbers.join(", "), 29.5), (version, 16.7), (letters.join(", "), 10.2), (["red", "blue", "tan", "grey"].repeat(10).join(", "), 22.4)]
+        {
+            assert!(max_clip_samples(clip_text_length(&text, PROTOCOL_MINOR), 1_000) as f64 >= seconds * 1_000.0, "{seconds}");
+        }
     }
 
     /// A phone from before the spoken length ends the session at a clip longer than its characters allow.

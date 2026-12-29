@@ -6,7 +6,7 @@ import type { DiskSpace } from '../../types/errors';
 import { waitsToStart } from '../../utils/exportStatus.ts';
 import { formatSpace } from './format.ts';
 
-export type DesktopExportPhase = 'unavailable' | 'idle' | 'starting' | 'queued' | 'waitingForModel' | 'running' | 'paused' | 'noSpace' | 'storageFull' | 'failed' | 'done' | 'moving' | 'saved' | 'saveFailed' | 'fileGone' | 'cancelled';
+export type DesktopExportPhase = 'unavailable' | 'idle' | 'starting' | 'queued' | 'waitingForModel' | 'waitingForVoice' | 'running' | 'paused' | 'noSpace' | 'storageFull' | 'failed' | 'done' | 'moving' | 'saved' | 'saveFailed' | 'fileGone' | 'cancelled';
 
 /** What happened after the file was ready: a move under way, a failed move, a reveal that found no file, or a file manager that didn't start. */
 export type ExportSaveState = { kind: 'idle' } | { kind: 'moving' } | { kind: 'failed'; storageFull: boolean } | { kind: 'fileGone' } | { kind: 'revealFailed' };
@@ -14,7 +14,7 @@ export type ExportSaveState = { kind: 'idle' } | { kind: 'moving' } | { kind: 'f
 /** A file manager that didn't start is told by the toast only; the panel keeps showing the file. */
 const SAVE_PHASE: Record<ExportSaveState['kind'], DesktopExportPhase | null> = { idle: null, revealFailed: null, moving: 'moving', failed: 'saveFailed', fileGone: 'fileGone' };
 
-const PAUSE_PHASE: Partial<Record<PauseReason, DesktopExportPhase>> = { user: 'paused', storageFull: 'storageFull' };
+const PAUSE_PHASE: Partial<Record<PauseReason, DesktopExportPhase>> = { user: 'paused', storageFull: 'storageFull', engineSwitch: 'waitingForVoice' };
 
 /**
  * One phase for the desktop export panel. No exporter wins over everything; then a start in flight, or one refused for
@@ -37,9 +37,9 @@ export const desktopExportPhase = (job: AudioExport | null, isStarting: boolean,
   return job.status;
 };
 
-/** "Heart voice · Fast · code and tables: cue only, footnotes: not read · about 8 h of audio"; what isn't known without a voice is left out. */
+/** "Heart voice · Fast · code and tables: cue only, footnotes: not read · about 8 h of audio"; what isn't known, without a voice or without the text of the book, is left out. */
 export const exportChoicesText = ({ voiceName, modelName, readAloud, durationText }: { voiceName: string; modelName: string; readAloud: ReadAloud; durationText: string }): string =>
-  [voiceName && `${voiceName} voice`, modelName, readAloudText(readAloud), `about ${durationText} of audio`].filter(Boolean).join(' · ');
+  [voiceName && `${voiceName} voice`, modelName, readAloudText(readAloud), durationText && `about ${durationText} of audio`].filter(Boolean).join(' · ');
 
 /** Why an export was refused before it started, and what to do. */
 export const noSpaceText = (space: DiskSpace | null): string =>

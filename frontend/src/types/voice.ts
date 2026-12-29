@@ -9,3 +9,6 @@ export interface Voice {
   language: VoiceLanguage;
   gender: VoiceGender;
 }
+
+/** The voice that says its sample. Until the clip is there it is being made. */
+export interface HeardSample { voiceId: string; isPlaying: boolean; }

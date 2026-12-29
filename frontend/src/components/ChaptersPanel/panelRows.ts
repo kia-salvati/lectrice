@@ -15,6 +15,12 @@ export const keepInView = (container: HTMLElement, element: HTMLElement): void =
   if (rect.top < box.top || rect.bottom > box.bottom) centreIn(container, element);
 };
 
+/** The line of the place found that the page shows, if the list has it. */
+export const keepFoundInView = (container: HTMLElement): void => {
+  const row = container.querySelector<HTMLElement>('[data-found-here]');
+  if (row) keepInView(container, row);
+};
+
 /** The title button of a toc entry inside a panel, if it is rendered. */
 export const findTitleButton = (container: HTMLElement, index: number): HTMLButtonElement | null => container.querySelector<HTMLButtonElement>(`[data-toc-index="${index}"]`);
 
@@ -32,6 +38,11 @@ export const panelRows = (container: HTMLElement): HTMLButtonElement[] => Array.
 
 /** The main button of the line (`data-panel-line`) something happened in: itself, or a smaller button beside it. */
 export const rowOf = (target: EventTarget | null): HTMLButtonElement | null => (target instanceof Element ? target.closest('[data-panel-line]')?.querySelector<HTMLButtonElement>('[data-panel-row]') ?? null : null);
+
+/** Into the list, from the field above it. */
+export const focusList = (container: HTMLElement | null): void => {
+  if (container !== null) panelRows(container)[0]?.focus();
+};
 
 /** Moves the focus for ↑ ↓ Home End and says whether it did. ↑ on the first line goes to the field above the list. */
 export const moveBetweenRows = (event: React.KeyboardEvent, container: HTMLElement, field: HTMLElement | null): boolean => {

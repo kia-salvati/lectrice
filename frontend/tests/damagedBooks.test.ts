@@ -40,7 +40,7 @@ test('several books share one line, however many they are', () => {
 test('the library asks for damaged books with the list, and again when a book came in', async () => {
   server.damaged = json({ items: [BIRDS] });
   const library = await renderHook(useLibrary, 0);
-  assert.deepEqual([library.now.recentStatus, library.now.damaged], ['ready', [BIRDS]]);
+  assert.deepEqual([library.now.all.status, library.now.damaged], ['ready', [BIRDS]]);
 
   server.damaged = json({ items: [] });
   await library.rerender(1);
@@ -52,7 +52,7 @@ test('a core that can not say it costs only the line', async (t) => {
   const warn = t.mock.method(console, 'warn', () => {});
   server.damaged = refused('DocumentNotFound', ERROR_CODES.DocumentNotFound, 'Document not found.', 404);
   const library = await renderHook(useLibrary, 0);
-  assert.deepEqual([library.now.recentStatus, library.now.damaged, warn.mock.callCount()], ['ready', [], 1]);
+  assert.deepEqual([library.now.all.status, library.now.damaged, warn.mock.callCount()], ['ready', [], 1]);
   await library.unmount();
 });
 

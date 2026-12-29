@@ -2,13 +2,17 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { api } from '../api';
 import { isAbortError } from '../api/errors';
 import { PREFETCH_AHEAD } from '../config/constants';
+import type { SentenceClip } from '../api/contract';
 import type { DocumentId, ReadAloud } from '../types/document';
+import { clipGapMs } from '../utils/clipGap';
 import { prefetchWindow } from '../utils/playbackOrder';
 import type { PlaybackOrder } from '../utils/playbackOrder';
+import type { PauseStyle } from '../utils/timeLeft';
 import { createSentenceAudioBuffer, holdsSentence } from './sentenceAudioBuffer';
 import type { LoadedAudio, SentenceAudioBuffer } from './sentenceAudioBuffer';
 import type { ClipPlayer } from './clipPlayer';
-import { setPlaybackRate } from './useAudioElement';
+
+const CLIP_GAP_MS = clipGapMs(navigator.userAgent);
 
 interface UseSentenceAudioArgs {
   player: ClipPlayer;
@@ -18,6 +22,9 @@ interface UseSentenceAudioArgs {
   voiceId: string | null;
   rate: number;
   readAloud: ReadAloud;
+  pauses: PauseStyle;
+  /** Another number: some sentences are read in other words now. */
+  correctionsVersion: number;
   /** False: nothing is requested. */
   isEnabled: boolean;
   /** The reader wants to hear the sentence now. Until then its clip is fetched but not put into the element, see `ClipPlayer`. */
@@ -27,8 +34,8 @@ interface UseSentenceAudioArgs {
   onFailed: (cause: unknown) => void;
 }
 
-/** The sentence that was fetched last, in the voice of its buffer. */
-interface FetchedClip { buffer: SentenceAudioBuffer; sentenceId: number; clip: Blob; }
+/** The sentence that was fetched last, in the sound of its buffer. */
+interface FetchedClip { buffer: SentenceAudioBuffer; sentenceId: number; clip: SentenceClip; }
 
 export interface SentenceAudio {
   /** The element holds the current sentence. */
@@ -37,6 +44,8 @@ export interface SentenceAudio {
   isAtHand: boolean;
   /** The same at this moment, for events of the element: they may be about a sentence that was left just now. */
   holdsCurrent: () => boolean;
+  /** So much of the end of what the element holds is the pause before the next sentence, in ms at 1×. */
+  pauseMs: number;
   /** Asks for the current sentence again. */
   reload: () => void;
   /** What the element holds can't be played. */
@@ -44,7 +53,7 @@ export interface SentenceAudio {
 }
 
 /** Fetches the current sentence's audio and the next ones ahead, and puts the current one into the element when it is to be heard. */
-export const useSentenceAudio = ({ player, documentId, order, currentSentenceId, voiceId, rate, readAloud, isEnabled, isWanted, onIn, onFailed }: UseSentenceAudioArgs): SentenceAudio => {
+export const useSentenceAudio = ({ player, documentId, order, currentSentenceId, voiceId, rate, readAloud, pauses, correctionsVersion, isEnabled, isWanted, onIn, onFailed }: UseSentenceAudioArgs): SentenceAudio => {
   const [loaded, setLoaded] = useState<LoadedAudio | null>(null);
   const [fetched, setFetched] = useState<FetchedClip | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
@@ -59,14 +68,19 @@ export const useSentenceAudio = ({ player, documentId, order, currentSentenceId,
     latestRef.current = { rate, isWanted, onIn, onFailed };
   });
   const putIn = useCallback(({ buffer, sentenceId, clip }: FetchedClip, token: number) => {
-    player.put(clip, () => {
-      setPlaybackRate(player.audio, latestRef.current.rate);
-      setInElement({ documentId, buffer, sentenceId, reloadToken: token });
+    player.put(clip.audio, () => {
+      player.setRate(latestRef.current.rate);
+      setInElement({ documentId, buffer, sentenceId, reloadToken: token, pauseMs: clip.pauseMs });
       latestRef.current.onIn();
     });
   }, [player, documentId, setInElement]);
 
-  const buffer = useMemo(() => (voiceId === null ? null : createSentenceAudioBuffer(api.getSentenceAudio, documentId, voiceId)), [documentId, voiceId]);
+  const buffer = useMemo(
+    () => (voiceId === null ? null : createSentenceAudioBuffer(api.getSentenceAudio, { documentId, voiceId, readAloud, pauses, clipGapMs: CLIP_GAP_MS })),
+    // The server knows the corrections: the same request brings other words after a switch.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+    [documentId, voiceId, readAloud, pauses, correctionsVersion],
+  );
   useEffect(() => () => buffer?.clear(), [buffer]);
   const hasAskedRef = useRef(false);
   // The server goes on making the next minutes of a book until it hears that nobody is in it any more, and an export would wait for them.
@@ -75,8 +89,8 @@ export const useSentenceAudio = ({ player, documentId, order, currentSentenceId,
     hasAskedRef.current = false;
     api.stopReadAhead(documentId).catch((cause: unknown) => console.warn('Read-ahead could not be stopped', cause));
   }, [documentId]);
-  // Declared before the load effect so the first request already carries the right rate and switch.
-  useEffect(() => buffer?.setContext({ rate, readAloud }), [buffer, rate, readAloud]);
+  // Declared before the load effect so the first request already carries the right rate.
+  useEffect(() => buffer?.setRate(rate), [buffer, rate]);
 
   // Fetch the current sentence and the next ones. Nothing is requested while the engine is down: health already says so,
   // and every audio request would only fail the same way.
@@ -94,8 +108,8 @@ export const useSentenceAudio = ({ player, documentId, order, currentSentenceId,
     hasAskedRef.current = true;
     const wanted = prefetchWindow(order, currentSentenceId, PREFETCH_AHEAD);
     buffer.keepOnly(wanted);
-    // After a voice change the element goes on with the sentence in the last voice: making it again in the new one
-    // would only keep the next sentences waiting.
+    // After a change of the sound the element goes on with the sentence as it was: making it again would only keep the
+    // next sentences waiting.
     const playsOn = alreadyLoaded && loadedRef.current?.buffer !== buffer;
     const current = playsOn ? Promise.resolve(null) : buffer.get(currentSentenceId);
     current.then((clip) => {
@@ -145,5 +159,5 @@ export const useSentenceAudio = ({ player, documentId, order, currentSentenceId,
   const drop = useCallback(() => setInElement(null), [setInElement]);
   const holdsCurrent = () => holdsSentence(loadedRef.current, documentId, currentSentenceId, reloadToken);
 
-  return { isLoaded, isAtHand: isLoaded || isFetched, holdsCurrent, reload, drop };
+  return { isLoaded, isAtHand: isLoaded || isFetched, holdsCurrent, pauseMs: loaded?.pauseMs ?? 0, reload, drop };
 };

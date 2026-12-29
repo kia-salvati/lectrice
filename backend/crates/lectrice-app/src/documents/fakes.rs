@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use lectrice_domain::{
-    AppError, AppResult, AudioRetention, BackupBook, BlockId, BlockKind, BoundingBox, Cancellation, CleanedBlock, CleanedDocument, Clock, ContentHasher,
-    DamagedBook, DamagedDocument, Deadline, Document, DocumentBytes, DocumentCleaner, DocumentId, DocumentMeta, DocumentReader, DocumentSummary,
+    AppError, AppResult, AudioRetention, BackupBook, BlockId, BlockKind, BookLength, BoundingBox, Cancellation, CleanedBlock, CleanedDocument, Clock,
+    ContentHasher, DamagedBook, DamagedDocument, Deadline, Document, DocumentBytes, DocumentCleaner, DocumentId, DocumentMeta, DocumentReader, DocumentSummary,
     DocumentWriter, EncodedImage, ErrorName, FigureImage, FigureRegion, ImageFormat, ImageId, ListOptions, Page, PdfContent, PdfFigureSource, PdfTextSource,
     PendingFigures, SentenceId, SentenceSplitter, TextSpan, Timestamp, WaitingPlaces,
 };
@@ -17,6 +17,7 @@ use super::deps::DocumentDeps;
 use super::openings::Openings;
 use super::pipeline::{DocumentPipeline, ProcessedPdf, summarize};
 use super::waiting::RestoredPlaces;
+use crate::corrections::fakes::MemoryCorrections;
 use crate::exports::fakes::{CountingDecoder, FakeExporter, MemoryRecordStore};
 use crate::exports::{ExportDeps, ExportJobs, ExportSettings};
 use crate::speech::fakes::MemoryCache;
@@ -274,6 +275,14 @@ struct Stored {
     pdf: Vec<u8>,
     meta: DocumentMeta,
     removed_at: Option<Timestamp>,
+    is_counted: bool,
+}
+
+impl Stored {
+    fn summary(&self) -> DocumentSummary {
+        let summary = summarize(&self.document, &self.meta);
+        DocumentSummary { reading: summary.reading.clone().filter(|_| self.is_counted), ..summary }
+    }
 }
 
 #[derive(Default)]
@@ -334,7 +343,12 @@ impl InMemoryStore {
     }
 
     pub fn summary(&self, id: &DocumentId) -> Option<DocumentSummary> {
-        self.documents.lock().unwrap().get(id).map(|stored| summarize(&stored.document, &stored.meta))
+        self.documents.lock().unwrap().get(id).map(Stored::summary)
+    }
+
+    /// As if an older version had saved it.
+    pub fn forget_length(&self, id: &DocumentId) {
+        self.documents.lock().unwrap().get_mut(id).unwrap().is_counted = false;
     }
 
     pub fn contains(&self, id: &DocumentId) -> bool {
@@ -351,7 +365,7 @@ impl InMemoryStore {
             Some(saved) => (meta.clone().merged_with_moved(&saved.meta, document.sentence_count(), moved), saved.removed_at),
             None => (meta.clone(), None),
         };
-        documents.insert(document.id.clone(), Stored { document: document.clone(), pdf: original_pdf.to_vec(), meta, removed_at });
+        documents.insert(document.id.clone(), Stored { document: document.clone(), pdf: original_pdf.to_vec(), meta, removed_at, is_counted: true });
         Ok(())
     }
 
@@ -385,7 +399,7 @@ impl DocumentReader for InMemoryStore {
 
     fn find_summary(&self, id: &DocumentId) -> AppResult<Option<DocumentSummary>> {
         self.check_readable(id)?;
-        let found = self.listed(id, |stored| summarize(&stored.document, &stored.meta));
+        let found = self.listed(id, Stored::summary);
         self.hook.reach(Step::Read);
         Ok(found)
     }
@@ -407,14 +421,15 @@ impl DocumentReader for InMemoryStore {
         Ok(self.pending.lock().unwrap().get(id).cloned())
     }
 
-    fn list_recent(&self, options: ListOptions) -> AppResult<Page<DocumentSummary>> {
+    fn list_named(&self, options: ListOptions, is_meant: &dyn Fn(&str, &str) -> bool) -> AppResult<Page<DocumentSummary>> {
         let limit = options.limit_or_default();
         let offset = options.offset.unwrap_or(0);
         let documents = self.documents.lock().unwrap();
         let mut items: Vec<DocumentSummary> = documents
             .iter()
             .filter(|(id, stored)| stored.removed_at.is_none() && !self.is_damaged(id))
-            .map(|(_, stored)| summarize(&stored.document, &stored.meta))
+            .map(|(_, stored)| stored.summary())
+            .filter(|summary| is_meant(&summary.title, &summary.source_file_name))
             .collect();
         items.sort_by_key(|item| std::cmp::Reverse(item.last_opened_at));
         let total = items.len();
@@ -489,6 +504,13 @@ impl DocumentWriter for InMemoryStore {
             return Err(AppError::new(ErrorName::DocumentNotFound));
         }
         self.put(document, original_pdf, meta, moved)?;
+        Ok(())
+    }
+
+    fn save_length(&self, id: &DocumentId, length: &BookLength) -> AppResult<()> {
+        let mut documents = self.documents.lock().unwrap();
+        let stored = documents.get_mut(id).filter(|stored| *length == BookLength::of(&stored.document));
+        stored.into_iter().for_each(|stored| stored.is_counted = true);
         Ok(())
     }
 
@@ -571,6 +593,7 @@ pub(crate) struct Library {
     pub audio: Arc<MemoryCache>,
     pub hook: Hook,
     pub waiting: Arc<MemoryWaiting>,
+    pub corrections: Arc<MemoryCorrections>,
     openings: Arc<Openings>,
 }
 
@@ -585,6 +608,7 @@ impl Library {
             audio: Arc::default(),
             hook,
             waiting: Arc::default(),
+            corrections: Arc::default(),
             openings: Arc::default(),
         }
     }

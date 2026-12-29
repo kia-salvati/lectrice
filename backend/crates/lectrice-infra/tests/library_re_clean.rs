@@ -13,12 +13,12 @@ use lectrice_app::exports::{ExportDeps, ExportJobs, ExportSettings};
 use lectrice_app::{RequestContext, UseCase};
 use lectrice_domain::cleaning::RuleBasedCleaner;
 use lectrice_domain::{
-    AppResult, BackupApp, BackupDevice, BackupSettings, Bookmark, Cancellation, CleanedDocument, DamagedBook, Deadline, Document, DocumentCleaner, DocumentId,
-    DocumentReader, DocumentWriter, PdfContent, PdfFigureSource, PdfTextSource, SentenceId, Timestamp, WaitingPlaces,
+    AppResult, BackupApp, BackupDevice, BackupSettings, Bookmark, Cancellation, CleanedDocument, CorrectionStore, DamagedBook, Deadline, Document,
+    DocumentCleaner, DocumentId, DocumentReader, DocumentWriter, PdfContent, PdfFigureSource, PdfTextSource, SentenceId, Timestamp, WaitingPlaces,
 };
 use lectrice_infra::{
-    CachedLibrary, FfmpegExporter, FsAudioCache, FsDocumentRepository, FsExportRecordStore, FsWaitingPlaces, PdfiumTextSource, SentencexSplitter,
-    Sha256ContentHasher, SystemClock, WavDecoder,
+    CachedLibrary, FfmpegExporter, FsAudioCache, FsCorrectionStore, FsDocumentRepository, FsExportRecordStore, FsWaitingPlaces, PdfiumTextSource,
+    SentencexSplitter, Sha256ContentHasher, SystemClock, WavDecoder,
 };
 use pdf_support::text_source;
 use pdf_writer::{PdfWriter, prose};
@@ -95,6 +95,7 @@ struct Device {
     cleaner: Arc<UpdatedCleaner>,
     deps: DocumentDeps,
     waiting: Arc<dyn WaitingPlaces>,
+    corrections: Arc<dyn CorrectionStore>,
 }
 
 fn device() -> Device {
@@ -111,7 +112,8 @@ fn device() -> Device {
         openings: Arc::new(Openings::default()),
     };
     let waiting = Arc::new(FsWaitingPlaces::new(data_dir.path()));
-    Device { waiting, data_dir, library, cleaner, deps }
+    let corrections = Arc::new(FsCorrectionStore::new(data_dir.path()));
+    Device { waiting, corrections, data_dir, library, cleaner, deps }
 }
 
 /// Each page says something of its own, then [`DOUBLE`], then something of its own again.
@@ -192,7 +194,7 @@ fn a_place_on_words_that_the_book_repeats_stays_on_its_page() {
         Ok(())
     });
     set.unwrap();
-    let make = MakeBackup::new(library.clone(), device.waiting.clone(), device.deps.openings.clone(), device.deps.clock.clone());
+    let make = MakeBackup::new(library.clone(), device.waiting.clone(), device.corrections.clone(), device.deps.openings.clone(), device.deps.clock.clone());
     let app = BackupApp { kind: BackupDevice::Desktop, version: "0.4.0".into() };
     let backup = make.run(&RequestContext::new("test"), MakeBackupArgs { app, settings: BackupSettings::default(), previous: None }).unwrap();
 
@@ -242,11 +244,12 @@ fn restore(device: &Device, bytes: &[u8]) -> RestoreReport {
         reader: device.library.clone(),
         writer: device.library.clone(),
         waiting: device.waiting.clone(),
+        corrections: device.corrections.clone(),
         openings: device.deps.openings.clone(),
         jobs: export_jobs(device),
         clock: Arc::new(SystemClock),
     });
-    service.run(&RequestContext::new("test"), RestoreBackupArgs { bytes: bytes.to_vec(), with_settings: false, open_book: None }).unwrap()
+    service.run(&RequestContext::new("test"), RestoreBackupArgs { bytes: bytes.to_vec(), with_settings: false, open_books: Vec::new() }).unwrap()
 }
 
 /// The disk or another program damaged the book's `meta.json`, and an update of the app came in between.
@@ -293,7 +296,7 @@ fn a_restored_place_waits_on_disk_for_its_pdf_under_any_name() {
             Ok(())
         })
         .unwrap();
-    let make = MakeBackup::new(phone.library.clone(), phone.waiting.clone(), phone.deps.openings.clone(), phone.deps.clock.clone());
+    let make = MakeBackup::new(phone.library.clone(), phone.waiting.clone(), phone.corrections.clone(), phone.deps.openings.clone(), phone.deps.clock.clone());
     let app = BackupApp { kind: BackupDevice::Android, version: "0.2.0".into() };
     let backup = make.run(&RequestContext::new("test"), MakeBackupArgs { app, settings: BackupSettings::default(), previous: None }).unwrap();
 

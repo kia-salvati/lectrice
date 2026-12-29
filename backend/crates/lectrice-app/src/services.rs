@@ -5,16 +5,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lectrice_domain::{
-    AppError, AppResult, AudioCache, AudioDecoder, AudioEncoder, AudioExporter, AudioRetention, Clock, ContentHasher, DocumentCleaner, DocumentReader,
-    DocumentWriter, ErrorName, ExportRecordStore, PdfFigureSource, PdfPageSource, PdfTextSource, SentenceSplitter, SpeechEngine, SpeechHelper, TimeStretch,
-    VoiceId, VoiceSampleCache, WaitingPlaces,
+    AppError, AppResult, AudioCache, AudioDecoder, AudioEncoder, AudioExporter, AudioRetention, Clock, ContentHasher, CorrectionStore, DocumentCleaner,
+    DocumentReader, DocumentWriter, ErrorName, ExportRecordStore, PdfFigureSource, PdfPageSource, PdfTextSource, SentenceSplitter, SpeechEngine, SpeechHelper,
+    TimeStretch, VoiceId, VoiceSampleCache, WaitingPlaces,
 };
 use tracing::{info, warn};
 
 use crate::backup::{CountWaitingPlaces, ForgetWaitingPlaces, InspectBackup, MakeBackup, RestoreBackup, RestoreBackupDeps};
+use crate::corrections::{ListCorrections, SwitchCorrection};
 use crate::documents::{
-    DeleteBookmark, DocumentDeps, DocumentPipeline, GetDocument, GetDocumentSummary, GetFigureImage, GetPageImage, ImportPdf, ListBookmarks, ListDamagedBooks,
-    ListRecentDocuments, Openings, RestoredPlaces, SaveReadingPosition, SearchDocument, SearchMemory, SetBookmark,
+    DeleteBookmark, DocumentDeps, DocumentPipeline, FindDocuments, GetDocument, GetDocumentSummary, GetFigureImage, GetPageImage, ImportPdf, ListBookmarks,
+    ListDamagedBooks, ListRecentDocuments, Openings, RestoredPlaces, SaveReadingPosition, SearchDocument, SearchMemory, SetBookmark,
 };
 use crate::exports::{
     CancelAudioExport, DeleteAudioExport, EstimateAudioExport, ExportDeps, ExportJobs, ExportSettings, ExportSpeech, GetAudioExport, GetAudioExportFile,
@@ -50,6 +51,8 @@ pub struct Adapters {
     pub openings: Arc<Openings>,
     /// Restored places of books whose PDF isn't here yet.
     pub waiting_places: Arc<dyn WaitingPlaces>,
+    /// The choices in the list of corrections. Made once and kept when the services are assembled again: it reads its file only once.
+    pub corrections: Arc<dyn CorrectionStore>,
     pub clock: Arc<dyn Clock>,
     /// `None` when the engine failed to load (or isn't installed yet).
     pub speech_engine: Option<Arc<dyn SpeechEngine>>,
@@ -59,7 +62,7 @@ pub struct Adapters {
     /// Usually the same object as `audio_cache`.
     pub audio_retention: Arc<dyn AudioRetention>,
     pub audio_encoder: Arc<dyn AudioEncoder>,
-    /// Reads cached clips back for exports.
+    /// Reads cached clips back, for exports and to add the listener's pauses.
     pub audio_decoder: Arc<dyn AudioDecoder>,
     pub voice_samples: Arc<dyn VoiceSampleCache>,
     pub exporter: Arc<dyn AudioExporter>,
@@ -92,6 +95,7 @@ pub struct SpeechOptions {
 pub struct Services {
     pub documents: Arc<DocumentServices>,
     pub library: Arc<LibraryServices>,
+    pub corrections: Arc<CorrectionServices>,
     pub speech: Option<Arc<SpeechServices>>,
     /// `None` without the speech engine: exports need it.
     pub exports: Option<Arc<ExportServices>>,
@@ -118,6 +122,7 @@ pub struct DocumentServices {
     pub figure_image: GetFigureImage,
     pub page_image: GetPageImage,
     pub list_recent: ListRecentDocuments,
+    pub find: FindDocuments,
     pub list_damaged: ListDamagedBooks,
     pub save_position: SaveReadingPosition,
     pub list_bookmarks: ListBookmarks,
@@ -165,6 +170,12 @@ pub struct LibraryServices {
     /// Restored places of books that aren't here.
     pub count_waiting: CountWaitingPlaces,
     pub forget_waiting: ForgetWaitingPlaces,
+}
+
+/// "Words from Lectrice", the list of corrections of what is spoken. It needs no speech engine.
+pub struct CorrectionServices {
+    pub list: ListCorrections,
+    pub switch: SwitchCorrection,
 }
 
 pub struct SpeechServices {
@@ -215,6 +226,7 @@ pub fn assemble_with(adapters: Adapters, settings: Settings, options: SpeechOpti
         writer,
         openings,
         waiting_places,
+        corrections,
         clock,
         speech_engine,
         speech_engine_load_ms,
@@ -249,7 +261,7 @@ pub fn assemble_with(adapters: Adapters, settings: Settings, options: SpeechOpti
         speech: speech.as_ref().map(|(engine, worker, _)| ExportSpeech { worker: worker.clone(), engine: engine.clone() }),
         reader: reader.clone(),
         cache: audio_cache.clone(),
-        decoder: audio_decoder,
+        decoder: audio_decoder.clone(),
         exporter: exporter.clone(),
         store: export_records,
         clock: clock.clone(),
@@ -268,11 +280,12 @@ pub fn assemble_with(adapters: Adapters, settings: Settings, options: SpeechOpti
     let search_memory = Arc::new(SearchMemory::default());
     let documents = Arc::new(DocumentServices {
         import_pdf: ImportPdf::new(hasher, deps.clone(), restored.clone(), settings.import_max_bytes),
-        summary: GetDocumentSummary::new(pipeline, reader.clone()),
+        summary: GetDocumentSummary::new(pipeline, reader.clone(), writer.clone()),
         get_document: GetDocument::new(deps),
         figure_image: GetFigureImage::new(reader.clone()),
         page_image: GetPageImage::new(reader.clone(), page_source),
         list_recent: ListRecentDocuments::new(reader.clone()),
+        find: FindDocuments::new(reader.clone()),
         list_damaged: ListDamagedBooks::new(reader.clone()),
         save_position: SaveReadingPosition::new(reader.clone(), writer.clone(), clock.clone()),
         list_bookmarks: ListBookmarks::new(reader.clone()),
@@ -287,13 +300,14 @@ pub fn assemble_with(adapters: Adapters, settings: Settings, options: SpeechOpti
         reader: reader.clone(),
         writer: writer.clone(),
         waiting: waiting_places.clone(),
+        corrections: corrections.clone(),
         openings: openings.clone(),
         jobs: jobs.clone(),
         clock: clock.clone(),
     };
     let read_ahead = speech.as_ref().map(|(_, _, read_ahead)| read_ahead.clone());
     let library = Arc::new(LibraryServices {
-        make_backup: MakeBackup::new(reader.clone(), waiting_places.clone(), openings.clone(), clock.clone()),
+        make_backup: MakeBackup::new(reader.clone(), waiting_places.clone(), corrections.clone(), openings.clone(), clock.clone()),
         inspect_backup: InspectBackup::new(reader.clone(), clock.clone()),
         restore_backup: RestoreBackup::new(restore_deps),
         count_waiting: CountWaitingPlaces::new(waiting_places.clone()),
@@ -310,8 +324,9 @@ pub fn assemble_with(adapters: Adapters, settings: Settings, options: SpeechOpti
         delete_export: DeleteAudioExport::new(jobs.clone()),
         mark_export_saved: MarkExportSaved::new(jobs.clone()),
     });
+    let words = Arc::new(CorrectionServices { list: ListCorrections::new(corrections.clone()), switch: SwitchCorrection::new(corrections.clone()) });
     let Some((engine, worker, read_ahead)) = speech else {
-        return Ok(Services { documents, library, speech: None, exports: None });
+        return Ok(Services { documents, library, corrections: words, speech: None, exports: None });
     };
     let helper = options.helper.map(|helper| {
         HelperFill::new(HelperFillDeps {
@@ -331,6 +346,7 @@ pub fn assemble_with(adapters: Adapters, settings: Settings, options: SpeechOpti
         cache: audio_cache.clone(),
         retention: audio_retention.clone(),
         encoder: audio_encoder.clone(),
+        corrections: corrections.clone(),
         helper: helper.clone(),
     }));
     let speech = SpeechServices {
@@ -341,11 +357,13 @@ pub fn assemble_with(adapters: Adapters, settings: Settings, options: SpeechOpti
             reader: reader.clone(),
             cache: audio_cache,
             encoder: audio_encoder.clone(),
+            decoder: audio_decoder.clone(),
+            corrections: corrections.clone(),
             read_ahead: read_ahead.clone(),
             helper: helper.clone(),
             helper_wait: options.helper_wait,
         }),
-        voice_sample: SpeakVoiceSample::new(engine.clone(), worker.clone(), voice_samples, audio_encoder),
+        voice_sample: SpeakVoiceSample::new(engine.clone(), worker.clone(), voice_samples, audio_encoder, audio_decoder),
         stats: GetSpeechStats::new(engine.clone(), worker, speech_engine_load_ms),
         stop_read_ahead: StopReadAhead::new(read_ahead.clone()),
         stop_all_read_ahead: StopAllReadAhead::new(read_ahead.clone()),
@@ -353,10 +371,11 @@ pub fn assemble_with(adapters: Adapters, settings: Settings, options: SpeechOpti
         prepare,
         helper,
     };
-    let start_deps = StartAudioExportDeps { jobs: jobs.clone(), engine: engine.clone(), reader: reader.clone(), exporter, time_stretch };
+    let start_deps =
+        StartAudioExportDeps { jobs: jobs.clone(), engine: engine.clone(), reader: reader.clone(), exporter, time_stretch, corrections: corrections.clone() };
     let exports = ExportServices {
         start: StartAudioExport::new(start_deps, settings.export),
-        estimate: EstimateAudioExport::new(engine.clone(), reader.clone(), audio_retention, settings.export),
+        estimate: EstimateAudioExport::new(engine.clone(), reader.clone(), audio_retention, corrections, settings.export),
         get: GetAudioExport::new(jobs.clone()),
         list: ListAudioExports::new(jobs.clone(), reader.clone()),
         pause: PauseAudioExport::new(jobs.clone()),
@@ -366,7 +385,7 @@ pub fn assemble_with(adapters: Adapters, settings: Settings, options: SpeechOpti
         cancel: CancelAudioExport::new(jobs.clone()),
         file: GetAudioExportFile::new(jobs, reader, engine),
     };
-    Ok(Services { documents, library, speech: Some(Arc::new(speech)), exports: Some(Arc::new(exports)) })
+    Ok(Services { documents, library, corrections: words, speech: Some(Arc::new(speech)), exports: Some(Arc::new(exports)) })
 }
 
 /// Deletes the books that were removed and not purged (the app stopped during an undo window), keeping their exports.

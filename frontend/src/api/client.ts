@@ -54,3 +54,8 @@ const cancellable = <T>(request: (path: string, init: RequestInit) => Promise<T>
 export const requestCancellable = <T>(path: string, init: RequestInit, signal?: AbortSignal): Promise<T> => cancellable((to, options) => requestJson<T>(to, options))(path, init, signal);
 
 export const requestCancellableBlob = cancellable(requestBlob);
+
+export const requestCancellableBlobWithHeaders = cancellable(async (path, init) => {
+  const response = await send(path, init);
+  return { blob: await response.blob(), headers: response.headers };
+});
